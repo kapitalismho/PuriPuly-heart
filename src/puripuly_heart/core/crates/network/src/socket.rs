@@ -66,7 +66,8 @@ impl Socket {
                 .await
                 .map_err(|error| match error {
                     Error::Reqwest(error) => {
-                        SocketError::Transport(TransportError::of(&error, proxied(url)))
+                        let proxied = proxy_for(url).is_ok_and(|proxy| proxy.is_some());
+                        SocketError::Transport(TransportError::toward(Some(url), &error, proxied))
                     }
                     error => error.into(),
                 })?;
@@ -89,17 +90,6 @@ impl Socket {
             },
         })
     }
-}
-
-fn proxied(url: &Url) -> bool {
-    let mut target = url.clone();
-    let scheme = match url.scheme() {
-        "wss" => "https",
-        "ws" => "http",
-        other => other,
-    }
-    .to_owned();
-    target.set_scheme(&scheme).is_ok() && proxy_for(&target).is_ok_and(|proxy| proxy.is_some())
 }
 
 impl Sender {

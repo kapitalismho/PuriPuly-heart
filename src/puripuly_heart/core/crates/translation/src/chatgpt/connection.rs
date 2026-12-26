@@ -116,7 +116,7 @@ impl Connection {
                 .map_err(|_| transport(TransportError::Misconfigured("invalid_credential")))?;
             bearer.set_sensitive(true);
             let headers = HeaderMap::from_iter([(AUTHORIZATION, bearer)]);
-            let client = way.http.outside().map_err(transport)?;
+            let client = way.http.sockets().map_err(transport)?;
             let socket = Socket::connect(client, &way.url, headers, OPENS_WITHIN)
                 .await
                 .map_err(|error| match error {

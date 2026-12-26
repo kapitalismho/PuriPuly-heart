@@ -68,6 +68,19 @@ impl Proxies {
             .unwrap_or_else(|_| Some(Url::parse(CLOSED_DOOR).expect("a constant address")))
     }
 
+    pub(crate) fn socket_door_to(&self, target: &Url) -> Option<Url> {
+        let scheme = if target.scheme() == "http" {
+            "ws"
+        } else {
+            "wss"
+        };
+        let mut target = target.clone();
+        target
+            .set_scheme(scheme)
+            .expect("both are schemes with a host");
+        self.door_to(&target)
+    }
+
     fn proxy_for(&self, target: &Url) -> Result<Option<Url>, TransportError> {
         let Self {
             environment: Environment(variables),
@@ -85,15 +98,22 @@ impl Proxies {
         {
             return Ok(None);
         }
-        let chosen = [target.scheme(), "all"]
-            .into_iter()
-            .find_map(|scheme| variables.get(scheme));
+        let (socket, scheme): (&[&str], _) = match target.scheme() {
+            "wss" => (&["wss", "socks"], "https"),
+            "ws" => (&["ws", "socks"], "http"),
+            scheme => (&[], scheme),
+        };
+        let chosen = socket
+            .iter()
+            .copied()
+            .chain([scheme, "all"])
+            .find_map(|name| variables.get(name));
         if let Some(proxy) = chosen {
             return usable(proxy).map(Some);
         }
-        let chosen = [target.scheme(), "all"]
+        let chosen = [scheme, "all"]
             .into_iter()
-            .find_map(|scheme| system.proxies.get(scheme));
+            .find_map(|name| system.proxies.get(name));
         chosen
             .filter(|_| !system.bypasses(&host))
             .map(|proxy| usable(&with_scheme(proxy)))
@@ -304,6 +324,7 @@ mod tests {
     #[test]
     fn proxies_are_chosen_as_today() {
         const TARGET: &str = "https://openrouter.ai/api/v1";
+        const SOCKET: &str = "wss://openrouter.ai/api/v1";
         type Case<'a> = (&'a [(&'a str, &'a str)], &'a str, &'a str, &'a str, &'a str);
         let cases: &[Case] = &[
             (&[], "", "", TARGET, "direct"),
@@ -315,6 +336,73 @@ mod tests {
                 "http://proxy:8080/",
             ),
             (&[("HTTP_PROXY", "proxy:8080")], "", "", TARGET, "direct"),
+            (
+                &[
+                    ("WSS_PROXY", "voice:1"),
+                    ("SOCKS_PROXY", "socks5://socks:2"),
+                    ("HTTPS_PROXY", "proxy:3"),
+                ],
+                "",
+                "",
+                SOCKET,
+                "http://voice:1/",
+            ),
+            (
+                &[
+                    ("WS_PROXY", "plain:1"),
+                    ("SOCKS_PROXY", "socks5://socks:2"),
+                    ("HTTPS_PROXY", "proxy:3"),
+                ],
+                "",
+                "",
+                SOCKET,
+                "socks5h://socks:2",
+            ),
+            (
+                &[("WS_PROXY", "plain:1"), ("HTTP_PROXY", "proxy:3")],
+                "",
+                "",
+                "ws://openrouter.ai/",
+                "http://plain:1/",
+            ),
+            (
+                &[("HTTPS_PROXY", "proxy:3"), ("ALL_PROXY", "all:4")],
+                "",
+                "",
+                SOCKET,
+                "http://proxy:3/",
+            ),
+            (
+                &[
+                    ("WSS_PROXY", "voice:1"),
+                    ("SOCKS_PROXY", "socks5://socks:2"),
+                ],
+                "",
+                "",
+                TARGET,
+                "direct",
+            ),
+            (
+                &[("WSS_PROXY", "voice:1"), ("NO_PROXY", "openrouter.ai:443")],
+                "",
+                "",
+                SOCKET,
+                "direct",
+            ),
+            (
+                &[("SOCKS_PROXY", "socks4://socks:2")],
+                "",
+                "",
+                SOCKET,
+                UNSUPPORTED_PROXY,
+            ),
+            (
+                &[],
+                "http=plain:1;https=secure:2",
+                "",
+                SOCKET,
+                "http://secure:2/",
+            ),
             (
                 &[("ALL_PROXY", "socks5://user:Pass@proxy:1080")],
                 "",

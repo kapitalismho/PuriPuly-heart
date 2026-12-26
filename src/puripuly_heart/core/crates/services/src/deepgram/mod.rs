@@ -105,7 +105,7 @@ impl Deepgram {
         })?;
         let session = Uuid::new_v4().to_string();
         headers.extend(HeaderValue::try_from(session).ok().map(|id| (SESSION, id)));
-        let client = self.http.outside().map_err(|error| {
+        let client = self.http.sockets().map_err(|error| {
             failure::transport(PROVIDER, "readiness", "provider_not_ready", error)
         })?;
         let line = Line {

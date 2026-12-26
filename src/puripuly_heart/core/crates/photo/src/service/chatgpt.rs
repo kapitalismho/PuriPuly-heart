@@ -68,7 +68,7 @@ impl Line {
         let bearer = responses::bearer(token.secret.expose())?;
         let headers = HeaderMap::from_iter([(AUTHORIZATION, bearer)]);
         let url = Url::parse(RESPONSES).expect("a constant address");
-        let connecting = Socket::connect(http.outside()?, &url, headers, OPENS_WITHIN);
+        let connecting = Socket::connect(http.sockets()?, &url, headers, OPENS_WITHIN);
         let socket = connecting.await.map_err(lost).inspect_err(|problem| {
             if *problem == Problem::REFUSED_KEY {
                 tokens.refused(token.generation);

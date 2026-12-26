@@ -115,7 +115,7 @@ impl Service for Scribe {
 
 pub(crate) fn line(http: &HttpClients, key: &Secret) -> Result<Line, Failure> {
     let client = http
-        .outside()
+        .sockets()
         .map_err(|error| failure::transport(PROVIDER, "readiness", "provider_not_ready", error))?;
     let mut key =
         HeaderValue::from_str(key.expose()).map_err(|_| unusable("invalid_credential"))?;

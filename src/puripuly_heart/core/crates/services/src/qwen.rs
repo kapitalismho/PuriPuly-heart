@@ -104,7 +104,7 @@ impl Qwen {
             again: false,
             rest: None,
         };
-        let client = self.http.outside().map_err(|error| {
+        let client = self.http.sockets().map_err(|error| {
             refusal(failure::transport(
                 PROVIDER,
                 "readiness",

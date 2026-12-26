@@ -113,7 +113,7 @@ impl Soniox {
         if pause.is_nan() || pause <= 0.0 || self.settings.trailing_silence_ms < 0 {
             return Err(unusable());
         }
-        let client = self.http.outside().map_err(|error| {
+        let client = self.http.sockets().map_err(|error| {
             failure::transport(PROVIDER, "readiness", "provider_not_ready", error)
         })?;
         let setup = Setup {
@@ -196,7 +196,7 @@ async fn check(http: &HttpClients, key: &Secret, endpoint: &Url) -> Result<(), F
     let headers = headers(key)
         .ok_or_else(|| failure::unverified(PROVIDER, FailureCategory::Authentication))?;
     let client = http
-        .outside()
+        .sockets()
         .map_err(|error| failed(SocketError::Transport(error)))?;
     let mut socket = Socket::connect(client, endpoint, headers, CONNECTING)
         .await

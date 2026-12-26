@@ -9,7 +9,7 @@ const FAREWELL: Duration = Duration::from_secs(1);
 async fn opened(pings: Option<Duration>) -> (Wire, Caller) {
     let server = StandIn::new().await;
     let line = Line {
-        client: HttpClients::new().outside().unwrap().clone(),
+        client: HttpClients::new().sockets().unwrap().clone(),
         headers: HeaderMap::new(),
         within: Duration::from_secs(5),
         farewell: FAREWELL,

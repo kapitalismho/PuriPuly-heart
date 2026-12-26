@@ -131,7 +131,7 @@ pub(super) fn activity_end() -> Frame {
 }
 
 pub(super) fn line(http: &HttpClients, key: &Secret, trouble: Trouble) -> Result<Line, Failure> {
-    let client = http.outside().map_err(|error| trouble.unreachable(error))?;
+    let client = http.sockets().map_err(|error| trouble.unreachable(error))?;
     let mut key = HeaderValue::from_str(key.expose()).map_err(|_| {
         trouble
             .failure(FailureCategory::Configuration)

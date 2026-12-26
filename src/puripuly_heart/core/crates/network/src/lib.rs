@@ -12,6 +12,7 @@ use std::time::Duration;
 use puripuly_base::{Failure, FailureCategory};
 use reqwest::{Client, ClientBuilder, Proxy, redirect};
 use rustls::ClientConfig;
+use url::Url;
 
 use route::Proxies;
 
@@ -26,6 +27,7 @@ const USER_AGENT: &str = concat!("PuriPulyHeart/", env!("CARGO_PKG_VERSION"));
 #[derive(Clone)]
 pub struct HttpClients {
     outside: Arc<Outside>,
+    sockets: Arc<Outside>,
     first_party: Arc<Outside>,
     broker: Arc<Outside>,
     nearby: Result<Client, TransportError>,
@@ -102,6 +104,10 @@ impl TransportError {
     }
 
     pub fn of(error: &reqwest::Error, through_proxy: bool) -> Self {
+        Self::toward(error.url(), error, through_proxy)
+    }
+
+    fn toward(target: Option<&Url>, error: &reqwest::Error, through_proxy: bool) -> Self {
         let mut io = None;
         let mut source: Option<&(dyn Error + 'static)> = Some(error);
         while let Some(cause) = source {
@@ -112,7 +118,7 @@ impl TransportError {
             source = cause.source();
         }
         if io == Some(io::ErrorKind::AddrNotAvailable)
-            && let Some(Err(unusable)) = error.url().map(proxy_for)
+            && let Some(Err(unusable)) = target.map(proxy_for)
         {
             return unusable;
         }
@@ -174,18 +180,20 @@ impl HttpClients {
     fn following(settings: Settings) -> Self {
         let seconds = Duration::from_secs;
         let trusted = route::environment_trust();
-        let outside = |connect, read| {
+        let through = |door: fn(&Proxies, &Url) -> Option<Url>, connect, read| {
             let (trust, now) = (trusted.clone(), Arc::clone(&settings));
             let build = move || {
                 let now = Arc::clone(&now);
-                let proxy = Proxy::custom(move |url| now().door_to(url));
+                let proxy = Proxy::custom(move |url| door(&now(), url));
                 finished(builder(trust.clone()?, connect, read).proxy(proxy))
             };
             Arc::new(Outside::new(Arc::clone(&settings), build))
         };
+        let outside = |connect, read| through(Proxies::door_to, connect, read);
         let direct = |connect, read| finished(builder(route::system_trust()?, connect, read));
         Self {
             outside: outside(seconds(30), seconds(30)),
+            sockets: through(Proxies::socket_door_to, seconds(30), seconds(30)),
             first_party: outside(seconds(20), seconds(240)),
             broker: outside(seconds(10), seconds(60)),
             nearby: direct(seconds(5), seconds(30)),
@@ -197,6 +205,10 @@ impl HttpClients {
 
     pub fn outside(&self) -> Result<&Client, TransportError> {
         self.outside.client()
+    }
+
+    pub fn sockets(&self) -> Result<&Client, TransportError> {
+        self.sockets.client()
     }
 
     pub fn nearby(&self) -> Result<&Client, TransportError> {
