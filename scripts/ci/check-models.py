@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import shutil
@@ -10,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
-CRATES = Path(__file__).resolve().parents[2] / "src/puripuly_heart/core/crates"
+ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = 1000
 DECLARED = ""
 
@@ -24,7 +25,7 @@ class Run(NamedTuple):
     init: str = "init"
 
 
-RUNS = (
+CORE_RUNS = (
     Run("accounts/spec/trial.qnt", "trial", "safe", "step", 45),
     Run("accounts/spec/trial.qnt", "trial", "safe", "secondIssueStep", 40),
     Run("audio/spec/microphone.qnt", "real", "safe", "step", 40),
@@ -86,6 +87,17 @@ RUNS = (
     Run("vrchat/spec/controls.qnt", "real", DECLARED, "step", 40),
     Run("vrchat/spec/controls.qnt", "real", DECLARED, "calmStep", 40),
 )
+SERVICE_RUNS = (
+    Run("broker/spec/issuance.qnt", "issuance", "safe", "step", 40),
+    Run("broker/spec/issuance.qnt", "issuance", "safe", "crowdedStep", 40),
+    Run("broker/spec/issuance.qnt", "issuance", "safe", "troubledStep", 50),
+    Run("agent-relay/spec/admission.qnt", "admission", "safe", "step", 60),
+    Run("agent-relay/spec/admission.qnt", "admission", "safe", "busyStep", 60),
+)
+AREAS = {
+    "core": ("src/puripuly_heart/core/crates", CORE_RUNS),
+    "services": ("services", SERVICE_RUNS),
+}
 
 
 def problem(run: Run, code: int, output: str) -> str | None:
@@ -102,8 +114,8 @@ def problem(run: Run, code: int, output: str) -> str | None:
     return None
 
 
-def check(quint: str, run: Run) -> bool:
-    command = [quint, "run", str(CRATES / run.spec), "--main", run.module]
+def check(quint: str, folder: str, run: Run) -> bool:
+    command = [quint, "run", str(ROOT / folder / run.spec), "--main", run.module]
     command += ["--init", run.init, "--step", run.step]
     command += ["--max-samples", str(SAMPLES), "--max-steps", str(run.max_steps)]
     if run.invariant:
@@ -129,22 +141,33 @@ def check(quint: str, run: Run) -> bool:
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
-    found = {path.relative_to(CRATES).as_posix() for path in CRATES.rglob("*.qnt")}
-    listed = {run.spec for run in RUNS}
+    parser = argparse.ArgumentParser(description="Check the invariants of the Quint models.")
+    parser.add_argument("area", nargs="?", choices=AREAS, help="check only this area's models")
+    area = parser.parse_args().area
+    names = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.qnt"],
+        cwd=ROOT,
+        encoding="utf-8",
+    )
+    found = {name for name in names.split("\0") if name and (ROOT / name).exists()}
+    listed = {f"{folder}/{run.spec}" for folder, runs in AREAS.values() for run in runs}
     if found != listed:
         raise SystemExit(
-            f"RUNS must cover every model. Not covered: {sorted(found - listed)}. "
+            f"AREAS must cover every model. Not covered: {sorted(found - listed)}. "
             f"Not found: {sorted(listed - found)}."
         )
     quint = shutil.which("quint.cmd" if os.name == "nt" else "quint")
     if quint is None:
         raise SystemExit("Quint is not on PATH")
 
-    first, *others = RUNS
-    passed = [check(quint, first)]
+    selected = [AREAS[area]] if area else AREAS.values()
+    checks = [(folder, run) for folder, runs in selected for run in runs]
+    models = len({(folder, run.spec) for folder, run in checks})
+    first, *others = checks
+    passed = [check(quint, *first)]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        passed += pool.map(lambda run: check(quint, run), others)
-    print(f"{sum(passed)} of {len(RUNS)} sampled runs of {len(found)} models found no violation")
+        passed += pool.map(lambda other: check(quint, *other), others)
+    print(f"{sum(passed)} of {len(checks)} sampled runs of {models} models found no violation")
     if not all(passed):
         raise SystemExit(1)
 
