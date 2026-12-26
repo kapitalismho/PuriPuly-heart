@@ -174,7 +174,11 @@ module microphone {
 
   pure def probe(s: Core, after: str): Core = {
     val call = s.nextProbe(after)
-    if (call == NOTHING or s.asking != NOTHING) { ...s, probeIn: s.nextQuestion(RETRY) }
+    if (call == NOTHING and after != "") {
+      val tries = if (s.returns < 2) s.returns + 1 else 2
+      val tried = { ...s, returns: tries }
+      { ...tried, probeIn: tried.nextQuestion(RETURNS[tries]) }
+    } else if (call == NOTHING or s.asking != NOTHING) { ...s, probeIn: s.nextQuestion(RETRY) }
     else {
       ...s, orders: s.orders.append({ what: "probe", device: call.device, way: call.way }),
       asking: call, askingFor: CALL, probeIn: -1,

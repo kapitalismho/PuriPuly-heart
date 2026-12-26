@@ -290,7 +290,7 @@ impl<R: Runtime> Shared<R> {
             }),
             Command::ModelsRefresh => Plan::act(Lane::Free, |shared: Arc<Self>| async move {
                 shared.runtime.check_dictionary();
-                shared.runtime.check_models().await;
+                shared.refresh_models().await;
                 Ok(Answer::applied())
             })
             .quiet(),

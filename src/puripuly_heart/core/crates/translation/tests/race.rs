@@ -25,6 +25,7 @@ struct World {
     running: Vec<(u64, usize, Runner)>,
     seen: Vec<(u64, usize, &'static str, String)>,
     cancels: Vec<(u64, usize)>,
+    recorded_plan: Option<Plan>,
 }
 
 fn name(runner: Runner) -> String {
@@ -45,7 +46,14 @@ impl World {
     ) {
         for effect in effects {
             match effect {
-                Effect::Start { runner, .. } => {
+                Effect::Start { runner, endpoint } => {
+                    if matches!(runner, Runner::Step(2..)) {
+                        match self.recorded_plan {
+                            Some(TWO_ROUTES) => routes.moved_to(Time(now), 1),
+                            Some(THREE_ROUTES) => routes.moved_to(Time(now), endpoint),
+                            _ => {}
+                        }
+                    }
                     let runs = calls[at]
                         .script
                         .get(&name(runner))
@@ -58,7 +66,11 @@ impl World {
                         .retain(|(_, call, running)| (*call, *running) != (at, runner));
                     self.seen.push((now, at, "stop", name(runner)));
                 }
-                Effect::MovedTo(route) => routes.moved_to(Time(now), route),
+                Effect::MovedTo(route) => {
+                    if !matches!(self.recorded_plan, Some(TWO_ROUTES | THREE_ROUTES)) {
+                        routes.moved_to(Time(now), route);
+                    }
+                }
                 Effect::TrialEnded { route, how } => routes.trial_ended(Time(now), route, how),
                 Effect::AnsweredAsUsual => routes.answered_as_usual(Time(now)),
                 Effect::OtherRouteAnswered(answered) => routes.other_route_answered(answered),
@@ -80,6 +92,7 @@ fn play(plan: Plan, calls: &[Call], checks: &[(u64, u64, String)]) -> (Vec<Value
     let mut routes = Routes::new(plan);
     let mut world = World {
         races: calls.iter().map(|_| None).collect(),
+        recorded_plan: Some(plan),
         ..World::default()
     };
     let mut begun = 0;
@@ -183,7 +196,7 @@ fn play(plan: Plan, calls: &[Call], checks: &[(u64, u64, String)]) -> (Vec<Value
 }
 
 #[test]
-fn races_run_as_they_run_in_python() {
+fn recorded_attempts_run_with_the_route_selection_used_to_record_them() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../../protocol/values/translation/races.json");
     let races: Vec<Value> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -254,6 +267,17 @@ struct Reached {
 
 impl Order {
     fn carry_out(&mut self, effects: Vec<Effect>, reached: &mut Reached) {
+        if [TWO_ROUTES, THREE_ROUTES].contains(&self.plan) {
+            let win = effects.iter().find_map(|effect| match effect {
+                Effect::Won(Runner::Step(index @ 2..)) => Some(*index),
+                _ => None,
+            });
+            let moved = effects.iter().find_map(|effect| match effect {
+                Effect::MovedTo(route) => Some(*route),
+                _ => None,
+            });
+            assert_eq!(moved, win.map(|step| self.routes.current() + step - 1));
+        }
         for effect in effects {
             match effect {
                 Effect::Start { runner, endpoint } => {

@@ -588,6 +588,11 @@ impl Race {
                 losers_until: now.after(LOSER_GRACE),
             };
             self.drop_steps(|progress| progress == Progress::Waiting);
+            if !self.confirms
+                && let Runner::Step(index) = runner
+            {
+                effects.extend(self.steps[index].moves_to.map(Effect::MovedTo));
+            }
             if self.confirms && self.asks_first_route(runner) {
                 effects.push(Effect::FirstRouteWon);
             }
@@ -648,7 +653,9 @@ impl Race {
                     runner: Runner::Step(index),
                     endpoint: step.endpoint,
                 });
-                effects.extend(step.moves_to.map(Effect::MovedTo));
+                if self.confirms {
+                    effects.extend(step.moves_to.map(Effect::MovedTo));
+                }
             }
         }
         let waiting = self.progress.contains(&Progress::Waiting);

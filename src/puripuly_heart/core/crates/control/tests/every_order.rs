@@ -5,6 +5,48 @@ use puripuly_control::schedule::{
     Schedule, SessionId, Submission, Verdict, Work,
 };
 
+#[test]
+fn a_stale_stop_leaves_a_queued_start_alone() {
+    for resource in [
+        Resource::Talk,
+        Resource::Listen,
+        Resource::Translation,
+        Resource::AudioTest,
+    ] {
+        let mut schedule = Schedule::default();
+        let submit = |id, lane, base| {
+            Event::Submitted(Submission {
+                op: OpId(id),
+                lane,
+                base,
+                author: A,
+                work: Work::Run,
+            })
+        };
+        let switch = |on| Lane::Switch { resource, on };
+        let stale = Base::Revision(schedule.revision());
+        schedule.on_event(Event::Changed {
+            author: B,
+            visible: true,
+        });
+        schedule.on_event(submit(1, Lane::Line, Base::Any));
+        schedule.on_event(submit(2, switch(true), Base::Any));
+        assert_eq!(
+            schedule.on_event(submit(3, switch(false), stale)),
+            [Effect::Settle {
+                op: OpId(3),
+                verdict: Verdict::Conflict,
+                saved: None,
+            }]
+        );
+        let effects = schedule.on_event(Event::Ended {
+            op: OpId(1),
+            end: End::Completed,
+        });
+        assert!(effects.contains(&Effect::Run(OpId(2))));
+    }
+}
+
 const A: Author = Author::Session(SessionId(1));
 const B: Author = Author::Session(SessionId(2));
 const KEY: KeyId = KeyId(1);

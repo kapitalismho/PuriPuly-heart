@@ -86,8 +86,16 @@ impl Voices {
         }
     }
 
-    pub fn stopped(&mut self, stopped: impl Fn(Channel) -> bool) {
-        self.0.retain(|known| !stopped(known.channel));
+    pub fn stopped(&mut self, shared: &mut Shared, stopped: impl Fn(Channel) -> bool) {
+        self.0.retain(|known| {
+            if !stopped(known.channel) {
+                return true;
+            }
+            if known.shown && !known.over {
+                shared.tell(Effect::Withdrawn(known.turn));
+            }
+            false
+        });
     }
 
     fn open(&mut self, channel: Channel, voice: VoiceId) -> Option<&mut Voice> {

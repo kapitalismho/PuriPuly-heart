@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use puripuly_messages::{
     AccountsState, Alert, AppState, CaptionsState, ChatMessage, ChatMessagesUpdate, ChatState,
     ChoicesPart, ChoicesState, Collections, ConsentState, ConversationEntry, ConversationUpdate,
@@ -40,11 +40,12 @@ impl<T> Default for Slot<T> {
 
 struct List<T> {
     items: IndexMap<String, (Arc<T>, u64)>,
+    reshaped: u64,
     version: u64,
 }
 
 struct SeenList {
-    items: IndexMap<String, u64>,
+    items: IndexSet<String>,
     version: u64,
 }
 
@@ -52,6 +53,7 @@ impl<T> Default for List<T> {
     fn default() -> Self {
         Self {
             items: IndexMap::new(),
+            reshaped: 0,
             version: 0,
         }
     }
@@ -243,8 +245,9 @@ struct News<T> {
     order: Option<Vec<String>>,
 }
 
-impl<T: PartialEq> List<T> {
-    fn put(&mut self, id: &str, value: Arc<T>, version: u64) -> bool {
+impl<T: Item> List<T> {
+    fn put(&mut self, value: Arc<T>, version: u64) -> bool {
+        let id = value.id();
         match self.items.get_mut(id) {
             Some((held, _)) if *held == value => false,
             Some(slot) => {
@@ -266,36 +269,46 @@ impl<T: PartialEq> List<T> {
             return None;
         }
         let reset = seen.is_none();
-        let known = seen.take().map(|seen| seen.items).unwrap_or_default();
+        let seen = seen.get_or_insert_with(|| SeenList {
+            items: IndexSet::with_capacity(self.items.len()),
+            version: 0,
+        });
         let put: Vec<_> = self
             .items
-            .iter()
-            .filter(|(id, (_, version))| known.get(*id) != Some(version))
-            .map(|(_, (value, _))| value.clone())
+            .values()
+            .filter(|(_, version)| *version > seen.version)
+            .map(|(value, _)| value.clone())
             .collect();
-        let drop: Vec<_> = known
-            .keys()
-            .filter(|id| !self.items.contains_key(*id))
-            .cloned()
-            .collect();
-        let arranged = known
-            .keys()
-            .filter(|id| self.items.contains_key(*id))
-            .chain(self.items.keys().filter(|id| !known.contains_key(*id)))
-            .eq(self.items.keys());
-        *seen = Some(SeenList {
-            items: self
-                .items
-                .iter()
-                .map(|(id, (_, version))| (id.clone(), *version))
-                .collect(),
-            version: self.version,
-        });
-        (reset || !put.is_empty() || !drop.is_empty() || !arranged).then(|| News {
+        let mut drop = Vec::new();
+        let mut order = None;
+        if self.reshaped <= seen.version || reset {
+            seen.items
+                .extend(self.items.keys().skip(seen.items.len()).cloned());
+        } else {
+            seen.items.retain(|id| {
+                let kept = self.items.contains_key(id);
+                if !kept {
+                    drop.push(id.clone());
+                }
+                kept
+            });
+            for id in self.items.keys() {
+                if !seen.items.contains(id) {
+                    seen.items.insert(id.clone());
+                }
+            }
+            if seen.items.iter().ne(self.items.keys()) {
+                order = Some(self.items.keys().cloned().collect());
+                seen.items
+                    .sort_by_cached_key(|id| self.items.get_index_of(id).unwrap());
+            }
+        }
+        seen.version = self.version;
+        (reset || !put.is_empty() || !drop.is_empty() || order.is_some()).then_some(News {
             reset,
             drop,
             put,
-            order: (!arranged).then(|| self.items.keys().cloned().collect()),
+            order,
         })
     }
 }
@@ -344,29 +357,43 @@ impl State {
 
     pub fn put<T: Item>(&self, item: impl Into<Arc<T>>) -> bool {
         let item = item.into();
-        self.change_list(|list, version| {
-            let id = item.id().to_owned();
-            list.put(&id, item, version)
-        })
+        self.change_list(|list, version| list.put(item, version))
     }
 
     pub fn remove<T: Item>(&self, id: &str) -> bool {
-        self.change_list(|list: &mut List<T>, _| list.items.shift_remove(id).is_some())
+        self.change_list(|list: &mut List<T>, version| {
+            if list.items.shift_remove(id).is_none() {
+                return false;
+            }
+            list.reshaped = version;
+            true
+        })
     }
 
     pub fn replace<T: Item>(&self, items: impl IntoIterator<Item = Arc<T>>) -> bool {
         self.change_list(|list, version| {
             let before = std::mem::take(&mut list.items);
             let mut changed = false;
+            let mut reordered = false;
+            list.items.reserve(before.len());
             for (index, item) in items.into_iter().enumerate() {
-                let id = item.id().to_owned();
-                changed |= before.get_index_of(&id) != Some(index);
-                if let Some(held) = before.get(&id) {
-                    list.items.insert(id.clone(), held.clone());
-                }
-                changed |= list.put(&id, item, version);
+                let id = item.id();
+                let previous = before.get_full(id);
+                reordered |= previous.is_some_and(|(old, _, _)| old != index);
+                let stored = match previous {
+                    Some((_, _, (held, when))) if *held == item => (held.clone(), *when),
+                    _ => {
+                        changed = true;
+                        (item.clone(), version)
+                    }
+                };
+                list.items.insert(id.to_owned(), stored);
             }
-            changed || before.len() != list.items.len()
+            if reordered || before.len() != list.items.len() || changed {
+                list.reshaped = version;
+                return true;
+            }
+            false
         })
     }
 

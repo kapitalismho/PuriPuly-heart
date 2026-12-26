@@ -189,7 +189,9 @@ impl Replay {
             }
             "identified" => session.identified(now, key(&step[1])),
             "invite" => return Some(session.invite(now, wall_ms)),
-            "join" => session.join(now, wall_ms, group(&json!(step[1..]))),
+            "join" => {
+                session.join(now, wall_ms, group(&json!(step[1..])));
+            }
             "connected" => session.connected(now, key(&step[1]), hex(&step[2])),
             "disconnected" => session.disconnected(now, key(&step[1])),
             "ready" => session.set_ready(now, flag(&step[1])),
@@ -355,6 +357,33 @@ fn one_among_others_does_what_python_does() {
     }
 }
 
+#[test]
+fn a_retired_invitation_cannot_replace_an_active_group() {
+    let mut session = Session::new([1; 32]);
+    let old = session.invite(Time::ZERO, 0);
+    session.stop(Time(1));
+    let current = session.invite(Time(2), 2);
+    assert!(!session.join(Time(3), 3, old));
+    assert_eq!(session.invitation(), Some(current));
+    assert!(session.enabled());
+}
+
+#[test]
+fn the_invitation_allows_a_first_guest_but_does_not_extend_a_departure() {
+    let mut guest = Session::new([3; 32]);
+    let group = guest.invite(Time::ZERO, 0);
+    guest.tick(Time(601_000));
+    assert_eq!(guest.invitation(), Some(group));
+    let mut two = Two::new();
+    let group = two.ada.invite(two.now, two.now.0);
+    assert!(two.bob.join(two.now, two.now.0, group));
+    two.settle();
+    two.ada.disconnected(two.now, Key([2; 32]));
+    two.ada.tick(two.now.after(599_999));
+    assert!(two.ada.manual());
+    two.ada.tick(two.now.after(600_000));
+    assert!(!two.ada.manual());
+}
 struct Two {
     ada: Session,
     bob: Session,

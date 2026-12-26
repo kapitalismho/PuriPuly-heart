@@ -352,11 +352,11 @@ impl Conversation {
             Event::Stopped(Channel::Own) => {
                 own.speech = Gathering::default();
                 own.cancel(shared, false);
-                voices.stopped(|channel| channel == Channel::Own);
+                voices.stopped(shared, |channel| channel == Channel::Own);
             }
             Event::Stopped(Channel::Peer) => {
                 peer.cancel(shared);
-                voices.stopped(|channel| channel == Channel::Peer);
+                voices.stopped(shared, |channel| channel == Channel::Peer);
                 shared.context.clear_peer();
             }
             Event::Cleared => {
@@ -365,7 +365,7 @@ impl Conversation {
                 own.speech = Gathering::default();
                 own.cancel(shared, true);
                 peer.cancel(shared);
-                voices.stopped(|_| true);
+                voices.stopped(shared, |_| true);
             }
             Event::Tick => {}
         }

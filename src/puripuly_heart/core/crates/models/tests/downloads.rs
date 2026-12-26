@@ -783,9 +783,8 @@ async fn a_damaged_model_is_repaired() {
     room.holds(TRANSLATION);
 
     fs::write(main, "short").unwrap();
-    app.models.refresh();
-    app.until(TRANSLATION, |status| status == Status::Invalid)
-        .await;
+    app.models.refresh().await;
+    assert_eq!(app.status(TRANSLATION), Status::Invalid);
     app.models.obtain(TRANSLATION).await.unwrap();
     room.holds(TRANSLATION);
     assert_eq!(room.names(), [TRANSLATION.id()]);

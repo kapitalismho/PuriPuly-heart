@@ -127,6 +127,14 @@ fn a_microphone_that_dies_every_time_is_returned_to_ever_more_rarely() {
 }
 
 #[test]
+fn refusing_every_probe_also_backs_off() {
+    let mut talk = Talk::new(Saved::Refuses);
+    talk.runs(135);
+    assert_eq!(talk.asked_after, [2_000, 12_000, 72_000, 132_000]);
+    assert_eq!(talk.playing, Some("windows"));
+}
+
+#[test]
 fn a_microphone_that_is_always_silent_costs_three_returns_until_the_devices_change() {
     let mut talk = Talk::new(Saved::StaysSilent);
     talk.runs(3_600);

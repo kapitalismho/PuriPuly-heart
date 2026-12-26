@@ -308,6 +308,12 @@ impl Machine {
         )
     }
 
+    pub(crate) fn checking(&self) -> bool {
+        self.items
+            .values()
+            .any(|item| item.doing == Doing::Checking)
+    }
+
     pub fn is_closed(&self) -> bool {
         self.closing && self.items.values().all(|item| item.doing == Doing::Nothing)
     }

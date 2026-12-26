@@ -115,7 +115,7 @@ struct Viewed {
 struct Invited {
     group: Group,
     open_until: Time,
-    company_at: Time,
+    company_at: Option<Time>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -346,7 +346,9 @@ impl Session {
     }
 
     fn expires_at(&self, invited: &Invited) -> Time {
-        invited.open_until.max(invited.company_at.after(ALONE_MS))
+        invited
+            .company_at
+            .map_or(invited.open_until, |last| last.after(ALONE_MS))
     }
 
     fn expired(&self, now: Time) -> bool {
@@ -370,7 +372,7 @@ impl Session {
     fn expire(&mut self, now: Time) {
         if self.company() {
             if let Some(invited) = &mut self.invited {
-                invited.company_at = now;
+                invited.company_at = Some(now);
             }
         } else if self.expired(now) {
             self.begin_auto(now);
@@ -571,34 +573,34 @@ impl Session {
         group
     }
 
-    pub fn join(&mut self, now: Time, wall_ms: u64, group: Group) {
+    pub fn join(&mut self, now: Time, wall_ms: u64, group: Group) -> bool {
         let lasts = group.until_ms.saturating_sub(wall_ms);
-        let valid = (1..=LONGEST_INVITATION_MS).contains(&lasts);
+        if !(1..=LONGEST_INVITATION_MS).contains(&lasts) || self.retired.contains(&group.session) {
+            return false;
+        }
         let expired = self.expired(now);
         if let Some(invited) = &mut self.invited
             && invited.group.session == group.session
         {
-            if invited.group.secret == group.secret && !expired {
-                if valid && group.until_ms > invited.group.until_ms {
-                    invited.group = group;
-                    invited.open_until = invited.open_until.max(now.after(lasts));
-                }
-                return;
+            if invited.group.secret != group.secret || expired {
+                return false;
             }
-            return self.stop(now);
-        }
-        if !valid || self.retired.contains(&group.session) {
-            return self.stop(now);
+            if group.until_ms > invited.group.until_ms {
+                invited.group = group;
+                invited.open_until = invited.open_until.max(now.after(lasts));
+            }
+            return true;
         }
         self.move_room();
         self.retire_invitation();
         self.invited = Some(Invited {
             group,
             open_until: now.after(lasts),
-            company_at: now,
+            company_at: None,
         });
         self.enabled = true;
         self.reset(now);
+        true
     }
 
     fn register(&mut self, key: Key) {
@@ -845,7 +847,7 @@ impl Session {
         if self.company()
             && let Some(invited) = &mut self.invited
         {
-            invited.company_at = now;
+            invited.company_at = Some(now);
         }
         self.links.retain(|link| link.key != key);
         self.authorized.remove(&key);

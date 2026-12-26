@@ -200,6 +200,9 @@ impl Chatbox {
             return effects;
         }
         match event {
+            Event::Turn(OwnTurn(turn)) if turn.phase == TurnPhase::Cancelled => {
+                self.withdraw(now, turn.id, &mut effects);
+            }
             Event::Turn(OwnTurn(turn)) => self.turn(&turn),
             Event::Withdrawn(turn) => self.withdraw(now, turn, &mut effects),
             Event::Settings(settings) => self.settings = settings,
@@ -255,9 +258,7 @@ impl Chatbox {
         }
         offer.closed |= turn.phase != TurnPhase::Open;
         offer.done = turn.settled();
-        let message = (turn.phase != TurnPhase::Cancelled)
-            .then(|| Message::of(turn, &offer.settings))
-            .flatten();
+        let message = Message::of(turn, &offer.settings);
         match message {
             None => {
                 offer.held = None;

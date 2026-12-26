@@ -169,10 +169,8 @@ fn preset(settings: &Settings, slot: Option<u8>) -> Option<&PresetSlot> {
 }
 
 impl<R: Runtime> Core<R> {
-    pub fn competes(&mut self, command: &str) {
-        if !self.voice.stepping && COMPETING.contains(&command) {
-            self.retire_command("state_changed");
-        }
+    pub fn competes(&self, command: &str) -> bool {
+        !self.voice.stepping && COMPETING.contains(&command)
     }
 
     pub fn intent_moves(&mut self, by: Option<OpId>) {

@@ -87,6 +87,7 @@ pub fn start(setup: Setup) -> (ModelsHandle, UnboundedReceiver<Release>) {
         releases,
         snapshot,
         callers: BTreeMap::new(),
+        refreshing: Vec::new(),
         running: BTreeMap::new(),
         closing: Vec::new(),
     };
@@ -180,8 +181,8 @@ impl ModelsHandle {
         let _ = self.requests.send(Request::Tell(Event::Damaged(package)));
     }
 
-    pub fn refresh(&self) {
-        let _ = self.requests.send(Request::Tell(Event::Refresh));
+    pub async fn refresh(&self) {
+        let _ = self.send(Event::Refresh).await;
     }
 
     pub fn set_locale(&self, locale: &str) {
@@ -220,6 +221,7 @@ struct Owner {
     releases: UnboundedSender<Release>,
     snapshot: watch::Sender<Arc<Snapshot>>,
     callers: BTreeMap<Package, Vec<oneshot::Sender<Answer>>>,
+    refreshing: Vec<oneshot::Sender<Answer>>,
     running: BTreeMap<Package, Stop>,
     closing: Vec<oneshot::Sender<()>>,
 }
@@ -288,6 +290,7 @@ impl Owner {
             return;
         }
         match &event {
+            Event::Refresh => self.refreshing.push(reply),
             Event::Obtain(package) | Event::Work(package, _) | Event::Delete(package) => {
                 self.callers.entry(*package).or_default().push(reply);
             }
@@ -313,6 +316,11 @@ impl Owner {
             }
             changed
         });
+        if !self.refreshing.is_empty() && !self.machine.checking() {
+            for reply in self.refreshing.drain(..) {
+                let _ = reply.send(Ok(Ok(())));
+            }
+        }
     }
 
     fn carry_out(&mut self, effect: Effect) {

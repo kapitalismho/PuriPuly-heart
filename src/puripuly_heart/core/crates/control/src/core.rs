@@ -107,6 +107,7 @@ pub(crate) struct Plan<R> {
 }
 
 struct Job<R> {
+    retires_voice: bool,
     key: Option<(String, Option<Secret>)>,
     replacing: Option<Replacing<R>>,
     kept: Option<(String, Secret)>,
@@ -451,7 +452,10 @@ impl<R: Runtime> Core<R> {
         let Submitted::New(op) = submitted else {
             return Ok(submitted);
         };
-        self.competes(command);
+        let competes = self.competes(command);
+        if competes && plan.base == Base::Any {
+            self.retire_command("state_changed");
+        }
         let submission = Submission {
             op,
             lane: plan.lane,
@@ -460,6 +464,7 @@ impl<R: Runtime> Core<R> {
             work,
         };
         let job = Job {
+            retires_voice: competes && plan.base != Base::Any,
             key: plan.key,
             replacing: plan.replacing,
             kept: None,
@@ -734,6 +739,12 @@ impl<R: Runtime> Shared<R> {
     }
 
     fn carry_out(self: &Arc<Self>, core: &mut Core<R>, effect: Effect) {
+        if let Effect::Run(op) | Effect::StoreKey(op) | Effect::Save(op) = effect
+            && let Some(job) = core.jobs.get_mut(&op)
+            && std::mem::take(&mut job.retires_voice)
+        {
+            core.retire_command("state_changed");
+        }
         let (op, step) = match effect {
             Effect::Run(op) => {
                 if let Some(now) = core.jobs.get_mut(&op).and_then(|job| job.now.take()) {
@@ -934,24 +945,32 @@ impl<R: Runtime> Shared<R> {
         };
         let held = self.secrets.get(&name).await;
         let same = held.as_ref().is_ok_and(|held| *held == value);
-        let held = held.ok().flatten().filter(|held| !held.is_blank());
-        if let Some((_, kept)) = kept {
-            if held != Some(kept) {
-                return KeyStore::Overtaken;
-            }
-        } else if let Some(held) = held.filter(|_| checks_another && !same) {
-            self.change(|core| {
-                if let Some(job) = core.jobs.get_mut(&op) {
-                    job.key = Some((name.clone(), value));
-                    job.kept = Some((name.clone(), held));
+        let replaced = match held {
+            Ok(held) => {
+                if let Some((_, kept)) = kept {
+                    if held.as_ref() != Some(&kept) {
+                        return KeyStore::Overtaken;
+                    }
+                } else if checks_another
+                    && !same
+                    && held.as_ref().is_some_and(|key| !key.is_blank())
+                {
+                    self.change(|core| {
+                        if let Some(job) = core.jobs.get_mut(&op) {
+                            job.key = Some((name.clone(), value));
+                            job.kept = held.map(|key| (name.clone(), key));
+                        }
+                        core.show_replacing(&name);
+                    });
+                    return KeyStore::AnotherKept;
                 }
-                core.show_replacing(&name);
-            });
-            return KeyStore::AnotherKept;
-        }
-        let replaced = self.secrets.replace(&name, value).await;
+                self.secrets.replace_if_current(&name, value, held).await
+            }
+            Err(failure) => Err(failure),
+        };
         let (previous, failure) = match replaced {
-            Ok(previous) => (Some(previous), None),
+            Ok(Some(previous)) => (Some(previous), None),
+            Ok(None) => return KeyStore::Overtaken,
             Err(failure) => (None, Some(failure)),
         };
         let stored = previous.is_some();
@@ -1359,7 +1378,7 @@ impl<R: Runtime> Shared<R> {
         else {
             return;
         };
-        for waiter in waiters {
+        for waiter in waiters.into_iter().filter(|waiter| !waiter.is_closed()) {
             let _ = waiter.send(record.receipt(&self.instance));
         }
         if let Some(operation) = record.operation() {

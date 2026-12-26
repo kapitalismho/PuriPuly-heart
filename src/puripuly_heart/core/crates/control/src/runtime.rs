@@ -172,7 +172,7 @@ pub enum Notice {
     Microphone(microphone::State),
     Loopback(loopback::Captured),
     Microphones(Arc<microphone::Listing>),
-    Models(Arc<models::Snapshot>),
+    Models,
     Processor(Channel, local::Status),
     Gpu(local::Status),
     Gemma(Arc<gemma::Status>),
@@ -258,6 +258,7 @@ pub trait Runtime: Send + Sync + 'static {
     fn cancel_model(&self, package: models::Package) -> impl Future<Output = bool> + Send;
 
     fn check_models(&self) -> impl Future<Output = ()> + Send;
+    fn model_snapshot(&self) -> Arc<models::Snapshot>;
 
     fn gpu_status(&self) -> local::Status;
 

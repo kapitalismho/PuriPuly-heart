@@ -464,6 +464,9 @@ impl<R: Runtime> Core<R> {
     }
 
     pub fn models_moved(&mut self, snapshot: Arc<Snapshot>) {
+        if Arc::ptr_eq(&self.machines.models, &snapshot) {
+            return;
+        }
         let before = std::mem::replace(&mut self.machines.models, snapshot.clone());
         for package in Package::MODELS {
             let (old, new) = (before.of(package), snapshot.of(package));
@@ -676,6 +679,11 @@ impl<R: Runtime> Shared<R> {
         Answer::failed(&recorded, Message::new("operation.failed"))
     }
 
+    pub async fn refresh_models(self: &Arc<Self>) {
+        self.runtime.check_models().await;
+        self.change(|core| core.models_moved(self.runtime.model_snapshot()));
+    }
+
     fn recognition_models(&self) -> Value {
         self.look(|core| {
             let failures = core.machines.model_failures(&self.failures);
@@ -790,7 +798,7 @@ pub(crate) fn cancel_install<R: Runtime>(backend: Backend) -> Plan<R> {
 
 pub(crate) fn prepare<R: Runtime>() -> Plan<R> {
     Plan::act(Lane::Ordered, |shared: Arc<Shared<R>>| async move {
-        shared.runtime.check_models().await;
+        shared.refresh_models().await;
         Ok(Answer::applied().with("models", shared.recognition_models()))
     })
 }

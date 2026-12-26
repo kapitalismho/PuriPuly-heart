@@ -216,8 +216,15 @@ impl<R: Runtime> Shared<R> {
     fn publish_conversation(&self, core: &mut Core<R>) {
         let moved = std::mem::take(&mut core.moved);
         if std::mem::take(&mut core.redraw) {
-            core.times
-                .retain(|turn, _| core.history.entries().iter().any(|entry| entry.id == *turn));
+            if core.times.len() != core.history.entries().len() {
+                let kept: std::collections::HashSet<_> = core
+                    .history
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.id)
+                    .collect();
+                core.times.retain(|turn, _| kept.contains(turn));
+            }
             let entries: Vec<_> = core
                 .history
                 .entries()

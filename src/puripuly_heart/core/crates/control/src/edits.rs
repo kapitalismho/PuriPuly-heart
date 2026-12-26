@@ -178,7 +178,12 @@ fn keep_slot(
     let (before, after) = (place(held.settings), place(&settings));
     Edited::shaped(settings, move |answer| {
         if answer.saved() {
-            preset(finish(Outcome::preset_saved(after, true)))
+            let outcome = if answer.outcome.status == Status::Applied {
+                Outcome::preset_saved(after, true)
+            } else {
+                answer.outcome.for_preset(after).with("saved", true)
+            };
+            preset(finish(outcome))
         } else {
             told_as(preset(Outcome::preset_not_saved(before)), &answer)
         }
@@ -321,7 +326,11 @@ pub(crate) fn activate_preset(held: &Held<'_>, slot: Option<u8>) -> Edited {
     settings.intent.presets.active_slot = slot;
     Edited::shaped(settings, move |answer| {
         if answer.saved() {
-            saved(Outcome::new(Status::Applied))
+            if answer.outcome.status == Status::Applied {
+                saved(Outcome::new(Status::Applied))
+            } else {
+                saved(answer.outcome)
+            }
         } else {
             let outcome = Outcome::new(Status::PersistenceFailed).with("saved", false);
             told_as(preset(outcome), &answer)
