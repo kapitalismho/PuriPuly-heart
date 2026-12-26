@@ -13,7 +13,7 @@ export interface TraceStep<State> {
 export interface TraceRequest {
   spec: URL;
   main: string;
-  step?: string;
+  step: string;
   traces: number;
   steps: number;
 }
@@ -54,16 +54,40 @@ function readTrace<State>(path: string): TraceStep<State>[] {
   });
 }
 
-export function readTraces<State>(request: TraceRequest): { seed: string; traces: TraceStep<State>[][] } {
+export interface Room<World> {
+  follow(step: TraceStep<World>, before: World): Promise<void>;
+}
+
+export async function followTraces<World>(request: TraceRequest, enter: (world: World) => Room<World>): Promise<void> {
+  const { seed, traces } = readTraces<{ w: World }>(request);
+  for (const [number, [first, ...steps]] of traces.entries()) {
+    const room = enter(first.state.w);
+    let before = first.state.w;
+    const taken: string[] = [];
+    for (const { action, picks, state } of steps) {
+      taken.push(`${action} ${JSON.stringify(picks)}`);
+      try {
+        await room.follow({ action, picks, state: state.w }, before);
+      } catch (error) {
+        throw new Error(`Trace ${number} of QUINT_SEED=${seed} ${request.step} fails at step ${taken.length}\n${taken.join('\n')}`, {
+          cause: error,
+        });
+      }
+      before = state.w;
+    }
+  }
+}
+
+function readTraces<State>(request: TraceRequest): { seed: string; traces: TraceStep<State>[][] } {
   const saved = process.env.QUINT_TRACE;
   if (saved) return { seed: saved, traces: [readTrace<State>(saved)] };
   const seed = process.env.QUINT_SEED ?? `0x${crypto.getRandomValues(new Uint32Array(1))[0].toString(16)}`;
   const folder = mkdtempSync(join(tmpdir(), 'quint-'));
   try {
     const spec = fileURLToPath(request.spec);
-    const count = String(request.traces);
+    const count = process.env.QUINT_TRACES ?? String(request.traces);
     const args = [
-      'run', spec, '--main', request.main, '--step', request.step ?? 'step', '--seed', seed, '--mbt', '--no-invariant',
+      'run', spec, '--main', request.main, '--step', request.step, '--seed', seed, '--mbt', '--no-invariant',
       '--max-samples', count, '--n-traces', count, '--max-steps', String(request.steps),
       '--out-itf', join(folder, '{seq}.itf.json'), '--verbosity', '0',
     ];
