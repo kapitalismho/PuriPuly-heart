@@ -9,12 +9,31 @@ runs:
         path: |
           ~/.quint
           ~/quint
-        key: quint-0.35.1-${{ runner.os }}-${{ runner.arch }}
+        key: quint-0.35.1-evaluator-0.8.0-${{ runner.os }}-${{ runner.arch }}
     - shell: pwsh
       run: |
         $PSNativeCommandUseErrorActionPreference = $true
         if ('${{ steps.cache.outputs.cache-hit }}' -ne 'true') {
-          npm install --prefix "$HOME/quint" @informalsystems/quint@0.35.1
+          npm install --ignore-scripts --prefix "$HOME/quint" @informalsystems/quint@0.35.1
+          $version = 'v0.8.0'
+          if ($IsWindows) {
+            $asset = 'quint_evaluator-x86_64-pc-windows-msvc.zip'
+            $sha = 'fc15ed5776f1e3f140e3e6fa647d5ca9b017c62dce7a8435db709b192e3b1111'
+          } else {
+            $asset = 'quint_evaluator-x86_64-unknown-linux-gnu.tar.gz'
+            $sha = '774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51'
+          }
+          $archive = Join-Path $env:RUNNER_TEMP $asset
+          $dir = "$HOME/.quint/rust-evaluator-$version"
+          Invoke-WebRequest "https://github.com/quint-co/quint/releases/download/evaluator/$version/$asset" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $sha) { throw "Unexpected digest for $asset" }
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          if ($IsWindows) {
+            Expand-Archive -LiteralPath $archive -DestinationPath $dir -Force
+          } else {
+            tar -xzf $archive -C $dir
+            chmod +x "$dir/quint_evaluator"
+          }
         }
         $bin = "$HOME/quint/node_modules/.bin"
         $bin >> $env:GITHUB_PATH

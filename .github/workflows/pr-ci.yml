@@ -83,6 +83,7 @@ jobs:
     timeout-minutes: 20
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_TARGET_DIR: &core-target ${{ github.workspace }}/src/puripuly_heart/core/target
     steps:
       - *checkout
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
@@ -102,6 +103,8 @@ jobs:
     if: contains(fromJSON(needs.plan.outputs.jobs), 'core-tests')
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: *core-target
     strategy:
       fail-fast: false
       matrix:
