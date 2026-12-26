@@ -24,6 +24,7 @@ import {
   createTestBrokerEnv,
   type TestBrokerEnv,
 } from './test-support/sqlite-d1';
+import { readBrokerMigrationSql } from './test-support/migrations';
 import { reconcileStaleManagedKeyDeliveries } from '../src/scheduled';
 
 const NOW = new Date('2026-09-01T10:00:00.000Z');
@@ -827,5 +828,66 @@ describe('managed operation lifecycle', () => {
     expect(result.expired).toBe(1);
     expect((await getManagedOperation(env.BROKER_DB, operationId))?.state).toBe('ACTIVE');
     expect((await getManagedOperation(env.BROKER_DB, other.operationId))?.state).toBe('FAILED');
+  });
+
+  it('sweeps without scanning settled operations or attempts', async () => {
+    const statements: Array<{ sql: string; params: (string | number | bigint | null)[] }> = [];
+    const env = createTestBrokerEnv({
+      beforeRun: ({ sql, params }) => { statements.push({ sql, params }); },
+      afterAll: ({ sql, params }) => { statements.push({ sql, params }); },
+    });
+    await sweepStaleManagedOperations(env, NOW);
+
+    const plan = (fragment: string) => {
+      const { sql, params } = statements.find((statement) => statement.sql.includes(fragment))!;
+      return (env.__db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>).map(({ detail }) => detail);
+    };
+    expect(plan("legacy_cleanup_state = 'unclassified'")).toContain('SCAN managed_operation_attempts USING INDEX idx_managed_attempt_create_pending');
+    expect(plan('SET cleanup_settled = 1')).toContainEqual(expect.stringContaining('idx_managed_operations_failed_unsettled'));
+    const due = plan('AS cleanup_attempt_id');
+    expect(due).toContainEqual(expect.stringContaining('idx_managed_operations_failed_unsettled'));
+    expect(due.filter((detail) => detail.includes('idx_managed_attempt_legacy_cleanup'))).toHaveLength(1);
+    expect(due.filter((detail) => detail.startsWith('SCAN'))).toEqual([]);
+  });
+
+  it.each(['migration', 'sweep'] as const)('settles only failed operations with nothing left to clean or activate during %s', async (via) => {
+    const env = createTestBrokerEnv(via === 'migration' ? { throughMigration: '0032_installation_key_rotation.sql' } : {});
+    const seed = (id: string, attempt: { outcome: string; inFlight?: number } | null, index = 1, acknowledged = false) => {
+      const hash = Buffer.from(id).toString('hex').padEnd(64, '0');
+      env.__db.prepare(
+        `INSERT INTO managed_operations (operation_id, issue_source, subject_ref, installation_id, state, attempt_count, current_attempt_index,
+           resume_token_hash, auth_expires_at, failure_reason, client_action)
+         VALUES (?, 'qq', ?, 'installation', 'FAILED', ?, ?, ?, ?, 'authorization_expired', 'action_required')`,
+      ).run(`ph-mop-v1_${id}`, id, index, index, `ph-mop-resume-v1_${hash}`, NOW.toISOString());
+      if (attempt) {
+        env.__db.prepare(
+          `INSERT INTO managed_operation_attempts (operation_id, attempt_index, provider_key_name, outcome, create_in_flight, legacy_cleanup_state)
+           VALUES (?, 1, ?, ?, ?, 'resolved')`,
+        ).run(`ph-mop-v1_${id}`, id, attempt.outcome, attempt.inFlight ?? 0);
+      }
+      if (acknowledged) {
+        env.__db.prepare(
+          `INSERT INTO managed_key_deliveries (delivery_id, issue_source, managed_credential_ref, ack_token_hash, status, created_at, expires_at,
+             acknowledged_at, operation_id, attempt_index) VALUES (?, 'qq', ?, ?, 'acknowledged', ?, ?, ?, ?, 1)`,
+        ).run(id, id, `ph-delivery-ack-token-v1_${hash}`, ...Array(3).fill(NOW.toISOString()), `ph-mop-v1_${id}`);
+      }
+    };
+    seed('cleaned', { outcome: 'cleaned' });
+    seed('never-attempted', null, 0);
+    seed('uncleaned', { outcome: 'unknown', inFlight: 1 });
+    seed('late-create', { outcome: 'cleaned', inFlight: 1 });
+    seed('missing-attempt', null);
+    seed('superseded-only', { outcome: 'cleaned' }, 2);
+    seed('acknowledged', { outcome: 'cleaned' }, 1, true);
+
+    if (via === 'migration') {
+      env.__db.exec(readBrokerMigrationSql('0033_bound_scheduled_cleanup_scans.sql'));
+    } else {
+      mockProviderList({});
+      await sweepStaleManagedOperations(env, NOW);
+    }
+    expect(
+      env.__db.prepare('SELECT operation_id FROM managed_operations WHERE cleanup_settled = 1 ORDER BY operation_id').all(),
+    ).toEqual([{ operation_id: 'ph-mop-v1_cleaned' }, { operation_id: 'ph-mop-v1_never-attempted' }]);
   });
 });

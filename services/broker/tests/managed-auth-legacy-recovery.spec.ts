@@ -52,6 +52,7 @@ function migrate(env: TestBrokerEnv) {
   env.__db.exec(readBrokerMigrationSql('0030_puri_first_enrollment_limits.sql'));
   env.__db.exec('BEGIN'); env.__db.exec(readBrokerMigrationSql('0031_photo_managed_access.sql')); env.__db.exec('COMMIT');
   env.__db.exec(readBrokerMigrationSql('0032_installation_key_rotation.sql'));
+  env.__db.exec(readBrokerMigrationSql('0033_bound_scheduled_cleanup_scans.sql'));
 }
 
 function retained(env: TestBrokerEnv, seeded: Awaited<ReturnType<typeof seedOriginalFailure>>) {

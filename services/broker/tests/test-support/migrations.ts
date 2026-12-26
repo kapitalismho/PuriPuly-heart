@@ -39,3 +39,34 @@ export function applyBrokerMigrations(
     db.exec(readBrokerMigrationSql(fileName));
   }
 }
+
+let migratedDatabaseSql: string | undefined;
+
+export function createMigratedBrokerDatabase(): DatabaseSync {
+  migratedDatabaseSql ??= dumpMigratedDatabase();
+  const db = new DatabaseSync(':memory:');
+  db.exec(migratedDatabaseSql);
+  return db;
+}
+
+function dumpMigratedDatabase(): string {
+  const db = new DatabaseSync(':memory:');
+  try {
+    applyBrokerMigrations(db);
+    const schema = db
+      .prepare("SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid")
+      .all() as Array<{ type: string; name: string; sql: string }>;
+    const tables = schema.filter(({ type }) => type === 'table');
+    const rows = [...tables.map(({ name }) => name), 'sqlite_sequence'].flatMap((table) => {
+      const values = db.prepare('SELECT name FROM pragma_table_info(?)').all(table)
+        .map(({ name }) => `quote("${name}")`)
+        .join(" || ', ' || ");
+      return db.prepare(`SELECT 'INSERT INTO "${table}" VALUES (' || ${values} || ')' AS sql FROM "${table}"`)
+        .all() as Array<{ sql: string }>;
+    });
+    const statements = [...tables, ...rows, ...schema.filter(({ type }) => type !== 'table')];
+    return ['BEGIN', ...statements.map(({ sql }) => sql), 'COMMIT'].join(';\n');
+  } finally {
+    db.close();
+  }
+}
