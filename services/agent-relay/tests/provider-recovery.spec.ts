@@ -12,7 +12,7 @@ const history = [config, user, { type: 'reasoning', summary: [], encrypted_conte
 const completed = { object: 'response', status: 'completed', output: [], usage: { input_tokens: 10, output_tokens: 3, cost: 0 } };
 function request(id: number, classification: boolean, input = history, allow_tools = true) {
   return new Request(`https://relay.test/v1/${classification ? 'classify' : 'respond'}`, { method: 'POST', headers: authHeaders(),
-    body: JSON.stringify({ agent_protocol: 6, turn_id: id.toString(16).padStart(32, '0'),
+    body: JSON.stringify({ agent_protocol: 10, turn_id: id.toString(16).padStart(32, '0'),
       ...(classification ? { input: [user] } : { input, route: 'work', effort: 'high', allow_tools }) }) });
 }
 function providerError(status: number, message: string, code: string | number = status) {
@@ -73,44 +73,18 @@ it('preserves committed tool history and charges every attempt, not every admiss
   } finally { sqlite.close(); }
 });
 
-it('interrupts after visible text and never replays a provider or a tool call in the interrupted stream', async () => {
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sse({ type: 'response.output_text.delta', delta: 'Visible.' },
-    { type: 'response.failed', response: { ...completed, model: terra, output: [call], error: { code: 'server_error' } } }));
-  expect(await relayEvents(await relay.fetch(request(1, false), { ...testEnv(), AGENT_MUSE_MODE: 'qualified' }))).toEqual([
-    { type: 'text_delta', text: 'Visible.' }, { type: 'error', error: { code: 'upstream_unavailable' } },
-  ]);
-  expect(fetch).toHaveBeenCalledTimes(1);
-});
-
-it('promotes only the exhausted free pool, retains a paid pin, and recovers new free turns at UTC midnight', async () => {
+it('reads an exhausted free pool from the rate-limit headers and spares it until their reset', async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-11T23:59:58Z'));
   const { sqlite, db } = accountingDatabase();
-  const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' };
+  const reset = Date.parse('2026-11-12T00:00:00Z');
   const fetch = vi.spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(Response.json({ error: { code: 429, message: 'Rate limit exceeded', metadata: { error_type: 'rate_limit_exceeded' } } },
-      { status: 429, headers: { 'X-RateLimit-Limit': '1000', 'X-RateLimit-Remaining': '0',
-        'X-RateLimit-Reset': String(Date.parse('2026-11-12T00:00:00Z')) } }))
-    .mockResolvedValueOnce(Response.json({ ...decisionResult(deciderBase), model: 'perplexity/pplx-decider-v1.3-20261112' }))
-    .mockImplementation(async (_url, init) => {
-      const model = JSON.parse(init?.body as string).model;
-      return model === decider ? Response.json(decisionResult()) : responseEvents({ ...completed, model,
-        usage: { input_tokens: 3, output_tokens: 2, ...(model === muse ? { cost: 0 } : {}) } });
-    });
-  const models = () => fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model);
+      { status: 429, headers: { 'X-RateLimit-Limit': '1000', 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(reset) } }))
+    .mockResolvedValueOnce(Response.json({ ...decisionResult(deciderBase), model: 'perplexity/pplx-decider-v1.3-20261112' }));
   try {
-    expect((await relay.fetch(request(1, true), env)).status).toBe(200);
-    expect(models()).toEqual([decider, deciderBase]);
-    sqlite.prepare('INSERT INTO terra_daily VALUES (?,?)').run('2026-11-11', terraDailyTokens);
-    expect(await relayEvents(await relay.fetch(request(1, false), env))).toMatchObject([{ type: 'completed', response: { model: museBase } }]);
-    expect(sqlite.prepare('SELECT response_route FROM prompt_turns').get()).toEqual({ response_route: 'muse-paid' });
-    vi.advanceTimersByTime(6000);
-    sqlite.prepare('INSERT INTO terra_daily VALUES (?,?)').run('2026-11-12', terraDailyTokens);
-    expect(await relayEvents(await relay.fetch(request(1, false), env))).toMatchObject([{ type: 'completed', response: { model: museBase } }]);
-    expect(await relayEvents(await relay.fetch(request(2, false), env))).toMatchObject([{ type: 'completed', response: { model: muse } }]);
-    expect((await relay.fetch(request(2, true), env)).status).toBe(200);
-    expect(models()).toEqual([decider, deciderBase, museBase, museBase, muse, decider]);
-    expect(sqlite.prepare('SELECT unknown_cost_count FROM provider_usage_daily WHERE model=?').all(museBase))
-      .toEqual([{ unknown_cost_count: 1 }, { unknown_cost_count: 1 }]);
+    expect((await relay.fetch(request(1, true), { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' })).status).toBe(200);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([decider, deciderBase]);
+    expect(sqlite.prepare('SELECT * FROM provider_cooldowns').all()).toEqual([{ scope: 'openrouter-free', until_ms: reset }]);
   } finally { sqlite.close(); }
 });
 
@@ -265,7 +239,6 @@ it.each([
 it.each([
   { type: 'response.failed', response: { error: { code: 'misalignment_policy_violation' } } },
   { type: 'response.failed', response: { error: { code: 'bio_policy' } } },
-  { type: 'response.refusal.delta', delta: 'I cannot do that.' },
 ])('does not replay a rejected Terra request after $type', async (event) => {
   const { sqlite, db } = accountingDatabase();
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sse(event));

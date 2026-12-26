@@ -45,11 +45,10 @@ export async function receivePhoto(
   try { body = await readRequestJson(request, policy.maxBodyBytes); } catch (caught) {
     return error(caught instanceof Error && caught.message === 'request_too_large' ? 413 : 400, 'invalid_photo_request');
   }
-  const sized = isRecord(body) && body.photo_protocol === 2;
-  const size: unknown = isRecord(body) && sized ? body.image_size : [1280, 720];
-  if (!isRecord(body) || Object.keys(body).length !== (sized ? 5 : 4)
-    || !Object.keys(body).every((key) => ['photo_protocol', 'request_id', 'image_base64', 'target_language', ...(sized ? ['image_size'] : [])].includes(key))
-    || (body.photo_protocol !== 1 && !sized)
+  const size: unknown = isRecord(body) ? body.image_size : undefined;
+  if (!isRecord(body) || Object.keys(body).length !== 5
+    || !Object.keys(body).every((key) => ['photo_protocol', 'request_id', 'image_base64', 'target_language', 'image_size'].includes(key))
+    || body.photo_protocol !== 2
     || !Array.isArray(size) || size.length !== 2
     || !((size[0] === 1280 && size[1] === 720) || (size[0] === 720 && size[1] === 1280))
     || typeof body.request_id !== 'string' || !/^[a-f0-9]{32}$/.test(body.request_id)
@@ -59,9 +58,7 @@ export async function receivePhoto(
     || typeof body.target_language !== 'string' || !Object.hasOwn(contract.languages, body.target_language)) {
     return error(400, 'invalid_photo_request');
   }
-  const layout = sized && request.headers.get('X-Puripuly-Photo-Layout') === '1';
-  const prompt = !layout ? contract
-    : request.headers.get('X-Puripuly-Photo-Font') === '1' ? contract.font : contract.layout;
+  const prompt = request.headers.get('X-Puripuly-Photo-Font') === '1' ? contract.font : contract.layout;
   const language = contract.languages[body.target_language as keyof typeof contract.languages];
   let admission;
   try { admission = await checkPhotoAllowance(env, installation, body.request_id, policy); }

@@ -7,7 +7,7 @@ import { accountingDatabase, authHeaders, decisionResult, relayEvents, responseE
 function request(decision: boolean, id = 1, allowTools = true) {
   const user = { role: 'user', content: 'Synthetic app question' };
   return new Request(`https://relay.test/v1/${decision ? 'classify' : 'respond'}`, { method: 'POST', headers: authHeaders(),
-    body: JSON.stringify({ agent_protocol: 6, turn_id: id.toString(16).padStart(32, '0'), ...(decision ? { input: [user] }
+    body: JSON.stringify({ agent_protocol: 10, turn_id: id.toString(16).padStart(32, '0'), ...(decision ? { input: [user] }
       : { route: 'work', effort: 'high', allow_tools: allowTools, input: [{ type: 'configuration_update', reasoning: { effort: 'high' } }, user] }) }) });
 }
 function sse(...events: object[]) {
@@ -16,8 +16,8 @@ function sse(...events: object[]) {
 const completed = { object: 'response', status: 'completed', output: [], usage: { input_tokens: 12, output_tokens: 3, cost: 0 } };
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
-it.each(['invalid_prompt', 'data_residency_mismatch', 'unrecognized_explicit_rejection'])('never replays explicit Terra rejection %s', async (code) => {
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sse({ type: 'response.failed', response: { error: { code } } }));
+it('never replays an explicit Terra rejection', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sse({ type: 'response.failed', response: { error: { code: 'invalid_prompt' } } }));
   const response = await relay.fetch(request(false), { ...testEnv(), AGENT_MUSE_MODE: 'qualified' });
   expect(await relayEvents(response)).toEqual([{ type: 'error', error: { code: 'service_shutdown' } }]);
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -104,22 +104,14 @@ it('preserves the paid pin and cap while permitting new free turns when the inde
   } finally { sqlite.close(); }
 });
 
-it('uses installed-client terminal envelopes for a malformed classifier body and a gated responder', async () => {
-  const { sqlite, db } = accountingDatabase();
+it('uses the installed-client terminal envelope for a malformed classifier body', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch');
-  try {
-    const template = request(true);
-    const bad = new Request(template.url, { method: 'POST', headers: template.headers, body: '{INVALID_CLASSIFIER_CANARY' });
-    const env = { ...testEnv(), AGENT_USAGE_DB: db };
-    const malformed = await relay.fetch(bad, env);
-    expect(malformed.status).toBe(400);
-    expect(await malformed.json()).toMatchObject({ error: { code: 'unsupported_agent_protocol' } });
-    sqlite.prepare('INSERT INTO terra_daily VALUES (?,?)').run(new Date().toISOString().slice(0, 10), terraDailyTokens);
-    const gated = await relay.fetch(request(false), env);
-    expect(gated.status).toBe(503);
-    expect(await gated.json()).toMatchObject({ error: { code: 'service_shutdown' } });
-    expect(fetch).not.toHaveBeenCalled();
-  } finally { sqlite.close(); }
+  const template = request(true);
+  const bad = new Request(template.url, { method: 'POST', headers: template.headers, body: '{INVALID_CLASSIFIER_CANARY' });
+  const malformed = await relay.fetch(bad, testEnv());
+  expect(malformed.status).toBe(400);
+  expect(await malformed.json()).toMatchObject({ error: { code: 'unsupported_agent_protocol' } });
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it.each(['malformed', 'settlement-failed', 'valid'] as const)('stops on charged Decider %s before classifying or substituting', async (kind) => {

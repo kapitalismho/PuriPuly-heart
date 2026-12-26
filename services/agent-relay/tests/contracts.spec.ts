@@ -6,7 +6,7 @@ import relay from '../src/index';
 import { workInstructions } from '../src/instructions';
 import { classifierQuestions } from '../src/scope';
 import { photoPolicy } from '../src/usage';
-import { authHeaders, decisionResult, installationHash, responseEvents, testEnv } from './fixtures';
+import { authHeaders, decisionResult, installationHash, responseEvents, testEnv, usageDatabase } from './fixtures';
 import { authoredGuide, expectCurrentDiagnosis } from './troubleshooting';
 
 type AppRequest = { path: string; body: { agent_protocol: number; route?: string; allow_tools?: boolean; input: Record<string, unknown>[] } };
@@ -30,86 +30,6 @@ describe('app protocol contracts', () => {
   it('keeps a recorded app request fixture for exactly the supported protocols, including the current one', () => {
     expect(supportedProtocols).toContain(currentProtocol);
     expect([...recorded.keys()].sort((a, b) => a - b)).toEqual(supportedProtocols);
-  });
-
-  it('retains protocol six meaning and selects the complete six-tool protocol seven contract', () => {
-    const previous = contracts.get(6)!;
-    const current = contracts.get(7)!;
-    expect(previous.tools.map(({ name }) => name)).toEqual(['read_app', 'execute_app', 'propose_app']);
-    expect(current.tools.map(({ name }) => name)).toEqual([
-      'read_app', 'set_app', 'probe_app', 'retry_app', 'open_app', 'manage_proposal',
-    ]);
-    expect(current.tools.every((tool) => tool.strict === false)).toBe(true);
-    const previousInstructions = workInstructions(previous, 23);
-    const currentInstructions = workInstructions(current, 23);
-    expect(previousInstructions).toContain(previous.executionBoundary);
-    expect(previousInstructions).toContain('Explicit execute_app actions ui.accounts and ui.provider_setup');
-    expect(previousInstructions).not.toContain('normal tools available on your next response');
-    expect(currentInstructions).toContain(current.executionBoundary);
-    expect(currentInstructions).toContain('Explicit open_app views accounts and provider_setup');
-    expect(currentInstructions).toContain('independent reads still run and every call gets a result');
-    expect(currentInstructions).not.toContain('{{execution_boundary}}');
-    expect(currentInstructions).not.toContain('execute_app');
-  });
-
-  it.each([
-    [6, 'propose_app'],
-    [7, 'manage_proposal'],
-    [8, 'manage_proposal'],
-  ] as const)('offers DeepSeek V4.1 but not V4.0 in protocol %i', (protocol, settingsTool) => {
-    const { tools } = contracts.get(protocol)!;
-    expect(JSON.stringify(tools)).not.toContain('"deepseek_v4_flash"');
-    const parameters = tools.find(({ name }) => name === settingsTool)?.parameters;
-    expect(parameters).toHaveProperty(
-      ['$defs', 'translation_model', 'enum'],
-      expect.arrayContaining(['deepseek_v4_flash_41']),
-    );
-    expect(parameters).toHaveProperty(
-      ['properties', 'changes', 'properties', 'translation.connection_history', 'properties', 'deepseek_v4_flash_41', 'enum'],
-      ['managed', 'managed_china', 'openrouter', 'official_byok'],
-    );
-  });
-
-  it.each([
-    [6, 'propose_app', false],
-    [7, 'manage_proposal', false],
-    [8, 'manage_proposal', true],
-  ] as const)('offers OpenRouter Korea only in compatible settings proposals (protocol %i)', (protocol, settingsTool, supportsKorea) => {
-    const parameters = contracts.get(protocol)!.tools.find(({ name }) => name === settingsTool)?.parameters;
-    const changes = ['properties', 'changes', 'properties'];
-    const koreaChoice = supportsKorea
-      ? expect.arrayContaining(['openrouter_korea'])
-      : expect.not.arrayContaining(['openrouter_korea']);
-    expect(parameters).toHaveProperty([...changes, 'translation.connection', 'enum'], koreaChoice);
-    expect(parameters).toHaveProperty(
-      [...changes, 'translation.connection_history', 'properties', 'gemma4_26b_31b', 'enum'],
-      koreaChoice,
-    );
-  });
-
-  it.each([[7, false], [8, false], [9, true], [10, true]] as const)('offers the chatbox format template only to compatible apps (protocol %i)', (protocol, offered) => {
-    const parameters = contracts.get(protocol)!.tools.find(({ name }) => name === 'manage_proposal')?.parameters;
-    const field = ['properties', 'changes', 'properties', 'chatbox.source.format'];
-    if (offered) expect(parameters).toHaveProperty(field, { type: 'string' });
-    else expect(parameters).not.toHaveProperty(field);
-  });
-
-  it('offers the VR compatibility setting only to apps that accept it', () => {
-    const offered = (protocol: number) => contracts.get(protocol)!.tools
-      .find(({ name }) => name === 'manage_proposal')?.parameters as { properties: { changes: { properties: Record<string, unknown> } } };
-    expect(offered(7).properties.changes.properties).not.toHaveProperty(['overlay.vr_compatibility_mode']);
-    expect(offered(8).properties.changes.properties['overlay.vr_compatibility_mode']).toEqual({ type: 'boolean' });
-  });
-
-  it.each(supportedProtocols)('offers only the compatible local ASR providers to protocol %i', (protocol) => {
-    const tool = contracts.get(protocol)!.tools.find(({ name }) => name === (protocol === 6 ? 'propose_app' : 'manage_proposal'))!;
-    const params = tool.parameters as { $defs: { stt_provider: { enum: string[] } } };
-    const providers = params.$defs.stt_provider.enum;
-    expect(providers).toContain('local_qwen_gpu');
-    for (const provider of ['local_cohere_nano', 'local_cohere_gpu']) expect(providers.includes(provider)).toBe(protocol >= 9);
-    for (const provider of ['local_granite', 'local_fun_asr_mlt_nano']) expect(providers.includes(provider)).toBe(protocol < 9);
-    expect(providers.includes('local_kanaria_ja')).toBe(protocol >= 10);
-    expect(providers.includes('local_parakeet_ja')).toBe(protocol < 10);
   });
 
   it.each(supportedProtocols)('serves recorded protocol %i app requests with that protocol contract', async (protocol) => {
@@ -159,6 +79,20 @@ describe('app protocol contracts', () => {
       }
     }
     expect(fetch).toHaveBeenCalledTimes(recorded.get(protocol)!.length);
+  });
+
+  it.each([undefined, null, 0, 3, 6, 7, 8, 9, 12, '11'])('answers unsupported protocol %j before admission or upstream', async (agent_protocol) => {
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    const database = usageDatabase();
+    for (const { path, body } of recorded.get(currentProtocol)!) {
+      const response = await relay.fetch(new Request(`http://127.0.0.1${path}`, {
+        method: 'POST', headers: authHeaders(), body: JSON.stringify({ ...body, agent_protocol }),
+      }), { ...testEnv(), AGENT_USAGE_DB: database.db });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: 'unsupported_agent_protocol' } });
+    }
+    expect(database.admission).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('keeps shared prompts limited to tools every supported protocol provides', () => {

@@ -266,13 +266,15 @@ module admission {
       if (world.runs.get(r).limit < first) world.runs.get(r).limit else first)
 
   action init = {
-    nondet turns = Set(0, 0, 28).oneOf()
+    nondet turns = Set(0, 28).oneOf()
     nondet photos = Set(0, 48).oneOf()
-    nondet admissions = Set(0, 0, 12).oneOf()
+    nondet admissions = Set(0, 12).oneOf()
+    nondet left = Set(200 * SECOND, DAY / 2).oneOf()
+    nondet terra = Set(0, 8, 10).oneOf()
     w' = {
-      now: DAY / 2, slots: Map(), earlierTurns: turns, cool: Map(), terra: 0, ledger: Map(), outcomes: Map(), answered: Map(),
+      now: DAY / 2, slots: Map(), earlierTurns: turns, cool: Map(), terra: terra, ledger: Map(), outcomes: Map(), answered: Map(),
       turns: if (admissions == 0) Map()
-        else Map(1 -> { day: 0, until: DAY, admissions: admissions, classified: false, route: "" }),
+        else Map(1 -> { day: 0, until: DAY / 2 + left, admissions: admissions, classified: false, route: "" }),
       photos: Map(), earlierPhotos: photos, runs: Map(), asked: 0, posts: Set(), sent: 0, dropped: 0,
       said: { to: 0, what: "" },
     }
@@ -303,6 +305,11 @@ module admission {
     w' = w.answers(r, "opens")
   }
 
+  action textArrives = {
+    nondet r = w.runs.keys().filter(r => w.runs.get(r).step == "streaming" and w.runs.get(r).kind == "respond").oneOf()
+    w' = w.streams(r, "text")
+  }
+
   action streamGoesOn = {
     nondet r = w.runs.keys().filter(r => w.runs.get(r).step == "streaming" and w.runs.get(r).kind == "respond").oneOf()
     nondet event = Set(
@@ -328,7 +335,7 @@ module admission {
 
   action photoIsAnswered = {
     nondet r = w.runs.keys().filter(r => w.runs.get(r).step == "waiting" and w.runs.get(r).kind == "photo").oneOf()
-    nondet answer = Set("opens", "opens", "busy", "breaks", "spent", "misconfigured").oneOf()
+    nondet answer = Set("opens", "busy", "breaks", "spent", "misconfigured").oneOf()
     w' =
       if (answer == "opens")
         { ...w, runs: w.runs.setBy(r, job => { ...job, step: "streaming", opened: true }) }.says(0, "")
@@ -346,7 +353,7 @@ module admission {
   }
 
   action timePasses = {
-    nondet seconds = Set(1, 3, 6, 60, 200, 361, 43200).oneOf()
+    nondet seconds = Set(1, 3, 6, 60, 200, 361, 43000, 43200).oneOf()
     val at = w.now + seconds * SECOND
     all {
       at < w.nextLimit(),
@@ -366,13 +373,14 @@ module admission {
   }
 
   action step = any {
-    promptIsClassified, replyIsAsked, replyIsAsked, providerAnswers, providerAnswers, streamStarts, streamStarts, streamGoesOn,
-    streamGoesOn, clientLeaves, workerDies, photoIsAsked, photoIsAnswered, photoStreams, timePasses, timeRunsOut, timeRunsOut,
+    promptIsClassified, replyIsAsked, replyIsAsked, providerAnswers, providerAnswers, streamStarts, streamStarts, textArrives,
+    streamGoesOn, streamGoesOn, clientLeaves, workerDies, photoIsAsked, photoIsAnswered, photoStreams, timePasses, timeRunsOut,
+    timeRunsOut,
   }
 
   action busyStep = any {
-    promptIsClassified, replyIsAsked, replyIsAsked, replyIsAsked, providerAnswers, streamStarts, streamGoesOn, photoIsAsked,
-    photoIsAnswered, photoStreams, timePasses,
+    promptIsClassified, replyIsAsked, replyIsAsked, replyIsAsked, providerAnswers, streamStarts, textArrives, streamGoesOn,
+    photoIsAsked, photoIsAnswered, photoStreams, timePasses,
   }
 
   val working = w.runs.keys().filter(r => w.runs.get(r).kind != "photo")

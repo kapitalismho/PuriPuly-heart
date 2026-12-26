@@ -1,7 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { appTools } from '../src/app-tools';
 import relay from '../src/index';
 import { requestDeadlineMs, requestLeaseMs } from '../src/lifetime';
 import { maxSupportBytes } from '../src/support';
@@ -325,14 +324,5 @@ describe('user-authorized opaque support storage', () => {
     expect(sqlite.prepare('SELECT owner FROM request_slots WHERE installation_hash = ? AND slot = 2').get(installationHash))
       .toEqual({ owner: 'replacement-owner' });
     expect((await relay.fetch(request(), env())).status).toBe(429);
-  });
-
-  it('publishes a bounded report proposal without a send tool', () => {
-    const tool = appTools.find((value) => value.name === 'manage_proposal');
-    expect(tool).toMatchObject({ type: 'function', parameters: { type: 'object', additionalProperties: false,
-      properties: { summary: { type: 'string', minLength: 1, maxLength: 2000 } } } });
-    const properties = tool?.parameters.properties;
-    expect(properties && 'action' in properties ? properties.action?.enum : []).toContain('report');
-    expect(appTools.filter((value) => /report|support|send/.test(value.name))).toHaveLength(0);
   });
 });

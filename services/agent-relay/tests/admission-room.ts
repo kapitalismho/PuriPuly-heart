@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 
 import type { TraceStep } from '../../quint-traces';
 import { DecisionModel, google, isDecider, terra } from '../src/providers';
+import { isRecord } from '../src/type-guards';
 import { accountingDatabase, authHeaders, decisionResult, installationHash, testEnv } from './fixtures';
 
 type Fields = Record<string, unknown>;
@@ -39,6 +40,7 @@ const frame = (event: Fields) => new TextEncoder().encode(`data: ${JSON.stringif
 
 class Call {
   dead = false;
+  offersTools = false;
   readonly leaves = new AbortController();
   answer?: { status: number; code: string };
   events: Fields[] = [];
@@ -51,8 +53,12 @@ export class AdmissionRoom {
   private readonly db: DatabaseSync;
   private readonly d1: D1Database;
   private readonly calls = new Map<number, Call>();
+  private readonly finished = new Set<number>();
+  private readonly late: number[] = [];
+  private died = false;
 
   constructor(private readonly relay: RelayWorker, world: AdmissionWorld) {
+    vi.clearAllTimers();
     vi.setSystemTime(at(world.now));
     const { sqlite, db } = accountingDatabase();
     this.db = sqlite;
@@ -60,6 +66,7 @@ export class AdmissionRoom {
     const turn = sqlite.prepare('INSERT INTO prompt_turns (installation_hash, turn_id, utc_date, expires_at, model_admissions, classifier_admitted) VALUES (?, ?, ?, ?, ?, 0)');
     for (let n = 0; n < world.earlierTurns; n += 1) turn.run(installationHash, `earlier-${n}`, date(0), at(DAY), 1);
     for (const [id, { until, admissions }] of world.turns) turn.run(installationHash, hex(id), date(0), at(until), admissions);
+    if (world.terra) sqlite.prepare('INSERT INTO terra_daily (utc_date, tokens) VALUES (?, ?)').run(date(0), world.terra * 1_000_000);
     const photo = sqlite.prepare('INSERT INTO photo_admissions (installation_hash, request_id, period_start, owner, expires_at, settled, requested_at) VALUES (?, ?, ?, ?, ?, 1, ?)');
     for (let n = 0; n < world.earlierPhotos; n += 1) photo.run(installationHash, `earlier-${n}`, START, 'earlier', START, START);
     vi.stubGlobal('fetch', (input: RequestInfo | URL, init: RequestInit) => this.answersOutside(String(input), init));
@@ -90,11 +97,14 @@ export class AdmissionRoom {
     const text = photo
       ? Buffer.from(String(/base64,\/9j\/([^"]+)/.exec(String(init.body))![1]), 'base64').toString()
       : String(init.body);
-    const call = this.calls.get(Number(/run-(\d+)/.exec(text)![1]))!;
-    if (call.dead) return Promise.withResolvers<Response>().promise;
+    const run = Number(/run-(\d+)/.exec(text)![1]);
+    const call = this.calls.get(run);
+    if (this.finished.has(run)) this.late.push(run);
+    if (!call) return Promise.withResolvers<Response>().promise;
     const { promise, resolve, reject } = Promise.withResolvers<Response>();
+    call.offersTools = sent.tools !== undefined && sent.tool_choice !== 'none';
     call.upstream = {
-      model: photo ? '' : String(sent.model), tools: sent.tools !== undefined && sent.tool_choice !== 'none',
+      model: photo ? '' : String(sent.model), tools: call.offersTools,
       reply: resolve, breaks: () => reject(new TypeError('connection lost')),
     };
     init.signal!.addEventListener('abort', () => { call.upstream = undefined; });
@@ -129,13 +139,18 @@ export class AdmissionRoom {
       for (const part of decoder.decode(value).split('\n\n').filter(Boolean)) call.events.push(JSON.parse(part.slice(6)) as Fields);
     }
     const last = call.events.at(-1);
-    call.answer = { status: response.status, code: last?.type === 'error' ? (last.error as { code: string }).code : String(last?.type) };
+    const promised = isRecord(last?.response) ? last.response.relay_tools_enabled ?? call.offersTools : call.offersTools;
+    call.answer = {
+      status: response.status,
+      code: last?.type === 'error' ? (last.error as { code: string }).code
+        : promised === call.offersTools ? String(last?.type) : 'reports other tools than it offered',
+    };
   }
 
   private async settles(): Promise<void> {
-    let quiet = 0;
-    for (let turn = 0; quiet < 5; turn += 1) {
-      if (turn === 5_000) throw new Error('A request neither answered nor waits for a provider');
+    const givesUp = performance.now() + 30_000;
+    for (let quiet = 0; quiet < 5;) {
+      if (performance.now() > givesUp) throw new Error('A request neither answered nor waits for a provider');
       await setImmediate();
       quiet = [...this.calls.values()].every(({ answer, upstream, stream }) => answer ?? upstream ?? stream) ? quiet + 1 : 0;
     }
@@ -220,6 +235,9 @@ export class AdmissionRoom {
       case 'streamStarts':
         this.replies(r, 'opens');
         break;
+      case 'textArrives':
+        this.streams(r, 'text', before.runs.get(r)!.model);
+        break;
       case 'streamGoesOn':
       case 'photoStreams':
         this.streams(r, picks.event as string, before.runs.get(r)!.model);
@@ -230,6 +248,7 @@ export class AdmissionRoom {
         break;
       case 'workerDies':
         call.dead = true;
+        this.died = true;
         this.calls.delete(r);
         break;
       case 'timePasses':
@@ -261,6 +280,9 @@ export class AdmissionRoom {
         [hex(id), at(photo.day * DAY), at(photo.until), photo.settled ? 1 : 0, photo.missing ? 1 : 0])),
       runs: sorted([...world.runs].map(([r, run]) => [r, run.model, run.step, run.kind === 'respond' && !run.last])),
       said: to === 0 ? [] : [[to, what]],
+      open: [],
+      late: [],
+      timers: 0,
     };
     const code = {
       slots: sorted(rows('SELECT slot, turn_id, classification, expires_at FROM request_slots WHERE slot < 2').map(Object.values)),
@@ -280,8 +302,14 @@ export class AdmissionRoom {
           run?.kind === 'respond' && (call.upstream?.tools ?? !run.last)];
       })),
       said: finished.map(([r, call]) => [r, what === 'left' && r === to ? 'left' : call.answer!.code]),
+      open: finished.filter(([, call]) => call.upstream ?? call.stream).map(([r]) => r),
+      late: this.late,
+      timers: this.died || finished.length < this.calls.size ? 0 : vi.getTimerCount(),
     };
-    for (const [r] of finished) this.calls.delete(r);
+    for (const [r] of finished) {
+      this.calls.delete(r);
+      this.finished.add(r);
+    }
     if (JSON.stringify(model) !== JSON.stringify(code)) {
       throw new Error(`The model and the code differ\nmodel ${JSON.stringify(model, null, 1)}\ncode ${JSON.stringify(code, null, 1)}`);
     }
