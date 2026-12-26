@@ -148,12 +148,12 @@ def _build_provider_preferences(
         }
     if provider_routing == OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_STRICT:
         return {
-            "only": ["inference-net"],
+            "only": ["inference-net/fp8"],
             "allow_fallbacks": False,
         }
     if model == OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41:
         return {
-            "only": ["inference-net"],
+            "only": ["inference-net/fp8"],
             "allow_fallbacks": False,
         }
     if provider_routing == OpenRouterProviderRouting.GEMMA4_ALTERNATE_POOL:
