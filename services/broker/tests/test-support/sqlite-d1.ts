@@ -1,7 +1,7 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { accountingDatabase } from '../../../agent-relay/tests/fixtures';
 
-import { applyBrokerMigrations } from './migrations';
+import { applyBrokerMigrations, createMigratedBrokerDatabase } from './migrations';
 import {
   resolveNetworkIdentitySecrets,
   resolveRequestNetworkIdentity,
@@ -155,8 +155,13 @@ export interface TestBrokerEnv extends Record<string, unknown> {
 }
 
 export function createTestBrokerEnv(options: SqliteD1Hooks & { throughMigration?: string; skipMigrations?: readonly string[] } = {}): TestBrokerEnv {
-  const db = new DatabaseSync(':memory:');
-  applyBrokerMigrations(db, { through: options.throughMigration, skip: options.skipMigrations });
+  let db: DatabaseSync;
+  if (options.throughMigration || options.skipMigrations) {
+    db = new DatabaseSync(':memory:');
+    applyBrokerMigrations(db, { through: options.throughMigration, skip: options.skipMigrations });
+  } else {
+    db = createMigratedBrokerDatabase();
+  }
   db.prepare('UPDATE broker_config SET value = ? WHERE key = ?').run(
     JSON.stringify({
       current: {
