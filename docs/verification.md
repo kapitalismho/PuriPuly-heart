@@ -11,7 +11,13 @@ Start with the result at risk. A saved caption preference, a scene sent to a ren
 | Code tests | Protect repeatable failures in real implementations, such as parsing, migration, data loss or incorrect calculations. A second check is useful when it catches a different error. |
 | Agent operating the app | Drive the running product and observe the changed result where it matters. Only this layer establishes a product behavior change. Missing access leaves that claim open. |
 
-These layers answer different questions, not a fixed sequence. For an ordering fault, look beside the affected [core crate](../src/puripuly_heart/core/crates/) for `spec/` and its Rust replay. For example, compare [chatbox cancellation](../src/puripuly_heart/core/crates/vrchat/spec/chatbox.qnt) with [what Rust sent](../src/puripuly_heart/core/crates/vrchat/tests/spec_replay.rs). Without `quint` on `PATH`, replay tests can be ignored. [PR CI](../.github/workflows/pr-ci.yml) sets `PURIPULY_REQUIRE_QUINT=1` to prevent that. [Flutter CI](../.github/workflows/flutter-client.yml) covers the client separately.
+These layers answer different questions, not a fixed sequence. For an ordering fault, compare the model with observable Rust effects, as in [chatbox cancellation](../src/puripuly_heart/core/crates/vrchat/spec/chatbox.qnt) and [what Rust sent](../src/puripuly_heart/core/crates/vrchat/tests/spec_replay.rs).
+
+## Choosing checks
+
+Run `python -m scripts.ci.verify --base origin/dev --list` from the repository root to preview the affected checks. Omit `--list` to run them, or use `--full` instead of `--base origin/dev` for all areas. The [shared runner](../scripts/ci/verify.py) requires `quint` on `PATH` for core replay; plain Cargo tests can skip it. [Model checks](../scripts/ci/check-models.py) test invariants independently of replay.
+
+[PR CI](../.github/workflows/pr-ci.yml) selects affected components and Rust consumers, including the [Windows client](../.github/workflows/flutter-client.yml) when needed. Unknown inputs trigger all checks. Merge Gate requires every selected check to pass. [Scheduled CI](../.github/workflows/scheduled-ci.yml) checks `dev` daily and avoids repeating a full run on the same commit. Use **PR CI → Run workflow** to run all checks again.
 
 ## Running from source
 
@@ -58,6 +64,6 @@ Virtual controllers can drive gestures and record haptic requests. They cannot e
 
 ## Build and packaging checks
 
-A source run can use files missing from Setup. Check the installed build and the assets it actually loads. [Native Release](../.github/workflows/release-native.yml) builds a [verified tag](../scripts/ci/read-project-version.py) by manual dispatch on `dev` and stages a draft. It does not publish or sign the release.
+A source run can use files missing from Setup. Check the installed build and the assets it actually loads. [Native Release](../.github/workflows/release-native.yml) runs all checks on the [verified tag](../scripts/ci/read-project-version.py) commit before packaging. It checks installation, repair and removal before staging a draft. Dispatch it manually from `dev`; it does not publish or sign the release.
 
 For comparisons, hold input and environment constant, name both ends of the measured interval and retain failures. A capture can change the timing it measures. Keep run-specific evidence on the issue or PR.

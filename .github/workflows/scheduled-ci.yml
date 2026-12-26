@@ -1,0 +1,42 @@
+name: Scheduled CI
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency: scheduled-ci-dev
+
+jobs:
+  changes:
+    name: Check for a new dev commit
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      checked: ${{ steps.history.outputs.checked }}
+    steps:
+      - id: history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          checked=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=dev&head_sha=$GITHUB_SHA&status=completed&per_page=100" --jq '
+            any(.workflow_runs[];
+              (.conclusion == "success" or .conclusion == "failure") and (
+                (.path == ".github/workflows/scheduled-ci.yml" and .event == "schedule") or
+                (.path == ".github/workflows/pr-ci.yml" and (.event == "push" or .event == "workflow_dispatch"))
+              )
+            )')
+          echo "checked=$checked" >> "$GITHUB_OUTPUT"
+          echo "Full CI already ran for $GITHUB_SHA: $checked" >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    needs: changes
+    if: needs.changes.outputs.checked != 'true'
+    uses: ./.github/workflows/pr-ci.yml
+    with:
+      source-sha: ${{ github.sha }}

@@ -14,8 +14,6 @@ on:
       - 'src/puripuly_heart/**/Cargo.lock'
       - '.github/workflows/pr-ci.yml'
       - '.github/actions/setup-quint/**'
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -94,7 +92,7 @@ jobs:
         with:
           prefix-key: v2-core
           workspaces: src/puripuly_heart/core
-          save-if: &save-cache ${{ github.ref == 'refs/heads/dev' && !inputs.source-sha }}
+          save-if: &save-cache ${{ github.ref == 'refs/heads/dev' && (github.event_name == 'schedule' || !inputs.source-sha) }}
       - run: python -m scripts.ci.verify --job core-clippy
 
   core-tests:
