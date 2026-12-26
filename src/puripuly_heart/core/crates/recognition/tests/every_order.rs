@@ -1,7 +1,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fmt::Write;
-use std::hash::{Hash, Hasher};
+use std::hash::Hasher;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -579,8 +579,8 @@ impl World {
 
 struct Fingerprint {
     now: u64,
-    hasher: DefaultHasher,
-    last_name: String,
+    bytes: Vec<u8>,
+    after_time: bool,
 }
 
 impl Write for Fingerprint {
@@ -588,57 +588,89 @@ impl Write for Fingerprint {
         if piece.len() == 32 && piece.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Ok(());
         }
-        match piece.parse::<u64>() {
-            Ok(number) if self.last_name == "Time" => {
-                (i128::from(number) - i128::from(self.now)).hash(&mut self.hasher);
+        let first = piece.as_bytes().first().copied().unwrap_or(0);
+        if matches!(first, b'0'..=b'9' | b'+')
+            && let Ok(number) = piece.parse::<u64>()
+        {
+            if self.after_time {
+                let since = i128::from(number) - i128::from(self.now);
+                self.bytes.extend_from_slice(&since.to_ne_bytes());
+            } else {
+                self.bytes.extend_from_slice(&number.to_ne_bytes());
             }
-            Ok(number) => number.hash(&mut self.hasher),
-            Err(_) => piece.hash(&mut self.hasher),
+            return Ok(());
         }
-        if piece.starts_with(char::is_alphabetic) {
-            piece.clone_into(&mut self.last_name);
+        self.bytes.extend_from_slice(piece.as_bytes());
+        self.bytes.push(0xff);
+        if first.is_ascii_alphabetic()
+            || !first.is_ascii() && piece.starts_with(char::is_alphabetic)
+        {
+            self.after_time = piece == "Time";
         }
         Ok(())
     }
 }
 
-fn key(world: &World) -> u64 {
+fn key(world: &World, bytes: &mut Vec<u8>) -> u64 {
+    bytes.clear();
     let mut print = Fingerprint {
         now: world.now.0,
-        hasher: DefaultHasher::new(),
-        last_name: String::new(),
+        bytes: std::mem::take(bytes),
+        after_time: false,
     };
     write!(print, "{world:?}").unwrap();
-    print.hasher.finish()
+    *bytes = print.bytes;
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytes);
+    hasher.finish()
 }
 
-struct Trail(Vec<Input>);
+#[derive(Default)]
+struct Trail {
+    steps: Vec<(Option<usize>, Input)>,
+    from: Option<usize>,
+    then: Option<Input>,
+}
 
 impl Drop for Trail {
     fn drop(&mut self) {
-        if std::thread::panicking() {
-            eprintln!("after {:?}", self.0);
+        if !std::thread::panicking() {
+            return;
         }
+        let mut path = Vec::from_iter(self.then);
+        let mut at = self.from;
+        while let Some(step) = at {
+            let (before, input) = self.steps[step];
+            path.push(input);
+            at = before;
+        }
+        path.reverse();
+        eprintln!("after {path:?}");
     }
 }
 
 fn explore(name: &str, first: World) {
-    let mut known = HashSet::from([key(&first)]);
-    let mut queue = VecDeque::from([(first, Vec::new())]);
-    while let Some((world, path)) = queue.pop_front() {
+    let mut bytes = Vec::new();
+    let mut known = HashSet::from([key(&first, &mut bytes)]);
+    let mut queue = VecDeque::from([(first, None)]);
+    let mut trail = Trail::default();
+    while let Some((world, at)) = queue.pop_front() {
+        trail.from = at;
         for input in world.inputs() {
             let mut next = world.clone();
-            let trail = Trail([path.as_slice(), &[input]].concat());
+            trail.then = Some(input);
             next.step(input);
-            let key = key(&next);
+            let key = key(&next, &mut bytes);
             if known.insert(key) {
                 assert!(known.len() < LIMIT, "{name}: not every order was tried");
                 if key.is_multiple_of(32) {
                     next.clone().comes_to_an_end();
                 }
-                queue.push_back((next, trail.0.clone()));
+                queue.push_back((next, Some(trail.steps.len())));
+                trail.steps.push((at, input));
             }
         }
+        trail.then = None;
     }
     println!("{name}: {} states", known.len());
 }

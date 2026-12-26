@@ -20,8 +20,6 @@ env:
   UV_VERSION: "0.13.12"
   INNOSETUP_VERSION: "7.1.1"
   INNOSETUP_SHA256: "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
-  VULKAN_SDK_VERSION: "1.4.350.0"
-  VULKAN_SDK_SHA256: "855b27ba05d2d8119c5114c5d4ff870ca38f2c632b11e1bb9923b9b7e6ecfe7b"
   NATIVE_BUILD_ROOT: C:\d177\native-integration\release\build
   NATIVE_OUTPUT_ROOT: C:\d177\native-integration\release\dist
 
@@ -42,6 +40,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Validate native tag and project versions
@@ -52,6 +51,7 @@ jobs:
           set -euo pipefail
           version=$(python3 scripts/ci/read-project-version.py --tag "$TAG_NAME")
           source_sha=$(git rev-parse HEAD)
+          git merge-base --is-ancestor "$source_sha" refs/remotes/origin/dev
           if [ "$source_sha" != "$(git rev-parse --verify "refs/tags/$TAG_NAME^{commit}")" ]; then
             echo "Checkout does not match the selected native release tag" >&2
             exit 1
@@ -59,10 +59,16 @@ jobs:
           printf 'version=%s\ntag=%s\nsource-sha=%s\n' "$version" "$TAG_NAME" "$source_sha" >> "$GITHUB_OUTPUT"
           echo "Native version sync OK: $TAG_NAME at $source_sha"
 
+  verify-source:
+    needs: verify-version
+    uses: ./.github/workflows/pr-ci.yml
+    with:
+      source-sha: ${{ needs.verify-version.outputs.source-sha }}
+
   build-installer:
     name: Build native Windows installer
     runs-on: windows-2025
-    needs: verify-version
+    needs: [verify-version, verify-source]
     env:
       LIBCLANG_PATH: ${{ github.workspace }}\.venv\Lib\site-packages\clang\native
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
@@ -85,40 +91,7 @@ jobs:
         with:
           toolchain: "1.99.1"
 
-      - name: Setup Vulkan SDK
-        shell: pwsh
-        run: |
-          $installer = Join-Path $env:RUNNER_TEMP "vulkan-sdk.exe"
-          $sdkRoot = "C:\d177\native-integration\release\vulkan-sdk"
-          Invoke-WebRequest `
-            -Uri "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkan_sdk.exe?Human=true" `
-            -OutFile $installer
-          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $env:VULKAN_SDK_SHA256) {
-            throw "Vulkan SDK $env:VULKAN_SDK_VERSION installer does not match its pinned SHA-256"
-          }
-          $install = Start-Process `
-            -FilePath $installer `
-            -ArgumentList @(
-              "--root", $sdkRoot,
-              "--accept-licenses", "--default-answer", "--confirm-command", "install", "copy_only=1"
-            ) `
-            -Wait -PassThru
-          if ($install.ExitCode -ne 0) {
-            throw "Vulkan SDK installer failed with exit code $($install.ExitCode)"
-          }
-          foreach ($requiredPath in @(
-            "$sdkRoot\Include\vulkan\vulkan.h",
-            "$sdkRoot\Lib\vulkan-1.lib",
-            "$sdkRoot\Bin\glslc.exe",
-            "$sdkRoot\Lib\cmake\SPIRV-Headers\SPIRV-HeadersConfig.cmake"
-          )) {
-            if (-not (Test-Path $requiredPath)) {
-              throw "Vulkan SDK file not found: $requiredPath"
-            }
-          }
-          "VULKAN_SDK=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CMAKE_PREFIX_PATH=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "$sdkRoot\Bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - uses: ./.github/actions/setup-vulkan
 
       - name: Identify native compiler caches
         id: compiler-cache
@@ -232,7 +205,8 @@ jobs:
             -OutputDir $env:NATIVE_OUTPUT_ROOT `
             -InstallerOutputDir "installer_output/native" `
             -InnoSetupVersion $env:INNOSETUP_VERSION `
-            -InnoSetupCompiler $env:INNOSETUP_COMPILER
+            -InnoSetupCompiler $env:INNOSETUP_COMPILER `
+            -VerifyInstallerLifecycle
 
       - name: Upload native release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -277,6 +251,17 @@ jobs:
               template.replace("{{INSTALLER_EXE}}", installer), encoding="utf-8"
           )
           PY
+
+      - name: Require the tested tag to still point to the packaged commit
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ needs.verify-version.outputs.source-sha }}
+        run: |
+          set -euo pipefail
+          tag="refs/tags/$RELEASE_TAG"
+          remote=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "$tag" "$tag^{}")
+          actual=$(awk -v tag="$tag" '$2==tag {ref=$1} $2==tag"^{}" {peeled=$1} END {print peeled ? peeled : ref}' <<<"$remote")
+          test "$actual" = "$SOURCE_SHA"
 
       - name: Refuse staging to a published release
         env:

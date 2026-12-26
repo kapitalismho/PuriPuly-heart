@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -82,21 +83,73 @@ struct World {
     looks: bool,
     excused: bool,
     broken: u8,
-    trail: Vec<String>,
 }
 
-fn setup(place: Place, other: bool) -> Setup {
-    let model = match (place, other) {
+#[derive(Default)]
+struct Trail {
+    steps: Vec<(Option<usize>, Input)>,
+    from: Option<usize>,
+    then: Vec<Input>,
+    draining: bool,
+}
+
+impl Trail {
+    fn step(&mut self, world: &mut World, input: Input, gpus: &Arc<[Gpu]>) -> bool {
+        self.then.push(input);
+        let stepped = world.step(input, gpus).is_some();
+        if !stepped {
+            self.then.pop();
+        }
+        stepped
+    }
+}
+
+impl Drop for Trail {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let mut path = Vec::new();
+        let mut at = self.from;
+        while let Some(step) = at {
+            let (before, input) = self.steps[step];
+            path.push(input);
+            at = before;
+        }
+        path.reverse();
+        if self.draining {
+            eprintln!("after {path:?}, drained by {:?}", self.then);
+        } else {
+            path.extend(&self.then);
+            eprintln!("after {path:?}");
+        }
+    }
+}
+
+fn model(place: Place, other: bool) -> Model {
+    match (place, other) {
         (Place::Cpu, false) => Model::CohereNano,
         (Place::Cpu, true) => Model::Kanaria,
         (Place::Gpu, false) => Model::QwenGpu,
         (Place::Gpu, true) => Model::CohereGpu,
-    };
+    }
+}
+
+fn setup(place: Place, other: bool) -> Setup {
     Setup {
-        model,
+        model: model(place, other),
         device: "auto".into(),
         words: [].into(),
     }
+}
+
+fn is_setup(setup: &Setup, place: Place, other: bool) -> bool {
+    let Setup {
+        model: chosen,
+        device,
+        words,
+    } = setup;
+    *chosen == model(place, other) && &**device == "auto" && words.is_empty()
 }
 
 impl World {
@@ -116,56 +169,60 @@ impl World {
             looks: false,
             excused: false,
             broken: 0,
-            trail: Vec::new(),
         }
     }
 
     fn key(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        let mut world = self.clone();
-        world.trail.clear();
-        world.hash(&mut hasher);
+        self.hash(&mut hasher);
         hasher.finish()
     }
 
-    fn next(&self, input: Input, gpus: &Arc<[Gpu]>) -> Option<Self> {
-        let mut world = self.clone();
-        world.trail.push(format!("{input:?}"));
+    fn step(&mut self, input: Input, gpus: &Arc<[Gpu]>) -> Option<()> {
+        let was_fetching = self.fetching;
+        let was_looking = self.is_looking();
+        let was_running = self.running().is_some();
+        let was_loaded = self.child.as_ref().is_some_and(|child| child.loaded);
+        let was_idle = was_loaded
+            && self
+                .child
+                .as_ref()
+                .is_some_and(|child| child.asks.is_empty());
         let mut answered = None;
         let event = match input {
             Input::Open(channel, other) => {
-                if world.sitters[channel].is_some() || world.opened[channel] == 2 {
+                if self.sitters[channel].is_some() || self.opened[channel] == 2 {
                     return None;
                 }
-                world.opened[channel] += 1;
-                let id = channel as u64 * 10 + world.opened[channel];
-                world.sitters[channel] = Some(Sitter {
+                self.opened[channel] += 1;
+                let id = channel as u64 * 10 + self.opened[channel];
+                self.sitters[channel] = Some(Sitter {
                     id,
                     other,
                     seat: Seat::Waiting,
                     jobs: BTreeMap::new(),
                     asked: 0,
                 });
-                let before = world.holds[channel].replace((id, other));
-                let setup = setup(world.place, other);
+                let before = self.holds[channel].replace((id, other));
+                let setup = setup(self.place, other);
                 let hold = Event::Hold {
                     by: id,
                     setup: setup.clone(),
                 };
-                world.apply(hold, None, false);
+                self.apply(hold, None, false);
                 if let Some((by, _)) = before {
                     let old = Event::LetGo {
                         by,
                         returning: false,
                     };
-                    world.apply(old, None, false);
+                    self.apply(old, None, false);
                 }
                 Event::Open { tenant: id, setup }
             }
             Input::Submit(channel) | Input::Preview(channel) => {
                 let preview = matches!(input, Input::Preview(_));
-                let now = world.now;
-                let sitter = world.sitters[channel].as_mut()?;
+                let now = self.now;
+                let sitter = self.sitters[channel].as_mut()?;
                 if sitter.asked == 2 {
                     return None;
                 }
@@ -182,44 +239,44 @@ impl World {
                 }
             }
             Input::Withdraw(channel) => {
-                let sitter = world.sitters[channel].as_mut()?;
+                let sitter = self.sitters[channel].as_mut()?;
                 let (job, _) = sitter.jobs.pop_last()?;
                 Event::Withdraw(job)
             }
-            Input::Leave(channel) => Event::Leave(world.sitters[channel].take()?.id),
+            Input::Leave(channel) => Event::Leave(self.sitters[channel].take()?.id),
             Input::Off(channel, returning) => {
-                if world.sitters[channel].is_some() {
+                if self.sitters[channel].is_some() {
                     return None;
                 }
-                let (by, _) = world.holds[channel].take()?;
-                world.returning = returning;
+                let (by, _) = self.holds[channel].take()?;
+                self.returning = returning;
                 Event::LetGo { by, returning }
             }
             Input::Release(other) => {
-                if world.released == 2 {
+                if self.released == 2 {
                     return None;
                 }
-                world.released += 1;
-                let model = setup(world.place, other).model;
-                world.releasing.insert(world.released, model);
+                self.released += 1;
+                let model = model(self.place, other);
+                self.releasing.insert(self.released, model);
                 Event::Release {
-                    number: world.released,
+                    number: self.released,
                     model,
                 }
             }
             Input::Look => {
-                world.looks |= world.desk.gpus().is_none() || world.child.is_none();
+                self.looks |= self.desk.gpus().is_none() || self.child.is_none();
                 Event::Look
             }
             Input::Fetched(ready) => {
-                if !std::mem::take(&mut world.fetching) {
+                if !std::mem::take(&mut self.fetching) {
                     return None;
                 }
                 Event::Fetched(ready)
             }
             Input::Works | Input::Breaks | Input::RunsOut => {
                 let works = input == Input::Works;
-                let child = world.child.as_mut()?;
+                let child = self.child.as_mut()?;
                 if child.killed {
                     return None;
                 }
@@ -251,18 +308,18 @@ impl World {
                 }
             }
             Input::Exits => {
-                world.child.take()?;
-                world.excused = true;
+                self.child.take()?;
+                self.excused = true;
                 Event::Exited(Trouble::new("worker_process_exited"))
             }
             Input::Wait(milliseconds) => {
-                world.now = world.now.after(milliseconds);
+                self.now = self.now.after(milliseconds);
                 Event::Tick
             }
             Input::ToNextWake => {
-                let wake = world.desk.next_wake()?;
-                assert!(wake > world.now, "{:?} would spin", world.trail);
-                world.now = wake;
+                let wake = self.desk.next_wake()?;
+                assert!(wake > self.now, "would spin");
+                self.now = wake;
                 Event::Tick
             }
         };
@@ -270,56 +327,54 @@ impl World {
             &event,
             Event::Refused(_) | Event::Exited(_) | Event::Answered(Err(_))
         );
-        let previewing = world.running().is_some_and(|job| {
-            let sitter = world
+        let previewing = self.running().is_some_and(|job| {
+            let sitter = self
                 .sitters
                 .iter()
                 .flatten()
                 .find(|sitter| sitter.id == job.tenant);
             sitter.is_some_and(|sitter| sitter.jobs.get(&job) == Some(&true))
         });
-        let stopped = world.child.as_ref().is_some_and(|child| child.closing);
-        let idle = (self.child.as_ref()).is_some_and(|child| child.loaded && child.asks.is_empty());
-        world.apply(event, answered, failed);
-        world.looks &= !(self.is_looking() && !world.is_looking());
-        let trail = &world.trail;
-        let child = world.child.as_ref();
+        let stopped = self.child.as_ref().is_some_and(|child| child.closing);
+        self.apply(event, answered, failed);
+        self.looks &= !(was_looking && !self.is_looking());
+        let child = self.child.as_ref();
         let closing = child.is_some_and(|child| child.closing);
         let time = matches!(input, Input::Wait(_) | Input::ToNextWake);
         let outside = matches!(
             input,
             Input::Works | Input::Breaks | Input::RunsOut | Input::Exits | Input::Fetched(_)
         );
-        if world.is_held() && !outside && (idle || !time) {
-            assert_eq!(closing, stopped, "{trail:?}: a model in use was stopped");
+        if !outside && (was_idle || !time) && self.is_held() {
+            assert_eq!(closing, stopped, "a model in use was stopped");
             assert!(
-                world.fetching || !self.fetching,
-                "{trail:?}: a download in use was dropped"
+                self.fetching || !was_fetching,
+                "a download in use was dropped"
             );
         }
-        if matches!(input, Input::Off(0, false)) && world.is_left() && self.running().is_some() {
+        if matches!(input, Input::Off(0, false)) && self.is_left() && was_running {
             assert!(
                 child.is_none_or(|child| child.killed || stopped),
-                "{trail:?}: a stop waits for the decode"
+                "a stop waits for the decode"
             );
         }
-        let loaded = self.child.as_ref().is_some_and(|child| child.loaded);
-        if input == Input::Off(0, true) && world.is_left() && world.place == Place::Cpu && loaded {
-            assert_eq!(closing, stopped, "{trail:?}: a model was not kept");
+        if input == Input::Off(0, true) && self.is_left() && self.place == Place::Cpu && was_loaded
+        {
+            assert_eq!(closing, stopped, "a model was not kept");
         }
         if matches!(input, Input::Submit(_)) && previewing {
             assert!(
                 child.is_some_and(|child| child.cancelled),
-                "{trail:?}: a preview is in the way"
+                "a preview is in the way"
             );
         }
-        if world.is_left() && !world.looks && (world.place == Place::Gpu || !world.returning) {
+        if self.is_left() && !self.looks && (self.place == Place::Gpu || !self.returning) {
             assert!(
-                (child.is_none() || closing) && !world.fetching,
-                "{trail:?}: an unwanted model stays"
+                (child.is_none() || closing) && !self.fetching,
+                "an unwanted model stays"
             );
         }
-        Some(world)
+        Some(())
     }
 
     fn is_looking(&self) -> bool {
@@ -332,8 +387,10 @@ impl World {
     }
 
     fn is_held(&self) -> bool {
-        let held = |(_, other): &(u64, bool)| self.desk.setup() == Some(&setup(self.place, *other));
-        self.holds.iter().flatten().any(held)
+        self.desk.setup().is_some_and(|setup| {
+            let mut holds = self.holds.iter().flatten();
+            holds.any(|(_, other)| is_setup(setup, self.place, *other))
+        })
     }
 
     fn running(&self) -> Option<JobId> {
@@ -354,14 +411,13 @@ impl World {
         let late = |world: &Self, job: JobId| {
             answered == Some(job) || failed || world.excused || world.child.is_none()
         };
-        let trail = self.trail.clone();
         for effect in self.desk.on_event(self.now, event) {
             match effect {
                 Effect::Spawn(route) => {
-                    assert!(self.child.is_none(), "{trail:?}: a second worker");
+                    assert!(self.child.is_none(), "a second worker");
                     assert!(
                         self.is_held() || self.looks || self.sitters.iter().any(Option::is_some),
-                        "{trail:?}: a start after the last stop"
+                        "a start after the last stop"
                     );
                     self.child = Some(Child {
                         route,
@@ -380,19 +436,19 @@ impl World {
                     self.ask(Ask::Load);
                 }
                 Effect::Fetch => {
-                    assert!(self.child.is_none() && !self.fetching, "{trail:?}");
+                    assert!(self.child.is_none() && !self.fetching);
                     self.fetching = true;
                 }
                 Effect::DropFetch => {
-                    assert!(std::mem::take(&mut self.fetching), "{trail:?}");
+                    assert!(std::mem::take(&mut self.fetching));
                 }
                 Effect::Decode(job) => {
                     let child = self.child.as_ref().expect("a worker");
-                    assert!(child.loaded && child.asks.is_empty(), "{trail:?}");
+                    assert!(child.loaded && child.asks.is_empty());
                     let known = self.sitter(job.tenant).is_some_and(|sitter| {
                         sitter.seat == Seat::Seated && sitter.jobs.contains_key(&job)
                     });
-                    assert!(known, "{trail:?}: {job:?} is not to be decoded here");
+                    assert!(known, "{job:?} is not to be decoded here");
                     self.ask(Ask::Decode(job));
                 }
                 Effect::Cancel(job) => {
@@ -401,7 +457,7 @@ impl World {
                         .and_then(|sitter| sitter.jobs.get(&job).copied());
                     assert!(
                         known.is_none_or(|preview| preview),
-                        "{trail:?}: the work of another channel was cancelled"
+                        "the work of another channel was cancelled"
                     );
                     self.child.as_mut().expect("a worker").cancelled = true;
                 }
@@ -418,7 +474,7 @@ impl World {
                         let wanted = self
                             .sitter(job.tenant)
                             .is_some_and(|sitter| sitter.jobs.contains_key(&job));
-                        assert!(!wanted, "{trail:?}: a wanted decode was stopped");
+                        assert!(!wanted, "a wanted decode was stopped");
                     }
                     let child = self.child.as_mut().expect("a worker");
                     child.closing = true;
@@ -429,9 +485,9 @@ impl World {
                     assert_eq!(sitter.seat, Seat::Waiting);
                     sitter.seat = Seat::Seated;
                     let other = sitter.other;
-                    let wanted = setup(self.place, other).model;
+                    let wanted = model(self.place, other);
                     let loaded = self.child.as_ref().and_then(|child| child.model);
-                    assert_eq!(loaded, Some(wanted), "{trail:?}: another model is loaded");
+                    assert_eq!(loaded, Some(wanted), "another model is loaded");
                     let others: HashSet<_> = self
                         .sitters
                         .iter()
@@ -439,17 +495,17 @@ impl World {
                         .filter(|sitter| sitter.seat == Seat::Seated)
                         .map(|sitter| sitter.other)
                         .collect();
-                    assert_eq!(others.len(), 1, "{trail:?}: two models at once");
+                    assert_eq!(others.len(), 1, "two models at once");
                 }
                 Effect::Refused(tenant, _) => self.ended(tenant, Seat::Waiting),
                 Effect::Evicted(tenant, _) => self.ended(tenant, Seat::Seated),
                 Effect::Released(number, gone) => {
-                    let model = self.releasing.remove(&number).expect("one answer");
+                    let released = self.releasing.remove(&number).expect("one answer");
                     let child = self
                         .child
                         .as_ref()
-                        .filter(|child| child.model == Some(model));
-                    let of_model = |other: bool| setup(self.place, other).model == model;
+                        .filter(|child| child.model == Some(released));
+                    let of_model = |other: bool| model(self.place, other) == released;
                     let used = self.sitters.iter().flatten().any(|it| of_model(it.other))
                         || self
                             .holds
@@ -458,9 +514,9 @@ impl World {
                             .any(|(_, other)| of_model(*other));
                     let immortal = self.child.as_ref().is_some_and(|child| child.killed);
                     if gone {
-                        assert!(child.is_none(), "{trail:?}: released while it is loaded");
+                        assert!(child.is_none(), "released while it is loaded");
                     } else {
-                        assert!(used || immortal, "{trail:?}: nobody uses {model:?}");
+                        assert!(used || immortal, "nobody uses {released:?}");
                     }
                 }
                 Effect::Answer(job, answer) => {
@@ -468,15 +524,14 @@ impl World {
                     let known = self
                         .sitter(job.tenant)
                         .and_then(|sitter| sitter.jobs.remove(&job));
-                    let preview = known.unwrap_or_else(|| {
-                        panic!("{trail:?}: {job:?} answered twice or for nobody")
-                    });
+                    let preview =
+                        known.unwrap_or_else(|| panic!("{job:?} answered twice or for nobody"));
                     match answer {
-                        Answer::Skipped => assert!(preview, "{trail:?}: sound was dropped"),
+                        Answer::Skipped => assert!(preview, "sound was dropped"),
                         Answer::Failed { decode_ms, .. } => {
-                            assert!(late(self, job) || decode_ms >= DECODE_LIMIT_MS, "{trail:?}")
+                            assert!(late(self, job) || decode_ms >= DECODE_LIMIT_MS)
                         }
-                        Answer::Expired => assert!(now.0 >= EXPIRY_MS, "{trail:?}"),
+                        Answer::Expired => assert!(now.0 >= EXPIRY_MS),
                         Answer::Heard { .. } => {
                             assert_eq!(answered, Some(job));
                             self.broken = 0;
@@ -486,11 +541,11 @@ impl World {
                 Effect::Note(Note::Restarting(trouble)) => {
                     let unread = self.place == Place::Cpu && &*trouble.code == "decode_failure";
                     let allowed = if unread { 2 } else { 1 };
-                    assert!(self.broken < allowed, "{trail:?}: restarted too often");
+                    assert!(self.broken < allowed, "restarted too often");
                     let route = self.child.as_ref().map(|child| child.route);
                     assert!(
                         route == Some(Route::Cuda) || &*trouble.code != "out_of_memory",
-                        "{trail:?}: started again without memory"
+                        "started again without memory"
                     );
                     self.broken += 1;
                 }
@@ -499,18 +554,21 @@ impl World {
             }
         }
         self.excused = false;
-        let serves = |sitter: &Sitter| self.desk.setup() == Some(&setup(self.place, sitter.other));
+        let serves = |sitter: &Sitter| {
+            let setup = self.desk.setup();
+            setup.is_some_and(|setup| is_setup(setup, self.place, sitter.other))
+        };
         if !self.is_held() && !self.sitters.iter().flatten().any(serves) {
             self.broken = 0;
         }
         if let Some(wake) = self.desk.next_wake() {
-            assert!(wake > self.now, "{trail:?} would spin");
+            assert!(wake > self.now, "would spin");
         }
     }
 
     fn ask(&mut self, ask: Ask) {
         let child = self.child.as_mut().expect("a worker");
-        assert!(!child.closing, "{:?}: {ask:?} after the stop", self.trail);
+        assert!(!child.closing, "{ask:?} after the stop");
         child.asks.push_back(ask);
     }
 
@@ -520,22 +578,19 @@ impl World {
             .iter()
             .position(|sitter| sitter.as_ref().is_some_and(|sitter| sitter.id == tenant));
         let sitter = self.sitters[place.expect("a tenant")].take();
-        assert_eq!(
-            sitter.map(|sitter| sitter.seat),
-            Some(seat),
-            "{:?}",
-            self.trail
-        );
+        assert_eq!(sitter.map(|sitter| sitter.seat), Some(seat));
     }
 
-    fn settles(&self, gpus: &Arc<[Gpu]>, immortal: bool) {
-        let mut world = self.clone();
-        world.trail.push("-- drained".to_owned());
+    fn settles(mut self, gpus: &Arc<[Gpu]>, immortal: bool, trail: &mut Trail) -> bool {
+        trail.then.clear();
+        trail.draining = true;
+        let mut closed = false;
         for _ in 0..DRAIN {
-            let closing = world
+            let closing = self
                 .child
                 .as_ref()
                 .is_some_and(|child| child.closing && child.asks.is_empty() || child.killed);
+            closed |= closing;
             let order = if closing {
                 [
                     if immortal {
@@ -555,37 +610,30 @@ impl World {
                     Input::Exits,
                 ]
             };
-            let idle = world
+            let idle = self
                 .child
                 .as_ref()
                 .is_none_or(|child| child.asks.is_empty());
-            let next = order
+            let stepped = order
                 .into_iter()
                 .filter(|input| *input != Input::Exits || closing || !idle)
-                .find_map(|input| world.next(input, gpus));
-            match next {
-                Some(next) => world = next,
-                None => break,
+                .any(|input| trail.step(&mut self, input, gpus));
+            if !stepped {
+                break;
             }
         }
-        assert!(
-            world.releasing.is_empty(),
-            "{:?}: never released",
-            world.trail
-        );
-        for sitter in world.sitters.iter().flatten() {
-            assert!(sitter.jobs.is_empty(), "{:?}: no answer", world.trail);
-            assert_eq!(
-                sitter.seat,
-                Seat::Seated,
-                "{:?}: never settled",
-                world.trail
-            );
+        assert!(self.releasing.is_empty(), "never released");
+        for sitter in self.sitters.iter().flatten() {
+            assert!(sitter.jobs.is_empty(), "no answer");
+            assert_eq!(sitter.seat, Seat::Seated, "never settled");
         }
-        if world.is_left() && !immortal {
-            assert!(world.child.is_none(), "{:?}: a worker stays", world.trail);
-            assert!(!world.fetching, "{:?}: the download goes on", world.trail);
+        if self.is_left() && !immortal {
+            assert!(self.child.is_none(), "a worker stays");
+            assert!(!self.fetching, "the download goes on");
         }
+        trail.then.clear();
+        trail.draining = false;
+        closed
     }
 }
 
@@ -599,23 +647,48 @@ fn explore(place: Place, inputs: &[Input], cuda: bool, depth: usize, limit: usiz
     }]
     .into();
     let mut known = HashSet::new();
-    let mut waiting = VecDeque::from([(World::new(place), 0)]);
-    while let Some((world, steps)) = waiting.pop_front() {
-        world.settles(&gpus, false);
-        world.settles(&gpus, true);
+    let mut waiting = VecDeque::from([(World::new(place), 0, None)]);
+    let mut trail = Trail::default();
+    let mut left_out = None;
+    while let Some((world, steps, at)) = waiting.pop_front() {
+        trail.from = at;
+        let closed = world.clone().settles(&gpus, false, &mut trail);
+        if closed {
+            world.clone().settles(&gpus, true, &mut trail);
+        }
         if steps == depth {
             continue;
         }
+        let mut unused = None;
         for input in inputs {
-            if let Some(next) = world.next(*input, &gpus)
-                && known.len() < limit
-                && known.insert(next.key())
-            {
-                waiting.push_back((next, steps + 1));
+            let mut next = unused.take().unwrap_or_else(|| world.clone());
+            if !trail.step(&mut next, *input, &gpus) {
+                unused = Some(next);
+                continue;
+            }
+            trail.then.clear();
+            if known.len() < limit {
+                if known.insert(next.key()) {
+                    waiting.push_back((next, steps + 1, Some(trail.steps.len())));
+                    trail.steps.push((at, *input));
+                }
+            } else if left_out.is_none() && !known.contains(&next.key()) {
+                left_out = Some(steps);
             }
         }
     }
+    drop(trail);
     println!("{} states", known.len());
+    if let Some(steps) = left_out {
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("explore");
+        writeln!(
+            std::io::stderr(),
+            "{name}: new states were left out at the limit of {limit}: \
+             every order was tried only up to {steps} of {depth} steps"
+        )
+        .expect("a report");
+    }
     assert!(known.len() > 1_000);
 }
 
@@ -648,6 +721,7 @@ fn two_channels_share_one_worker_in_every_order() {
 fn a_model_that_hangs_again_is_given_up_although_its_session_was_replaced() {
     let gpus: Arc<[Gpu]> = [].into();
     let mut world = World::new(Place::Gpu);
+    let mut trail = Trail::default();
     for input in [
         Input::Open(0, false),
         Input::Works,
@@ -658,7 +732,7 @@ fn a_model_that_hangs_again_is_given_up_although_its_session_was_replaced() {
         Input::Open(0, false),
         Input::ToNextWake,
     ] {
-        world = world.next(input, &gpus).expect("a step");
+        assert!(trail.step(&mut world, input, &gpus), "no step: {input:?}");
     }
     assert_eq!(world.now, Time(1 + DECODE_LIMIT_MS));
     assert!(world.child.as_ref().is_some_and(|child| child.killed));
@@ -671,10 +745,10 @@ fn a_model_that_hangs_again_is_given_up_although_its_session_was_replaced() {
         Input::Leave(0),
         Input::Open(0, false),
     ] {
-        world = world.next(input, &gpus).expect("a step");
+        assert!(trail.step(&mut world, input, &gpus), "no step: {input:?}");
     }
     assert!(world.desk.failure().is_none() && world.sitters[0].is_some());
-    world = world.next(Input::ToNextWake, &gpus).expect("a step");
+    assert!(trail.step(&mut world, Input::ToNextWake, &gpus), "no wake");
     let failure = world.desk.failure().map(|trouble| &*trouble.code);
     assert_eq!(failure, Some("local_decode_timeout"));
     assert!(world.sitters[0].is_none());
@@ -685,7 +759,8 @@ fn unreadable_speech_ends_a_processor_model_at_the_third_sentence_and_a_card_at_
     for (place, last) in [(Place::Cpu, 3), (Place::Gpu, 2)] {
         let gpus: Arc<[Gpu]> = [].into();
         let mut world = World::new(place);
-        world = world.next(Input::Open(0, false), &gpus).expect("a step");
+        let mut trail = Trail::default();
+        assert!(trail.step(&mut world, Input::Open(0, false), &gpus));
         for sentence in 1..=last {
             while !matches!(world.desk.stage(), Stage::Ready(_)) {
                 let input = if world.child.as_ref().is_some_and(|child| child.closing) {
@@ -693,11 +768,11 @@ fn unreadable_speech_ends_a_processor_model_at_the_third_sentence_and_a_card_at_
                 } else {
                     Input::Works
                 };
-                world = world.next(input, &gpus).expect("a step");
+                assert!(trail.step(&mut world, input, &gpus), "no step: {input:?}");
             }
             world.sitters[0].as_mut().expect("a sitter").asked = 0;
             for input in [Input::Submit(0), Input::Breaks] {
-                world = world.next(input, &gpus).expect("a step");
+                assert!(trail.step(&mut world, input, &gpus), "no step: {input:?}");
             }
             assert_eq!(world.sitters[0].is_none(), sentence == last, "{place:?}");
         }
