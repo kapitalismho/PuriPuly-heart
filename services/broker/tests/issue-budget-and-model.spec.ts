@@ -46,7 +46,12 @@ describe('POST /v1/providers/openrouter/issue policy enforcement', () => {
       message: 'reason must be llm_start',
     },
     {
-      name: 'budget_usd',
+      name: 'lower budget_usd',
+      overrides: { budget_usd: 0.06 },
+      message: 'budget_usd must equal 0.07',
+    },
+    {
+      name: 'higher budget_usd',
       overrides: { budget_usd: 0.08 },
       message: 'budget_usd must equal 0.07',
     },

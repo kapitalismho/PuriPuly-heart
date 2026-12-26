@@ -771,109 +771,115 @@ describe('Discord issue gate', () => {
     expect(countDiscordEntitlements(env)).toBe(0);
   });
 
-  it('hardware duplicate rejects legacy installation evidence before creating a child key', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(NOW_ISO));
+  it.each(['active', 'expired', 'revoked'] as const)(
+    'hardware duplicate rejects legacy %s installation evidence before creating a child key',
+    async (storedStatus) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW_ISO));
 
-    const env = createTestBrokerEnv();
-    insertInstallation(env, {
-      installationId: 'install-discord-hardware-legacy-existing',
-      devicePublicKey: 'legacy-device-public-key',
-      hardwareHash: 'hardware-hash-duplicate-legacy',
-      hardwareHashSaltVersion: 7,
-    });
-    insertEntitlement(env, {
-      installation_id: 'install-discord-hardware-legacy-existing',
-      status: 'expired',
-      budget_usd: 0.07,
-      managed_credential_ref: 'legacy-managed-key',
-      issued_at: NOW_ISO,
-      expires_at: '2026-07-30T06:00:00.000Z',
-    });
+      const env = createTestBrokerEnv();
+      insertInstallation(env, {
+        installationId: 'install-discord-hardware-legacy-existing',
+        devicePublicKey: 'legacy-device-public-key',
+        hardwareHash: 'hardware-hash-duplicate-legacy',
+        hardwareHashSaltVersion: 7,
+      });
+      insertEntitlement(env, {
+        installation_id: 'install-discord-hardware-legacy-existing',
+        status: storedStatus,
+        budget_usd: 0.07,
+        managed_credential_ref: 'legacy-managed-key',
+        issued_at: NOW_ISO,
+        expires_at: '2026-07-30T06:00:00.000Z',
+      });
 
-    const started = await startDiscordSession(
-      'install-discord-hardware-legacy-new',
-      env,
-    );
-    const discordApi = mockDiscordApi();
-    const response = await postDiscordIssue(
-      env,
-      await signedIssueRequest(started, {
-        code: 'discord-oauth-code-hardware-legacy',
-        hardware_hash: 'hardware-hash-duplicate-legacy',
-      }),
-    );
+      const started = await startDiscordSession(
+        'install-discord-hardware-legacy-new',
+        env,
+      );
+      const discordApi = mockDiscordApi();
+      const response = await postDiscordIssue(
+        env,
+        await signedIssueRequest(started, {
+          code: 'discord-oauth-code-hardware-legacy',
+          hardware_hash: 'hardware-hash-duplicate-legacy',
+        }),
+      );
 
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toEqual(
-      normalizedErrorEnvelope({
-        code: 'trial_not_eligible',
-        class: 'terminal',
-        subcode: 'hardware_duplicate',
-        message: 'This device has already used a managed trial',
-      }),
-    );
-    expect(discordApi.openRouterCreateCalls).toHaveLength(0);
-    expect(countDiscordIdentities(env)).toBe(0);
-    expect(countDiscordEntitlements(env)).toBe(1);
-  });
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual(
+        normalizedErrorEnvelope({
+          code: 'trial_not_eligible',
+          class: 'terminal',
+          subcode: 'hardware_duplicate',
+          message: 'This device has already used a managed trial',
+        }),
+      );
+      expect(discordApi.openRouterCreateCalls).toHaveLength(0);
+      expect(countDiscordIdentities(env)).toBe(0);
+      expect(countDiscordEntitlements(env)).toBe(1);
+    },
+  );
 
-  it('hardware duplicate rejects delivered Discord entitlement evidence before creating a child key', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(NOW_ISO));
+  it.each(['active', 'expired', 'revoked'] as const)(
+    'hardware duplicate rejects delivered Discord %s entitlement evidence before creating a child key',
+    async (storedStatus) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW_ISO));
 
-    const env = createTestBrokerEnv();
-    insertInstallation(env, {
-      installationId: 'install-discord-hardware-entitlement-existing',
-      devicePublicKey: 'entitlement-device-public-key',
-      hardwareHash: null,
-      hardwareHashSaltVersion: null,
-    });
-    insertEntitlement(env, {
-      installation_id: 'install-discord-hardware-entitlement-existing',
-      status: 'revoked',
-      budget_usd: 0.07,
-      managed_credential_ref: 'discord-managed-key-existing',
-      issued_at: NOW_ISO,
-      expires_at: '2026-07-30T06:00:00.000Z',
-      verified_hardware_hash: 'hardware-hash-duplicate-entitlement',
-      verified_hardware_hash_salt_version: 7,
-      discord_issue_status: 'active',
-      discord_issue_reserved_at: NOW_ISO,
-      discord_issue_delivered_at: NOW_ISO,
-    });
+      const env = createTestBrokerEnv();
+      insertInstallation(env, {
+        installationId: 'install-discord-hardware-entitlement-existing',
+        devicePublicKey: 'entitlement-device-public-key',
+        hardwareHash: null,
+        hardwareHashSaltVersion: null,
+      });
+      insertEntitlement(env, {
+        installation_id: 'install-discord-hardware-entitlement-existing',
+        status: storedStatus,
+        budget_usd: 0.07,
+        managed_credential_ref: 'discord-managed-key-existing',
+        issued_at: NOW_ISO,
+        expires_at: '2026-07-30T06:00:00.000Z',
+        verified_hardware_hash: 'hardware-hash-duplicate-entitlement',
+        verified_hardware_hash_salt_version: 7,
+        discord_issue_status: 'active',
+        discord_issue_reserved_at: NOW_ISO,
+        discord_issue_delivered_at: NOW_ISO,
+      });
 
-    const started = await startDiscordSession(
-      'install-discord-hardware-entitlement-new',
-      env,
-    );
-    const discordApi = mockDiscordApi({
-      user: {
-        id: discordSnowflakeForAgeDays(32),
-        verified: true,
-      },
-    });
-    const response = await postDiscordIssue(
-      env,
-      await signedIssueRequest(started, {
-        code: 'discord-oauth-code-hardware-entitlement',
-        hardware_hash: 'hardware-hash-duplicate-entitlement',
-      }),
-    );
+      const started = await startDiscordSession(
+        'install-discord-hardware-entitlement-new',
+        env,
+      );
+      const discordApi = mockDiscordApi({
+        user: {
+          id: discordSnowflakeForAgeDays(32),
+          verified: true,
+        },
+      });
+      const response = await postDiscordIssue(
+        env,
+        await signedIssueRequest(started, {
+          code: 'discord-oauth-code-hardware-entitlement',
+          hardware_hash: 'hardware-hash-duplicate-entitlement',
+        }),
+      );
 
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toEqual(
-      normalizedErrorEnvelope({
-        code: 'trial_not_eligible',
-        class: 'terminal',
-        subcode: 'hardware_duplicate',
-        message: 'This device has already used a managed trial',
-      }),
-    );
-    expect(discordApi.openRouterCreateCalls).toHaveLength(0);
-    expect(countDiscordIdentities(env)).toBe(0);
-    expect(countDiscordEntitlements(env)).toBe(1);
-  });
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual(
+        normalizedErrorEnvelope({
+          code: 'trial_not_eligible',
+          class: 'terminal',
+          subcode: 'hardware_duplicate',
+          message: 'This device has already used a managed trial',
+        }),
+      );
+      expect(discordApi.openRouterCreateCalls).toHaveLength(0);
+      expect(countDiscordIdentities(env)).toBe(0);
+      expect(countDiscordEntitlements(env)).toBe(1);
+    },
+  );
 
   it('same installation hardware duplicate rejects a previously delivered entitlement before creating a child key', async () => {
     vi.useFakeTimers();
