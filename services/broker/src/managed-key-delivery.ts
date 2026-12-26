@@ -184,40 +184,50 @@ export async function listStalePendingManagedKeyDeliveries(
 ): Promise<ManagedKeyDeliveryRecord[]> {
   const result = await db
     .prepare(
-      `SELECT delivery.delivery_id, delivery.issue_source, delivery.subject_ref, delivery.installation_id, delivery.managed_credential_ref,
-              delivery.ack_token_hash, delivery.status, delivery.created_at, delivery.expires_at, delivery.acknowledged_at,
-              delivery.failed_at, delivery.failure_reason, delivery.operation_id, delivery.attempt_index
-         FROM managed_key_deliveries delivery
-         LEFT JOIN managed_operations operation ON operation.operation_id = delivery.operation_id
-           AND operation.current_attempt_index = delivery.attempt_index
-        WHERE (delivery.status = 'acknowledged' AND operation.state IN ('DELIVERY_PENDING', 'FAILED'))
-           OR ((delivery.operation_id IS NULL OR delivery.attempt_index IS NULL OR (
-          EXISTS (SELECT 1 FROM broker_issue_success_events event
-            WHERE event.issue_source = delivery.issue_source AND event.managed_credential_ref = delivery.managed_credential_ref)
-          AND (
-            (delivery.issue_source = 'qq' AND EXISTS (SELECT 1 FROM qq_managed_entitlements entitlement
-              WHERE entitlement.managed_credential_ref = delivery.managed_credential_ref
-                AND entitlement.status = 'active' AND entitlement.delivered_at IS NOT NULL))
-            OR (delivery.issue_source = 'discord' AND EXISTS (
-              SELECT 1 FROM openrouter_entitlements entitlement JOIN discord_identities identity
-                ON identity.entitlement_installation_id = entitlement.installation_id
-                  AND identity.discord_user_ref = entitlement.discord_user_ref
-              WHERE entitlement.managed_credential_ref = delivery.managed_credential_ref
-                AND entitlement.status = 'active' AND entitlement.discord_issue_status = 'active'
-                AND entitlement.discord_issue_delivered_at IS NOT NULL AND identity.status = 'active'))
+      `WITH due AS (
+         SELECT * FROM managed_key_deliveries WHERE status = 'pending' AND expires_at < ?
+         UNION ALL
+         SELECT * FROM managed_key_deliveries
+          WHERE status = 'expired' AND failure_reason = '${STALE_DELIVERY_CLEANUP_CLAIM_REASON}' AND failed_at <= ?
+         UNION ALL
+         SELECT * FROM managed_key_deliveries WHERE status = 'cleanup_required' AND (failed_at IS NULL OR failed_at <= ?)
+       ), awaiting_activation AS (
+         SELECT operation_id, current_attempt_index FROM managed_operations WHERE state = 'DELIVERY_PENDING'
+         UNION ALL
+         SELECT operation_id, current_attempt_index FROM managed_operations WHERE state = 'FAILED' AND cleanup_settled = 0
+       ), candidate AS (
+         SELECT delivery.* FROM awaiting_activation operation
+           CROSS JOIN managed_key_deliveries delivery ON delivery.operation_id = operation.operation_id
+             AND delivery.attempt_index = operation.current_attempt_index
+          WHERE delivery.status = 'acknowledged'
+         UNION ALL
+         SELECT delivery.* FROM due delivery
+          WHERE delivery.operation_id IS NULL OR delivery.attempt_index IS NULL OR (
+            EXISTS (SELECT 1 FROM broker_issue_success_events event
+              WHERE event.issue_source = delivery.issue_source AND event.managed_credential_ref = delivery.managed_credential_ref)
+            AND (
+              (delivery.issue_source = 'qq' AND EXISTS (SELECT 1 FROM qq_managed_entitlements entitlement
+                WHERE entitlement.managed_credential_ref = delivery.managed_credential_ref
+                  AND entitlement.status = 'active' AND entitlement.delivered_at IS NOT NULL))
+              OR (delivery.issue_source = 'discord' AND EXISTS (
+                SELECT 1 FROM openrouter_entitlements entitlement JOIN discord_identities identity
+                  ON identity.entitlement_installation_id = entitlement.installation_id
+                    AND identity.discord_user_ref = entitlement.discord_user_ref
+                WHERE entitlement.managed_credential_ref = delivery.managed_credential_ref
+                  AND entitlement.status = 'active' AND entitlement.discord_issue_status = 'active'
+                  AND entitlement.discord_issue_delivered_at IS NOT NULL AND identity.status = 'active'))
+            )
           )
-        ))
-          AND (
-          (delivery.status = 'pending' AND delivery.expires_at < ?)
-          OR (delivery.status = 'expired' AND delivery.failure_reason = ? AND delivery.failed_at <= ?)
-          OR (delivery.status = 'cleanup_required' AND (delivery.failed_at IS NULL OR delivery.failed_at <= ?))
-        ))
-        ORDER BY COALESCE(delivery.failed_at, delivery.expires_at), delivery.delivery_id
+       )
+       SELECT delivery_id, issue_source, subject_ref, installation_id, managed_credential_ref,
+              ack_token_hash, status, created_at, expires_at, acknowledged_at,
+              failed_at, failure_reason, operation_id, attempt_index
+         FROM candidate
+        ORDER BY COALESCE(failed_at, expires_at), delivery_id
         LIMIT ?`,
     )
     .bind(
       input.now.toISOString(),
-      STALE_DELIVERY_CLEANUP_CLAIM_REASON,
       new Date(input.now.getTime() - MANAGED_CLEANUP_CLAIM_TTL_MS).toISOString(),
       new Date(input.now.getTime() - MANAGED_CLEANUP_RETRY_MS).toISOString(),
       input.limit,

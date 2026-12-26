@@ -79,6 +79,7 @@ export interface ManagedOperationRecord {
   updated_at: string;
   last_reconciled_at: string | null;
   cleanup_attempts: number;
+  cleanup_settled: number;
   photo_period_start?: number | null;
   photo_limit_usd?: number | null;
   photo_activated_at?: string | null;
@@ -945,6 +946,26 @@ async function classifyLegacyManagedAttempts(db: D1Database): Promise<void> {
   ).bind(SCHEDULED_MANAGED_CLEANUP_LIMIT).run();
 }
 
+async function settleFailedManagedOperations(db: D1Database): Promise<void> {
+  await db.prepare(
+    `UPDATE managed_operations
+        SET cleanup_settled = 1
+      WHERE state = 'FAILED' AND cleanup_settled = 0
+        AND (current_attempt_index = 0 OR EXISTS (
+          SELECT 1 FROM managed_operation_attempts attempt
+           WHERE attempt.operation_id = managed_operations.operation_id
+             AND attempt.attempt_index = managed_operations.current_attempt_index
+             AND attempt.outcome = 'cleaned' AND attempt.create_in_flight = 0
+        ))
+        AND NOT EXISTS (
+          SELECT 1 FROM managed_key_deliveries delivery
+           WHERE delivery.operation_id = managed_operations.operation_id
+             AND delivery.attempt_index = managed_operations.current_attempt_index
+             AND delivery.status = 'acknowledged'
+        )`,
+  ).run();
+}
+
 async function cleanLegacyManagedAttempt(
   env: Pick<BrokerBindings, 'BROKER_DB' | 'OPENROUTER_MANAGEMENT_API_KEY'>,
   now: Date,
@@ -1075,6 +1096,7 @@ export async function sweepStaleManagedOperations(
 ): Promise<{ expired: number; reconciled: number; retryReady: number }> {
   const db = env.BROKER_DB;
   await classifyLegacyManagedAttempts(db);
+  await settleFailedManagedOperations(db);
   let expired = 0;
   let reconciled = 0;
   let retryReady = 0;
