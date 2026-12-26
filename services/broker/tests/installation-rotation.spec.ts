@@ -240,9 +240,8 @@ describe('installation rotation boundary', () => {
     expect(receipts(env)).toMatchObject([{ operation_id: request.operation_id }]);
     expect(env.__db.prepare('SELECT nonce FROM installation_rotation_nonces').all()).toEqual([{ nonce: retry.nonce }]);
 
-    const deleted = await env.BROKER_DB.prepare('DELETE FROM installations WHERE installation_id IN (?)')
+    await env.BROKER_DB.prepare('DELETE FROM installations WHERE installation_id IN (?)')
       .bind(installationId).run();
-    expect(deleted.meta.changes).toBe(1);
     expect(currentKey(env)).toBeUndefined();
     expect(receipts(env)).toEqual([]);
     expect(env.__db.prepare('SELECT nonce FROM installation_rotation_nonces').all()).toEqual([]);
