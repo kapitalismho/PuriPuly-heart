@@ -516,10 +516,6 @@ pub trait OverlayFrameSubmitter {
         Ok(())
     }
 
-    fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
-        None
-    }
-
     fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
         None
     }
@@ -550,21 +546,6 @@ impl OpenVrOutputAdapter {
     pub(crate) fn adapter(&self) -> Option<&IDXGIAdapter> {
         self.adapter.as_ref()
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FrameTimingSample {
-    pub frame_index: u32,
-    pub num_frame_presents: u32,
-    pub num_mis_presented: u32,
-    pub num_dropped_frames: u32,
-    pub system_time_seconds: f64,
-    pub client_frame_interval_ms: f32,
-    pub present_call_cpu_ms: f32,
-    pub wait_for_present_cpu_ms: f32,
-    pub compositor_render_cpu_ms: f32,
-    pub total_render_gpu_ms: f32,
-    pub post_submit_gpu_ms: f32,
 }
 
 pub fn submit_texture<T: OverlayTextureSubmitter>(
@@ -844,10 +825,6 @@ impl OverlayFrameSubmitter for OpenVrOverlay {
 
     fn release_resources(&mut self) -> Result<(), OpenVrError> {
         self.backend.release_resources()
-    }
-
-    fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
-        self.backend.sample_frame_timing()
     }
 
     fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
@@ -1378,15 +1355,6 @@ impl OpenVrBackend {
         }
     }
 
-    fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
-        match self {
-            #[cfg(windows)]
-            Self::Windows(openvr) => openvr.sample_frame_timing(),
-            #[cfg(not(windows))]
-            Self::Test(_) => None,
-        }
-    }
-
     fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
         match self {
             #[cfg(windows)]
@@ -1700,30 +1668,6 @@ impl WindowsOpenVrOverlay {
         } else {
             None
         }
-    }
-
-    fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
-        let compositor_api = self.compositor_api?;
-        let get_frame_timing = unsafe { (*compositor_api).GetFrameTiming }?;
-        let mut timing: openvr_sys::Compositor_FrameTiming = unsafe { std::mem::zeroed() };
-        timing.m_nSize = std::mem::size_of::<openvr_sys::Compositor_FrameTiming>() as u32;
-        let ok = unsafe { get_frame_timing(&mut timing, 0) };
-        if !ok {
-            return None;
-        }
-        Some(FrameTimingSample {
-            frame_index: timing.m_nFrameIndex,
-            num_frame_presents: timing.m_nNumFramePresents,
-            num_mis_presented: timing.m_nNumMisPresented,
-            num_dropped_frames: timing.m_nNumDroppedFrames,
-            system_time_seconds: timing.m_flSystemTimeInSeconds,
-            client_frame_interval_ms: timing.m_flClientFrameIntervalMs,
-            present_call_cpu_ms: timing.m_flPresentCallCpuMs,
-            wait_for_present_cpu_ms: timing.m_flWaitForPresentCpuMs,
-            compositor_render_cpu_ms: timing.m_flCompositorRenderCpuMs,
-            total_render_gpu_ms: timing.m_flTotalRenderGpuMs,
-            post_submit_gpu_ms: timing.m_flPostSubmitGpuMs,
-        })
     }
 
     fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {

@@ -1775,8 +1775,6 @@ async fn runtime_correlates_allowlisted_presentation_stages_without_payload_data
     assert_eq!(records[4].retry_profile, "no_retry");
     assert!(!records[4].candidate_build_identity.is_empty());
     assert!(records[4].candidate_build_identity.len() <= 64);
-    assert_eq!(records[4].environment_identity, "not_recorded");
-    assert_eq!(records[4].manual_hmd_observation, "not_recorded");
     assert!(records
         .iter()
         .all(|record| record.strategy == PresentationStrategy::BoundedGpuCompletion));

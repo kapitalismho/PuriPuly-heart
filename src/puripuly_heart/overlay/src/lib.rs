@@ -27,9 +27,8 @@ pub use openvr::{
 };
 pub use pipe::{Line, Pipe, PipeError};
 pub use presentation::{
-    AdapterIdentity, AdapterMatch, CompositorAttribution, PendingPresentationDiagnostics,
-    PhysicalHmdVisibility, PresentationBackend, PresentationCause, PresentationCauseChannel,
-    PresentationCauseKind, PresentationCauses, PresentationCorrelation,
+    AdapterIdentity, AdapterMatch, PhysicalHmdVisibility, PresentationBackend, PresentationCause,
+    PresentationCauseChannel, PresentationCauseKind, PresentationCauses, PresentationCorrelation,
     PresentationDiagnosticRecord, PresentationDiagnostics, PresentationOutcome, PresentationStage,
     PresentationStrategy, ReadinessCancellation, ReadinessOutcome,
 };

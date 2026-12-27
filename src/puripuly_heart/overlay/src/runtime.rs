@@ -31,8 +31,8 @@ use crate::presentation::{
 };
 use crate::renderer::{
     has_drawable_caption_text, CaptionBlock, CaptionBlockVariant, CaptionChannel,
-    CaptionLayoutResult, CaptionPresentation, CaptionRenderer, FontSource, RenderDiagnostics,
-    RenderedFrame, ScrollSource, SpeakerStyle,
+    CaptionPresentation, CaptionRenderer, FontSource, RenderDiagnostics, RenderedFrame,
+    ScrollSource, SpeakerStyle,
 };
 use crate::retry_episode::{
     FreshRetryChannel, FreshRetryPolicy as NativeFreshRetryPolicy,
@@ -233,7 +233,6 @@ pub struct PresentationRuntime {
     steamvr_scene_app: Option<SteamVrSceneApp>,
     steamvr_version: Option<String>,
     visibility_request_pending: Option<bool>,
-    last_submitted_had_self: bool,
     stopped: bool,
     state: OverlayState,
     redraw_requested: bool,
@@ -351,7 +350,6 @@ impl PresentationRuntime {
             steamvr_scene_app: None,
             steamvr_version: None,
             visibility_request_pending: None,
-            last_submitted_had_self: false,
             stopped: false,
             state: OverlayState::default(),
             redraw_requested: false,
@@ -947,7 +945,6 @@ impl PresentationRuntime {
             self.emit_renderer_degradation_if_changed(logger, frame.diagnostics())
                 .await?;
         }
-        let self_block_count = visible_self_block_count(frame.layout());
         if let Some(preempted) = self.wait_for_producer(renderer, pipe, preemptible,
             Some((presentation_correlation, presentation_backend))).await? {
             return Ok(Some(preempted));
@@ -1068,7 +1065,6 @@ impl PresentationRuntime {
         self.last_presentation_backend = Some(presentation_backend);
         let first_submission = !self.first_texture_submitted;
         self.first_texture_submitted = true;
-        self.last_submitted_had_self = self_block_count > 0;
         #[cfg(windows)]
         renderer.flush_submitted_frame();
         if should_show_after_submit {
@@ -2591,14 +2587,6 @@ fn logical_caption_identity(state: &OverlayState) -> LogicalCaptionIdentity {
             .collect(),
         state.speaker_divider(),
     )
-}
-
-fn visible_self_block_count(layout: &CaptionLayoutResult) -> usize {
-    layout
-        .visible_blocks
-        .iter()
-        .filter(|block| block.channel == Some(CaptionChannel::SelfChannel))
-        .count()
 }
 
 fn startup_error_from_preflight(error: OpenVrStartupPreflightError) -> StartupError {
