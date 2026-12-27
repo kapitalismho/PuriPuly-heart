@@ -52,7 +52,6 @@ final class CaptionLine {
     this.promoted = false,
     this.size = 0,
     this.readingSize = 0,
-    this.fit = 1,
   });
 
   final CaptionText text;
@@ -60,7 +59,6 @@ final class CaptionLine {
   final bool promoted;
   final double size;
   final double readingSize;
-  final double fit;
 
   int get rows => main ? 2 : 1;
 }
@@ -108,7 +106,6 @@ final class CaptionPlan {
   final bool divided;
 
   double get slotHeight => (size.height - scale.gap) / 2;
-  double get textWidth => size.width - 2 * scale.across;
   double top(int index) => (lower ? 1 : index) * (slotHeight + scale.gap);
 }
 
@@ -142,17 +139,6 @@ final class CaptionPlanner {
   List<CaptionTurn> turns = const [];
 
   void forgetWidths() => _widths.clear();
-
-  void pass(CaptionPlan plan) {
-    if (_tokens.isEmpty) {
-      return;
-    }
-    final present = {for (final slot in plan.slots) _turn(slot.block)};
-    _tokens.removeWhere((turn, _) => !present.contains(turn));
-    if (_tokens.isEmpty) {
-      epoch++;
-    }
-  }
 
   void settle(CaptionPlan plan, {required bool moving}) {
     if (!moving || plan.slots.isEmpty) {
@@ -288,7 +274,6 @@ final class CaptionPlanner {
         promoted: line.promoted,
         size: size * (line.main && slot.annotated ? math.min(fit, .9) : fit),
         readingSize: math.max(18, size * fit * (line.main ? 22 / 41 : 18 / 25)),
-        fit: fit,
       );
     }
 
