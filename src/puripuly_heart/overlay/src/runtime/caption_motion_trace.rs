@@ -21,7 +21,6 @@ pub(super) struct ShutdownTrace {
     pub records: VecDeque<PresentationDiagnosticRecord>,
     pub dropped_records: u64,
     pub logger_dropped_records: u64,
-    pub reliable_delivery_failures: u64,
     pub completed: bool,
     pub primary_failure_reason: Option<&'static str>,
     pub cleanup_failure_reason: Option<&'static str>,

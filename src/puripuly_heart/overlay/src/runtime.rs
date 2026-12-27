@@ -1832,7 +1832,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 records,
                 dropped_records,
                 logger_dropped_records: logger.dropped_records(),
-                reliable_delivery_failures: logger.reliable_delivery_failures(),
                 completed: outcome.is_ok(),
                 primary_failure_reason,
                 cleanup_failure_reason,
@@ -2525,17 +2524,16 @@ async fn run_over_pipe() -> i32 {
     };
     let logger = OverlayLogger::open();
     let instance = std::process::id().to_string();
-    let exit_code = match prepare_over_pipe(&mut pipe, &instance, &logger).await {
+    match prepare_over_pipe(&mut pipe, &instance, &logger).await {
         Ok(Some(captions)) => captions.present(pipe, &logger).await,
         Ok(None) => 0,
         Err(error) => {
             emit_startup_failure(&logger, &error).await;
+            let _ = logger.shutdown();
             let _ = pipe.failed_to_start(&error);
             error.exit_code()
         }
-    };
-    let _ = logger.shutdown();
-    exit_code
+    }
 }
 
 async fn prepare_over_pipe(
@@ -2823,6 +2821,20 @@ pub(crate) mod tests {
     use crate::pipe::{Incoming, Line, Pipe, PipeError};
     use crate::logging::OverlayLogger;
     use crate::quiet_tail::{HandoffExperiment, QuietTailProfile};
+
+    #[tokio::test]
+    async fn a_startup_failure_is_logged_with_its_native_cause_before_the_logger_ends() {
+        let stderr = ControlledSink::new(ControlledSinkMode::Success);
+        let logger =
+            OverlayLogger::from_streams(Box::new(std::io::sink()), Box::new(stderr.clone()));
+        let error = super::StartupError::OpenVrInit(NativeFailure::new("openvr_init", Some(101)));
+        super::emit_startup_failure(&logger, &error).await;
+        logger.shutdown().unwrap();
+        assert_eq!(
+            String::from_utf8(stderr.contents()).unwrap(),
+            "[overlay][ERROR] startup_failure reason=openvr_init_failed native_failure={\"native_stage\":\"openvr_init\",\"native_code\":101}\n"
+        );
+    }
 
     #[test]
     fn runtime_and_startup_failure_reasons_preserve_first_distinct_cause() {
@@ -4213,7 +4225,6 @@ pub(crate) mod tests {
             assert_eq!(trace["completed"], true);
             assert_eq!(trace["dropped_records"], 0);
             assert_eq!(trace["logger_dropped_records"], 0);
-            assert_eq!(trace["reliable_delivery_failures"], 0);
             assert_eq!(trace["cleanup_failure_reason"], serde_json::Value::Null);
             assert_eq!(trace["primary_failure_reason"], serde_json::Value::Null);
             println!("CAPTION_MOTION_TRACE_FIXTURE {trace}");
@@ -4826,13 +4837,10 @@ pub(crate) mod tests {
 
 async fn emit_startup_failure(logger: &OverlayLogger, error: &StartupError) {
     let _ = logger
-        .error(format!("startup_failure reason={}", error.failure_reason()))
-        .await;
-    let _ = logger
-        .emit_stderr_event(&json!({
-            "type": "startup_error",
-            "failure_reason": error.failure_reason(),
-            "native_failure": error.native_failure(),
-        }))
+        .error(format!(
+            "startup_failure reason={} native_failure={}",
+            error.failure_reason(),
+            json!(error.native_failure()),
+        ))
         .await;
 }

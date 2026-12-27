@@ -1,33 +1,24 @@
-use crossbeam_channel::{bounded, select_biased, Receiver, Sender, TrySendError};
-use serde_json::Value;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self as std_mpsc, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
-use tokio::sync::oneshot;
+use std::time::Duration;
 
 type LogStream = Box<dyn Write + Send>;
 const MAX_LOG_RECORD_BYTES: usize = 4 * 1024;
-const DIAGNOSTIC_QUEUE_CAPACITY: usize = 128;
-const RELIABLE_QUEUE_CAPACITY: usize = 8;
-const RELIABLE_ENQUEUE_TIMEOUT: Duration = Duration::from_millis(25);
-const RELIABLE_COMPLETION_TIMEOUT: Duration = Duration::from_millis(50);
+const QUEUE_CAPACITY: usize = 128;
 const WRITER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 
 struct LogRecord {
     stdout: bool,
     line: String,
-    completion: Option<oneshot::Sender<io::Result<()>>>,
 }
 
 pub struct OverlayLogger {
-    diagnostic_sender: Option<Sender<LogRecord>>,
-    reliable_sender: Option<Sender<LogRecord>>,
+    sender: Option<SyncSender<LogRecord>>,
     dropped_records: Arc<AtomicU64>,
-    reliable_delivery_failures: Arc<AtomicU64>,
-    writer_done: Option<std_mpsc::Receiver<()>>,
+    writer_done: Option<Receiver<()>>,
 }
 
 impl OverlayLogger {
@@ -43,43 +34,22 @@ impl OverlayLogger {
         self.log_line("ERROR", message.as_ref())
     }
 
-    pub async fn emit_stderr_event(&self, payload: &Value) -> io::Result<()> {
-        let result = self.write_reliable(false, format!("EVENT {payload}")).await;
-        if result.is_err() {
-            increment_saturating(&self.reliable_delivery_failures);
-        }
-        result
-    }
-
     pub fn dropped_records(&self) -> u64 {
         self.dropped_records.load(Ordering::Relaxed)
     }
-    pub fn reliable_delivery_failures(&self) -> u64 {
-        self.reliable_delivery_failures.load(Ordering::Relaxed)
-    }
-
 
     pub fn from_streams(stdout: LogStream, stderr: LogStream) -> Self {
-        let (diagnostic_sender, diagnostic_receiver) = bounded(DIAGNOSTIC_QUEUE_CAPACITY);
-        let (reliable_sender, reliable_receiver) = bounded(RELIABLE_QUEUE_CAPACITY);
+        let (sender, records) = mpsc::sync_channel(QUEUE_CAPACITY);
         let dropped_records = Arc::new(AtomicU64::new(0));
-        let (writer_done_sender, writer_done) = std_mpsc::sync_channel(1);
+        let (writer_done_sender, writer_done) = mpsc::sync_channel(1);
         let writer_dropped_records = dropped_records.clone();
         thread::spawn(move || {
-            run_writer(
-                stdout,
-                stderr,
-                diagnostic_receiver,
-                reliable_receiver,
-                writer_dropped_records,
-            );
+            run_writer(stdout, stderr, records, writer_dropped_records);
             let _ = writer_done_sender.send(());
         });
         Self {
-            diagnostic_sender: Some(diagnostic_sender),
-            reliable_sender: Some(reliable_sender),
+            sender: Some(sender),
             dropped_records,
-            reliable_delivery_failures: Arc::new(AtomicU64::new(0)),
             writer_done: Some(writer_done),
         }
     }
@@ -98,9 +68,8 @@ impl OverlayLogger {
         let record = LogRecord {
             stdout,
             line: format!("[overlay][{level}] {message}"),
-            completion: None,
         };
-        let Some(sender) = self.diagnostic_sender.as_ref() else {
+        let Some(sender) = self.sender.as_ref() else {
             increment_saturating(&self.dropped_records);
             return;
         };
@@ -109,78 +78,12 @@ impl OverlayLogger {
         }
     }
 
-    async fn write_reliable(&self, stdout: bool, line: String) -> io::Result<()> {
-        if line.len().saturating_add(1) > MAX_LOG_RECORD_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "overlay control record exceeds 4 KiB",
-            ));
-        }
-        let sender = self
-            .reliable_sender
-            .as_ref()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "overlay writer stopped"))?;
-        let (completion, receiver) = oneshot::channel();
-        let mut record = Some(LogRecord {
-            stdout,
-            line,
-            completion: Some(completion),
-        });
-        let deadline = Instant::now() + RELIABLE_ENQUEUE_TIMEOUT;
-        loop {
-            match sender.try_send(record.take().expect("reliable record present")) {
-                Ok(()) => break,
-                Err(TrySendError::Full(returned)) if Instant::now() < deadline => {
-                    record = Some(returned);
-                    tokio::task::yield_now().await;
-                }
-                Err(TrySendError::Full(_)) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "overlay control queue blocked",
-                    ));
-                }
-                Err(TrySendError::Disconnected(_)) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::BrokenPipe,
-                        "overlay writer stopped",
-                    ));
-                }
-            }
-        }
-        let completion_deadline = Instant::now() + RELIABLE_COMPLETION_TIMEOUT;
-        let mut receiver = receiver;
-        loop {
-            match receiver.try_recv() {
-                Ok(result) => return result,
-                Err(oneshot::error::TryRecvError::Empty)
-                    if Instant::now() < completion_deadline =>
-                {
-                    tokio::task::yield_now().await;
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "overlay control write blocked",
-                    ));
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::BrokenPipe,
-                        "overlay writer stopped",
-                    ));
-                }
-            }
-        }
-    }
-
     pub fn shutdown(mut self) -> io::Result<()> {
         self.close()
     }
 
     fn close(&mut self) -> io::Result<()> {
-        self.reliable_sender.take();
-        self.diagnostic_sender.take();
+        self.sender.take();
         let Some(writer_done) = self.writer_done.take() else {
             return Ok(());
         };
@@ -210,18 +113,10 @@ fn increment_saturating(counter: &AtomicU64) {
 fn run_writer(
     mut stdout: LogStream,
     mut stderr: LogStream,
-    diagnostics: Receiver<LogRecord>,
-    reliable: Receiver<LogRecord>,
+    records: Receiver<LogRecord>,
     dropped_records: Arc<AtomicU64>,
 ) {
-    loop {
-        let record = select_biased! {
-            recv(reliable) -> record => record,
-            recv(diagnostics) -> record => record,
-        };
-        let Ok(record) = record.or_else(|_| diagnostics.recv()) else {
-            break;
-        };
+    for record in records {
         let stream = if record.stdout {
             &mut stdout
         } else {
@@ -231,9 +126,7 @@ fn run_writer(
             .write_all(record.line.as_bytes())
             .and_then(|()| stream.write_all(b"\n"))
             .and_then(|()| stream.flush());
-        if let Some(completion) = record.completion {
-            let _ = completion.send(result);
-        } else if result.is_err() {
+        if result.is_err() {
             increment_saturating(&dropped_records);
         }
     }
@@ -245,7 +138,7 @@ mod tests {
     use parking_lot::Mutex;
     use std::process::{Command, Stdio};
     use std::sync::atomic::AtomicBool;
-    use std::time::Duration;
+    use std::time::Instant;
 
     #[derive(Clone, Default)]
     struct RecordingSink {
@@ -306,51 +199,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn queued_control_records_precede_diagnostic_backlog() {
-        let (diagnostic_tx, diagnostics) = bounded(DIAGNOSTIC_QUEUE_CAPACITY);
-        let (control_tx, reliable) = bounded(RELIABLE_QUEUE_CAPACITY);
-        let (completion, delivered) = oneshot::channel();
-        diagnostic_tx
-            .try_send(LogRecord {
-                stdout: true,
-                line: "diagnostic".into(),
-                completion: Some(completion),
-            })
-            .unwrap();
-        for index in 0..RELIABLE_QUEUE_CAPACITY {
-            control_tx
-                .try_send(LogRecord {
-                    stdout: true,
-                    line: index.to_string(),
-                    completion: None,
-                })
-                .unwrap();
-        }
-        let sink = RecordingSink::new();
-        let stdout = Box::new(sink.clone());
-        let writer = thread::spawn(move || {
-            run_writer(
-                stdout,
-                Box::new(io::sink()),
-                diagnostics,
-                reliable,
-                Arc::default(),
-            )
-        });
-        tokio::time::timeout(Duration::from_secs(2), delivered)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        drop((control_tx, diagnostic_tx));
-        writer.join().unwrap();
-        let mut expected: Vec<_> = (0..RELIABLE_QUEUE_CAPACITY).map(|i| i.to_string()).collect();
-        expected.push("diagnostic".into());
-        let output = String::from_utf8(sink.bytes()).unwrap();
-        assert!(output.lines().eq(expected.iter().map(String::as_str)));
-    }
-
     struct GatedSink {
         released: Arc<AtomicBool>,
         written: RecordingSink,
@@ -383,7 +231,7 @@ mod tests {
                 written: RecordingSink::new(),
             }),
         );
-        let lines = DIAGNOSTIC_QUEUE_CAPACITY + 2;
+        let lines = QUEUE_CAPACITY + 2;
 
         for index in 0..lines {
             tokio::time::timeout(
@@ -397,11 +245,6 @@ mod tests {
         let dropped = logger.dropped_records() as usize;
         assert!(dropped >= 1);
 
-        let event_result = logger
-            .emit_stderr_event(&serde_json::json!({"type": "failed"}))
-            .await;
-        assert_eq!(event_result.unwrap_err().kind(), io::ErrorKind::TimedOut);
-        assert_eq!(logger.reliable_delivery_failures(), 1);
         released.store(true, Ordering::Release);
         logger.shutdown().unwrap();
         let written = String::from_utf8(written.bytes()).unwrap();
@@ -431,7 +274,7 @@ mod tests {
             runtime.block_on(async {
                 let logger = OverlayLogger::open();
                 let payload = "x".repeat(MAX_LOG_RECORD_BYTES - 32);
-                for _ in 0..=DIAGNOSTIC_QUEUE_CAPACITY {
+                for _ in 0..=QUEUE_CAPACITY {
                     if stream == "stdout" {
                         logger.warn(&payload).await.unwrap();
                     } else {

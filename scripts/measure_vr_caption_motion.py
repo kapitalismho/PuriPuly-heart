@@ -59,7 +59,7 @@ ORIGIN = time.perf_counter()
 TRACE_NAME = "caption-motion-timing.json"
 TRACE_MAX_RECORDS = 512
 TRACE_MAX_BYTES = 2 * 1024 * 1024
-TRACE_LOSS_FIELDS = ("dropped_records", "logger_dropped_records", "reliable_delivery_failures")
+TRACE_LOSS_FIELDS = ("dropped_records", "logger_dropped_records")
 TRACE_FAILURE_FIELDS = ("primary_failure_reason", "cleanup_failure_reason")
 TIMED_STAGES = {
     "render_returned": ("success", ("cpu_prepare_us", "cpu_render_us")),
