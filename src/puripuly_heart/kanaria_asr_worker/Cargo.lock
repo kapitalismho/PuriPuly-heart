@@ -542,6 +542,7 @@ name = "puripuly-heart-kanaria-asr-worker"
 version = "3.0.9"
 dependencies = [
  "anyhow",
+ "byteorder",
  "embed-resource",
  "libloading",
  "ort",
