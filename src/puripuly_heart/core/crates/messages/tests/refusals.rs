@@ -62,7 +62,10 @@ fn commands_are_refused_as_python_refuses_them() {
 
 #[test]
 fn first_lines_are_refused_as_python_refuses_them() {
-    for case in cases("openings") {
+    for mut case in cases("openings") {
+        if let Some(version) = case["answer"].pointer_mut("/values/core_version") {
+            *version = env!("CARGO_PKG_VERSION").into();
+        }
         let line = case["line"].as_str().unwrap();
         let answer = match decode_opening(line) {
             Ok(Opening::Client(_) | Opening::Request(_)) => panic!("accepted {line:.200}"),
