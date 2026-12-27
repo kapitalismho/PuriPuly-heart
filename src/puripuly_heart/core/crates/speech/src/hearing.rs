@@ -203,8 +203,12 @@ impl Hearing {
                 voiced: false,
             };
             self.rest.clear();
-            let muted = self.closes(now);
-            self.apply(now, Event::Rest { block, muted }, out);
+            if !self.closes(now) {
+                out(Heard::Sound {
+                    segment: None,
+                    block,
+                });
+            }
         }
         self.apply(now, Event::Ended, out);
         self.flush("eof");
