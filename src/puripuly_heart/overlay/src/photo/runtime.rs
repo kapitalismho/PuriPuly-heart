@@ -831,6 +831,7 @@ impl PhotoRuntime {
                     "type": "photo_image_stage", "stage": "bbox_candidate", "block_id": block_id,
                     "elapsed_ms": elapsed_ms, "candidate_width": rect.width, "candidate_height": rect.height,
                 }));
+                return Ok(());
             }
             PhotoImageOutput::Prepared {
                 block_id,
@@ -842,6 +843,7 @@ impl PhotoRuntime {
                     "attempt_id": snapshot.photo.as_ref().map(|photo| photo.attempt_id),
                     "block_id": block_id, "stage": format!("{stage:?}"), "elapsed_ms": elapsed_ms,
                 }));
+                return Ok(());
             }
             PhotoImageOutput::Original { working, recovered } => {
                 #[cfg(windows)]
