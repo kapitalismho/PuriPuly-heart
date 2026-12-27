@@ -4,7 +4,8 @@
 
 const int protocolVersion = 2;
 
-Map<String, Object?> _map(Object? value) => (value as Map).cast<String, Object?>();
+Map<String, Object?> _map(Object? value) =>
+    value is Map<String, Object?> ? value : (value as Map).cast<String, Object?>();
 
 Object _plainOrMessage(Object? value) =>
     value is Map ? Message.fromJson(_map(value)) : value as Object;
@@ -42,6 +43,30 @@ final class Need {
   final String id;
 }
 
+final class OscConnection {
+  const OscConnection({
+    required this.mode,
+    required this.sendPort,
+    required this.receivePort,
+  });
+
+  factory OscConnection.fromJson(Map<String, Object?> json) => OscConnection(
+    mode: OscConnectionMode.fromJson(json["mode"]),
+    sendPort: json["send_port"] as int,
+    receivePort: json["receive_port"] as int,
+  );
+
+  final OscConnectionMode mode;
+  final int sendPort;
+  final int receivePort;
+
+  Map<String, Object?> toJson() => {
+    "mode": mode.value,
+    "send_port": sendPort,
+    "receive_port": receivePort,
+  };
+}
+
 final class Calibration {
   const Calibration({
     required this.anchor,
@@ -64,6 +89,439 @@ final class Calibration {
   final double offsetX;
   final double offsetY;
   final double textScale;
+
+  Map<String, Object?> toJson() => {
+    "anchor": anchor,
+    "distance": distance,
+    "offset_x": offsetX,
+    "offset_y": offsetY,
+    "text_scale": textScale,
+  };
+}
+
+/// Only the settings to change. Every setting not named keeps its value.
+final class SettingsChanges {
+  const SettingsChanges({
+    this.audioInputDevice,
+    this.audioInputHostApi,
+    this.audioLoopbackTarget,
+    this.chatboxActivationNoticeEnabled,
+    this.chatboxCustomFormat,
+    this.chatboxSource,
+    this.clipboardEnabled,
+    this.languagesPeerSource,
+    this.languagesPeerTarget,
+    this.languagesSecondarySource,
+    this.languagesSecondaryTarget,
+    this.languagesSource,
+    this.languagesTarget,
+    this.localLlmBaseUrl,
+    this.localLlmExtraBodyJson,
+    this.localLlmModel,
+    this.locale,
+    this.oscConnection,
+    this.overlayBackgroundAlpha,
+    this.overlayCalibration,
+    this.overlayDesktopSize,
+    this.overlayMode,
+    this.overlayPeerOriginalEnabled,
+    this.overlaySwapCaptionLanguages,
+    this.overlayTranslationEnabled,
+    this.peerExpectedLanguages,
+    this.peerVadHangoverMs,
+    this.peerVadPreRollMs,
+    this.peerVadSpeechThreshold,
+    this.photoBaseUrl,
+    this.photoCoordinates,
+    this.photoDeleteTranslated,
+    this.photoEnabled,
+    this.photoExtraBodyJson,
+    this.photoGeminiFallback,
+    this.photoModel,
+    this.photoRoute,
+    this.photoSelection,
+    this.promptText,
+    this.readingsJapaneseFurigana,
+    this.readingsKoreanRomanization,
+    this.readingsMandarinPinyin,
+    this.recognitionPeer,
+    this.recognitionSelf,
+    this.selfVadSpeechThreshold,
+    this.sttCloudFreeTierProviders,
+    this.sttCustomEndpoint,
+    this.sttCustomExtraJson,
+    this.sttCustomModel,
+    this.sttCustomRealtimeProfile,
+    this.sttGpuDeviceId,
+    this.sttSpeakerDiarization,
+    this.telemetryEnabled,
+    this.translationConnection,
+    this.translationGpuDeviceId,
+    this.translationHttpExtensionId,
+    this.translationQwenApiHost,
+    this.translationQwenRegion,
+    this.translationSelection,
+    this.vocabularyTerms,
+    this.voiceInputEnabled,
+    this.voiceInputGuideSeen,
+    this.voiceInputHand,
+    this.voiceInputHaptics,
+    this.voiceInputSoundMuted,
+    this.voiceInputSoundVolume,
+    this.vrcMicInterceptEnabled,
+  });
+
+  final String? audioInputDevice;
+  final String? audioInputHostApi;
+  final String? audioLoopbackTarget;
+  final bool? chatboxActivationNoticeEnabled;
+  final String? chatboxCustomFormat;
+  final ChatboxSource? chatboxSource;
+  final bool? clipboardEnabled;
+  final String? languagesPeerSource;
+  final String? languagesPeerTarget;
+  final String? languagesSecondarySource;
+  final String? languagesSecondaryTarget;
+  final String? languagesSource;
+  final String? languagesTarget;
+  final String? localLlmBaseUrl;
+  final String? localLlmExtraBodyJson;
+  final String? localLlmModel;
+  final String? locale;
+  final OscConnection? oscConnection;
+  final double? overlayBackgroundAlpha;
+  final Calibration? overlayCalibration;
+  final String? overlayDesktopSize;
+  final OverlayMode? overlayMode;
+  final bool? overlayPeerOriginalEnabled;
+  final bool? overlaySwapCaptionLanguages;
+  final bool? overlayTranslationEnabled;
+  final List<String>? peerExpectedLanguages;
+  final int? peerVadHangoverMs;
+  final int? peerVadPreRollMs;
+  final double? peerVadSpeechThreshold;
+  final String? photoBaseUrl;
+  final String? photoCoordinates;
+  final bool? photoDeleteTranslated;
+  final bool? photoEnabled;
+  final String? photoExtraBodyJson;
+  final String? photoGeminiFallback;
+  final String? photoModel;
+  final String? photoRoute;
+  final PhotoSelection? photoSelection;
+  final String? promptText;
+  final bool? readingsJapaneseFurigana;
+  final bool? readingsKoreanRomanization;
+  final bool? readingsMandarinPinyin;
+  final String? recognitionPeer;
+  final String? recognitionSelf;
+  final double? selfVadSpeechThreshold;
+  final List<String>? sttCloudFreeTierProviders;
+  final String? sttCustomEndpoint;
+  final String? sttCustomExtraJson;
+  final String? sttCustomModel;
+  final String? sttCustomRealtimeProfile;
+  final String? sttGpuDeviceId;
+  final bool? sttSpeakerDiarization;
+  final bool? telemetryEnabled;
+  final String? translationConnection;
+  final String? translationGpuDeviceId;
+  final String? translationHttpExtensionId;
+  final String? translationQwenApiHost;
+  final String? translationQwenRegion;
+  final String? translationSelection;
+  final List<String>? vocabularyTerms;
+  final bool? voiceInputEnabled;
+  final bool? voiceInputGuideSeen;
+  final VoiceHand? voiceInputHand;
+  final bool? voiceInputHaptics;
+  final bool? voiceInputSoundMuted;
+  final int? voiceInputSoundVolume;
+  final bool? vrcMicInterceptEnabled;
+
+  Map<String, Object?> toJson() => {
+    if (audioInputDevice case final value?) "audio.input_device": value,
+    if (audioInputHostApi case final value?) "audio.input_host_api": value,
+    if (audioLoopbackTarget case final value?) "audio.loopback_target": value,
+    if (chatboxActivationNoticeEnabled case final value?) "chatbox.activation_notice.enabled": value,
+    if (chatboxCustomFormat case final value?) "chatbox.custom_format": value,
+    if (chatboxSource case final value?) "chatbox.source": value.value,
+    if (clipboardEnabled case final value?) "clipboard.enabled": value,
+    if (languagesPeerSource case final value?) "languages.peer_source": value,
+    if (languagesPeerTarget case final value?) "languages.peer_target": value,
+    if (languagesSecondarySource case final value?) "languages.secondary_source": value,
+    if (languagesSecondaryTarget case final value?) "languages.secondary_target": value,
+    if (languagesSource case final value?) "languages.source": value,
+    if (languagesTarget case final value?) "languages.target": value,
+    if (localLlmBaseUrl case final value?) "local_llm.base_url": value,
+    if (localLlmExtraBodyJson case final value?) "local_llm.extra_body_json": value,
+    if (localLlmModel case final value?) "local_llm.model": value,
+    if (locale case final value?) "locale": value,
+    if (oscConnection case final value?) "osc.connection": value.toJson(),
+    if (overlayBackgroundAlpha case final value?) "overlay.background_alpha": value,
+    if (overlayCalibration case final value?) "overlay.calibration": value.toJson(),
+    if (overlayDesktopSize case final value?) "overlay.desktop_size": value,
+    if (overlayMode case final value?) "overlay.mode": value.value,
+    if (overlayPeerOriginalEnabled case final value?) "overlay.peer_original.enabled": value,
+    if (overlaySwapCaptionLanguages case final value?) "overlay.swap_caption_languages": value,
+    if (overlayTranslationEnabled case final value?) "overlay.translation.enabled": value,
+    if (peerExpectedLanguages case final value?) "peer_expected_languages": value,
+    if (peerVadHangoverMs case final value?) "peer_vad.hangover_ms": value,
+    if (peerVadPreRollMs case final value?) "peer_vad.pre_roll_ms": value,
+    if (peerVadSpeechThreshold case final value?) "peer_vad.speech_threshold": value,
+    if (photoBaseUrl case final value?) "photo.base_url": value,
+    if (photoCoordinates case final value?) "photo.coordinates": value,
+    if (photoDeleteTranslated case final value?) "photo.delete_translated": value,
+    if (photoEnabled case final value?) "photo.enabled": value,
+    if (photoExtraBodyJson case final value?) "photo.extra_body_json": value,
+    if (photoGeminiFallback case final value?) "photo.gemini_fallback": value,
+    if (photoModel case final value?) "photo.model": value,
+    if (photoRoute case final value?) "photo.route": value,
+    if (photoSelection case final value?) "photo.selection": value.value,
+    if (promptText case final value?) "prompt.text": value,
+    if (readingsJapaneseFurigana case final value?) "readings.japanese_furigana": value,
+    if (readingsKoreanRomanization case final value?) "readings.korean_romanization": value,
+    if (readingsMandarinPinyin case final value?) "readings.mandarin_pinyin": value,
+    if (recognitionPeer case final value?) "recognition.peer": value,
+    if (recognitionSelf case final value?) "recognition.self": value,
+    if (selfVadSpeechThreshold case final value?) "self_vad.speech_threshold": value,
+    if (sttCloudFreeTierProviders case final value?) "stt.cloud_free_tier_providers": value,
+    if (sttCustomEndpoint case final value?) "stt.custom.endpoint": value,
+    if (sttCustomExtraJson case final value?) "stt.custom.extra_json": value,
+    if (sttCustomModel case final value?) "stt.custom.model": value,
+    if (sttCustomRealtimeProfile case final value?) "stt.custom.realtime_profile": value,
+    if (sttGpuDeviceId case final value?) "stt.gpu_device_id": value,
+    if (sttSpeakerDiarization case final value?) "stt.speaker_diarization": value,
+    if (telemetryEnabled case final value?) "telemetry.enabled": value,
+    if (translationConnection case final value?) "translation.connection": value,
+    if (translationGpuDeviceId case final value?) "translation.gpu_device_id": value,
+    if (translationHttpExtensionId case final value?) "translation.http_extension_id": value,
+    if (translationQwenApiHost case final value?) "translation.qwen.api_host": value,
+    if (translationQwenRegion case final value?) "translation.qwen.region": value,
+    if (translationSelection case final value?) "translation.selection": value,
+    if (vocabularyTerms case final value?) "vocabulary.terms": value,
+    if (voiceInputEnabled case final value?) "voice_input.enabled": value,
+    if (voiceInputGuideSeen case final value?) "voice_input.guide_seen": value,
+    if (voiceInputHand case final value?) "voice_input.hand": value.value,
+    if (voiceInputHaptics case final value?) "voice_input.haptics": value,
+    if (voiceInputSoundMuted case final value?) "voice_input.sound_muted": value,
+    if (voiceInputSoundVolume case final value?) "voice_input.sound_volume": value,
+    if (vrcMicInterceptEnabled case final value?) "vrc_mic_intercept.enabled": value,
+  };
+}
+
+/// Every setting. One listed in withheld is empty because it holds private data.
+final class SettingsValues {
+  const SettingsValues({
+    required this.raw,
+    required this.audioInputDevice,
+    required this.audioInputHostApi,
+    required this.audioLoopbackTarget,
+    required this.chatboxActivationNoticeEnabled,
+    required this.chatboxCustomFormat,
+    required this.chatboxSource,
+    required this.clipboardEnabled,
+    required this.languagesPeerSource,
+    required this.languagesPeerTarget,
+    required this.languagesSecondarySource,
+    required this.languagesSecondaryTarget,
+    required this.languagesSource,
+    required this.languagesTarget,
+    required this.localLlmBaseUrl,
+    required this.localLlmExtraBodyJson,
+    required this.localLlmModel,
+    required this.locale,
+    required this.oscConnection,
+    required this.overlayBackgroundAlpha,
+    required this.overlayCalibration,
+    required this.overlayDesktopSize,
+    required this.overlayMode,
+    required this.overlayPeerOriginalEnabled,
+    required this.overlaySwapCaptionLanguages,
+    required this.overlayTranslationEnabled,
+    required this.peerExpectedLanguages,
+    required this.peerVadHangoverMs,
+    required this.peerVadPreRollMs,
+    required this.peerVadSpeechThreshold,
+    required this.photoBaseUrl,
+    required this.photoCoordinates,
+    required this.photoDeleteTranslated,
+    required this.photoEnabled,
+    required this.photoExtraBodyJson,
+    required this.photoGeminiFallback,
+    required this.photoModel,
+    required this.photoRoute,
+    required this.photoSelection,
+    required this.promptText,
+    required this.readingsJapaneseFurigana,
+    required this.readingsKoreanRomanization,
+    required this.readingsMandarinPinyin,
+    required this.recognitionPeer,
+    required this.recognitionSelf,
+    required this.selfVadSpeechThreshold,
+    required this.sttCloudFreeTierProviders,
+    required this.sttCustomEndpoint,
+    required this.sttCustomExtraJson,
+    required this.sttCustomModel,
+    required this.sttCustomRealtimeProfile,
+    required this.sttGpuDeviceId,
+    required this.sttSpeakerDiarization,
+    required this.telemetryEnabled,
+    required this.translationConnection,
+    required this.translationGpuDeviceId,
+    required this.translationHttpExtensionId,
+    required this.translationQwenApiHost,
+    required this.translationQwenRegion,
+    required this.translationSelection,
+    required this.vocabularyTerms,
+    required this.voiceInputEnabled,
+    required this.voiceInputGuideSeen,
+    required this.voiceInputHand,
+    required this.voiceInputHaptics,
+    required this.voiceInputSoundMuted,
+    required this.voiceInputSoundVolume,
+    required this.vrcMicInterceptEnabled,
+  });
+
+  factory SettingsValues.fromJson(Map<String, Object?> json) => SettingsValues(
+    raw: json,
+    audioInputDevice: json["audio.input_device"] as String,
+    audioInputHostApi: json["audio.input_host_api"] as String,
+    audioLoopbackTarget: json["audio.loopback_target"] as String,
+    chatboxActivationNoticeEnabled: json["chatbox.activation_notice.enabled"] as bool,
+    chatboxCustomFormat: json["chatbox.custom_format"] as String,
+    chatboxSource: ChatboxSource.fromJson(json["chatbox.source"]),
+    clipboardEnabled: json["clipboard.enabled"] as bool,
+    languagesPeerSource: json["languages.peer_source"] as String,
+    languagesPeerTarget: json["languages.peer_target"] as String,
+    languagesSecondarySource: json["languages.secondary_source"] as String,
+    languagesSecondaryTarget: json["languages.secondary_target"] as String,
+    languagesSource: json["languages.source"] as String,
+    languagesTarget: json["languages.target"] as String,
+    localLlmBaseUrl: json["local_llm.base_url"] as String,
+    localLlmExtraBodyJson: json["local_llm.extra_body_json"] as String,
+    localLlmModel: json["local_llm.model"] as String,
+    locale: json["locale"] as String,
+    oscConnection: OscConnection.fromJson(_map(json["osc.connection"])),
+    overlayBackgroundAlpha: (json["overlay.background_alpha"] as num).toDouble(),
+    overlayCalibration: Calibration.fromJson(_map(json["overlay.calibration"])),
+    overlayDesktopSize: json["overlay.desktop_size"] as String,
+    overlayMode: OverlayMode.fromJson(json["overlay.mode"]),
+    overlayPeerOriginalEnabled: json["overlay.peer_original.enabled"] as bool,
+    overlaySwapCaptionLanguages: json["overlay.swap_caption_languages"] as bool,
+    overlayTranslationEnabled: json["overlay.translation.enabled"] as bool,
+    peerExpectedLanguages: [for (final item in json["peer_expected_languages"] as List) item as String],
+    peerVadHangoverMs: json["peer_vad.hangover_ms"] as int,
+    peerVadPreRollMs: json["peer_vad.pre_roll_ms"] as int,
+    peerVadSpeechThreshold: (json["peer_vad.speech_threshold"] as num).toDouble(),
+    photoBaseUrl: json["photo.base_url"] as String,
+    photoCoordinates: json["photo.coordinates"] as String,
+    photoDeleteTranslated: json["photo.delete_translated"] as bool,
+    photoEnabled: json["photo.enabled"] as bool,
+    photoExtraBodyJson: json["photo.extra_body_json"] as String,
+    photoGeminiFallback: json["photo.gemini_fallback"] as String,
+    photoModel: json["photo.model"] as String,
+    photoRoute: json["photo.route"] as String,
+    photoSelection: PhotoSelection.fromJson(json["photo.selection"]),
+    promptText: json["prompt.text"] as String,
+    readingsJapaneseFurigana: json["readings.japanese_furigana"] as bool,
+    readingsKoreanRomanization: json["readings.korean_romanization"] as bool,
+    readingsMandarinPinyin: json["readings.mandarin_pinyin"] as bool,
+    recognitionPeer: json["recognition.peer"] as String,
+    recognitionSelf: json["recognition.self"] as String,
+    selfVadSpeechThreshold: (json["self_vad.speech_threshold"] as num).toDouble(),
+    sttCloudFreeTierProviders: [for (final item in json["stt.cloud_free_tier_providers"] as List) item as String],
+    sttCustomEndpoint: json["stt.custom.endpoint"] as String,
+    sttCustomExtraJson: json["stt.custom.extra_json"] as String,
+    sttCustomModel: json["stt.custom.model"] as String,
+    sttCustomRealtimeProfile: json["stt.custom.realtime_profile"] as String,
+    sttGpuDeviceId: json["stt.gpu_device_id"] as String,
+    sttSpeakerDiarization: json["stt.speaker_diarization"] as bool,
+    telemetryEnabled: json["telemetry.enabled"] as bool,
+    translationConnection: json["translation.connection"] as String,
+    translationGpuDeviceId: json["translation.gpu_device_id"] as String,
+    translationHttpExtensionId: json["translation.http_extension_id"] as String,
+    translationQwenApiHost: json["translation.qwen.api_host"] as String,
+    translationQwenRegion: json["translation.qwen.region"] as String,
+    translationSelection: json["translation.selection"] as String,
+    vocabularyTerms: [for (final item in json["vocabulary.terms"] as List) item as String],
+    voiceInputEnabled: json["voice_input.enabled"] as bool,
+    voiceInputGuideSeen: json["voice_input.guide_seen"] as bool,
+    voiceInputHand: VoiceHand.fromJson(json["voice_input.hand"]),
+    voiceInputHaptics: json["voice_input.haptics"] as bool,
+    voiceInputSoundMuted: json["voice_input.sound_muted"] as bool,
+    voiceInputSoundVolume: json["voice_input.sound_volume"] as int,
+    vrcMicInterceptEnabled: json["vrc_mic_intercept.enabled"] as bool,
+  );
+
+  final Map<String, Object?> raw;
+  final String audioInputDevice;
+  final String audioInputHostApi;
+  final String audioLoopbackTarget;
+  final bool chatboxActivationNoticeEnabled;
+  final String chatboxCustomFormat;
+  final ChatboxSource chatboxSource;
+  final bool clipboardEnabled;
+  final String languagesPeerSource;
+  final String languagesPeerTarget;
+  final String languagesSecondarySource;
+  final String languagesSecondaryTarget;
+  final String languagesSource;
+  final String languagesTarget;
+  final String localLlmBaseUrl;
+  final String localLlmExtraBodyJson;
+  final String localLlmModel;
+  final String locale;
+  final OscConnection oscConnection;
+  final double overlayBackgroundAlpha;
+  final Calibration overlayCalibration;
+  final String overlayDesktopSize;
+  final OverlayMode overlayMode;
+  final bool overlayPeerOriginalEnabled;
+  final bool overlaySwapCaptionLanguages;
+  final bool overlayTranslationEnabled;
+  final List<String> peerExpectedLanguages;
+  final int peerVadHangoverMs;
+  final int peerVadPreRollMs;
+  final double peerVadSpeechThreshold;
+  final String photoBaseUrl;
+  final String photoCoordinates;
+  final bool photoDeleteTranslated;
+  final bool photoEnabled;
+  final String photoExtraBodyJson;
+  final String photoGeminiFallback;
+  final String photoModel;
+  final String photoRoute;
+  final PhotoSelection photoSelection;
+  final String promptText;
+  final bool readingsJapaneseFurigana;
+  final bool readingsKoreanRomanization;
+  final bool readingsMandarinPinyin;
+  final String recognitionPeer;
+  final String recognitionSelf;
+  final double selfVadSpeechThreshold;
+  final List<String> sttCloudFreeTierProviders;
+  final String sttCustomEndpoint;
+  final String sttCustomExtraJson;
+  final String sttCustomModel;
+  final String sttCustomRealtimeProfile;
+  final String sttGpuDeviceId;
+  final bool sttSpeakerDiarization;
+  final bool telemetryEnabled;
+  final String translationConnection;
+  final String translationGpuDeviceId;
+  final String translationHttpExtensionId;
+  final String translationQwenApiHost;
+  final String translationQwenRegion;
+  final String translationSelection;
+  final List<String> vocabularyTerms;
+  final bool voiceInputEnabled;
+  final bool voiceInputGuideSeen;
+  final VoiceHand voiceInputHand;
+  final bool voiceInputHaptics;
+  final bool voiceInputSoundMuted;
+  final int voiceInputSoundVolume;
+  final bool vrcMicInterceptEnabled;
 }
 
 final class AppState {
@@ -266,12 +724,12 @@ final class SettingsState {
 
   factory SettingsState.fromJson(Map<String, Object?> json) => SettingsState(
     revision: json["revision"] as int,
-    values: _map(json["values"]),
+    values: SettingsValues.fromJson(_map(json["values"])),
     withheld: [for (final item in json["withheld"] as List) item as String],
   );
 
   final int revision;
-  final Map<String, Object?> values;
+  final SettingsValues values;
   final List<String> withheld;
 }
 
@@ -1707,11 +2165,11 @@ final class PreviewResult {
   });
 
   factory PreviewResult.fromJson(Map<String, Object?> json) => PreviewResult(
-    values: _map(json["values"]),
+    values: SettingsValues.fromJson(_map(json["values"])),
     choices: ChoicesState.fromJson(_map(json["choices"])),
   );
 
-  final Map<String, Object?> values;
+  final SettingsValues values;
   final ChoicesState choices;
 }
 
@@ -2320,14 +2778,14 @@ final class SettingsApplyCommand extends ClientCommand {
     required this.changes,
   });
 
-  final Map<String, Object?> changes;
+  final SettingsChanges changes;
 
   @override
   String get name => "settings.apply";
 
   @override
   Map<String, Object?> get arguments => {
-    "changes": changes,
+    "changes": changes.toJson(),
   };
 }
 
@@ -2339,7 +2797,7 @@ final class SettingsPreviewCommand extends ClientCommand {
     this.slot,
   });
 
-  final Map<String, Object?> changes;
+  final SettingsChanges changes;
   final int? slot;
 
   @override
@@ -2347,7 +2805,7 @@ final class SettingsPreviewCommand extends ClientCommand {
 
   @override
   Map<String, Object?> get arguments => {
-    "changes": changes,
+    "changes": changes.toJson(),
     if (slot case final value?) "slot": value,
   };
 }
@@ -2426,7 +2884,7 @@ final class PresetsSaveCommand extends ClientCommand {
 
   final int slot;
   final int slotRevision;
-  final Map<String, Object?>? changes;
+  final SettingsChanges? changes;
   final int? base;
   final PresetsSaveCommandSwap? swap;
 
@@ -2437,7 +2895,7 @@ final class PresetsSaveCommand extends ClientCommand {
   Map<String, Object?> get arguments => {
     "slot": slot,
     "slot_revision": slotRevision,
-    if (changes case final value?) "changes": value,
+    if (changes case final value?) "changes": value.toJson(),
     if (base case final value?) "base": value,
     if (swap case final value?) "swap": value.value,
   };
@@ -3103,6 +3561,70 @@ enum NeedKind {
   final String value;
 
   static NeedKind fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum OscConnectionMode {
+  automatic("automatic"),
+  manual("manual"),
+  off("off");
+
+  const OscConnectionMode(this.value);
+
+  final String value;
+
+  static OscConnectionMode fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum ChatboxSource {
+  on("on"),
+  off("off"),
+  custom("custom");
+
+  const ChatboxSource(this.value);
+
+  final String value;
+
+  static ChatboxSource fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum OverlayMode {
+  steamvr("steamvr"),
+  steamvrCompatibility("steamvr_compatibility"),
+  desktop("desktop");
+
+  const OverlayMode(this.value);
+
+  final String value;
+
+  static OverlayMode fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum PhotoSelection {
+  luna("luna"),
+  gemini("gemini"),
+  custom("custom");
+
+  const PhotoSelection(this.value);
+
+  final String value;
+
+  static PhotoSelection fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum VoiceHand {
+  left("left"),
+  right("right");
+
+  const VoiceHand(this.value);
+
+  final String value;
+
+  static VoiceHand fromJson(Object? value) =>
       values.firstWhere((item) => item.value == value);
 }
 

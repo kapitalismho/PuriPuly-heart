@@ -109,7 +109,7 @@ final class SettingsModel extends ChangeNotifier {
   void receive(SettingsState state) {
     revision = state.revision;
     withheld = state.withheld.toSet();
-    _saved = state.values;
+    _saved = state.values.raw;
     notifyListeners();
     review();
   }
