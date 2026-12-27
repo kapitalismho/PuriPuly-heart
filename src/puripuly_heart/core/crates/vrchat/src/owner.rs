@@ -240,13 +240,18 @@ fn publication(code: &str, completed: usize, requested: usize) -> Failure {
     .with("remote_delivery", "unacknowledged")
 }
 
-async fn receive(receiver: Option<&Receiver>, buffer: &mut [u8]) -> usize {
+async fn receive(receiver: Option<&Receiver>, buffer: &mut [u8]) -> Vec<Incoming> {
     let Some(receiver) = receiver else {
         return std::future::pending().await;
     };
     loop {
         match receiver.socket.recv(buffer).await {
-            Ok(length) => return length,
+            Ok(length) => {
+                let messages = incoming(&buffer[..length]);
+                if !messages.is_empty() {
+                    return messages;
+                }
+            }
             Err(_) => tokio::time::sleep(RECEIVE_PAUSE).await,
         }
     }
@@ -350,8 +355,8 @@ impl Owner {
                     Some(command) => self.obey(command).await,
                 },
                 found = next_found(self.discovery.as_mut()) => self.found(found).await,
-                length = receive(self.receiver.as_ref(), &mut buffer) => {
-                    for message in incoming(&buffer[..length]) {
+                messages = receive(self.receiver.as_ref(), &mut buffer) => {
+                    for message in messages {
                         self.receive(message);
                     }
                 }
