@@ -89,7 +89,7 @@ impl<R: Runtime> Handler for Control<R> {
     }
 
     fn request(&self, method: Method) -> Reply {
-        Box::pin(self.shared.clone().answer(method))
+        Box::pin(self.shared.clone().answer(method, None))
     }
 
     fn follow(&self, wanted: Subscription) -> Follow {

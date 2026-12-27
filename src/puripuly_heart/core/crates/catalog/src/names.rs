@@ -393,7 +393,7 @@ pub const QUERIES: [&str; 22] = [
     "voice_input.status",
 ];
 
-pub const TOPICS: [&str; 11] = [
+pub const TOPICS: [&str; 13] = [
     "operation",
     "voice_input",
     "settings",
@@ -401,6 +401,8 @@ pub const TOPICS: [&str; 11] = [
     "capture",
     "transcript",
     "translation",
+    "caption_shown",
+    "osc_sent",
     "session_state_changed",
     "error",
     "logs",

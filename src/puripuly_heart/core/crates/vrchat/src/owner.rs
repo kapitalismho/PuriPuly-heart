@@ -848,6 +848,7 @@ impl Owner {
                 self.control(ControlEvent::Unreadable);
             }
             Incoming::AvatarChanged if active => {
+                log::info!("[OSC Control] avatar changed");
                 self.control(ControlEvent::AvatarChanged);
                 if self.starting {
                     return;

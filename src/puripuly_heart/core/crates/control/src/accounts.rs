@@ -274,15 +274,18 @@ impl<R: Runtime> Core<R> {
 }
 
 pub(crate) fn log_in<R: Runtime>(given: LogIn) -> Plan<R> {
+    let provider = asked(&given);
     Plan::known(Lane::Free, move |shared: Arc<Shared<R>>, op| async move {
         shared.log_in(op, given).await
     })
+    .noted("service", provider.as_str())
 }
 
 pub(crate) fn log_out<R: Runtime>(provider: Provider) -> Plan<R> {
     Plan::act(Lane::Free, move |shared: Arc<Shared<R>>| async move {
         shared.log_out(provider).await
     })
+    .noted("service", provider.as_str())
 }
 
 pub(crate) fn refresh<R: Runtime>() -> Plan<R> {
@@ -364,6 +367,7 @@ impl<R: Runtime> Shared<R> {
             }
             Ok(shared.signed_in(provider, select, enable).await)
         })
+        .noted("service", provider.as_str())
     }
 
     pub fn cancel_sign_in(&self, core: &mut Core<R>) -> bool {
@@ -405,12 +409,7 @@ impl<R: Runtime> Shared<R> {
     }
 
     async fn log_in(self: &Arc<Self>, op: OpId, given: LogIn) -> Done {
-        let provider = match &given {
-            LogIn::Qq { .. } => Provider::Qq,
-            LogIn::Discord { .. } => Provider::Discord,
-            LogIn::Openrouter { .. } => Provider::Openrouter,
-            LogIn::Chatgpt { .. } => Provider::Chatgpt,
-        };
+        let provider = asked(&given);
         if !self.change(|core| core.begin_signing(op, provider)) {
             let reason = "authorization_failed";
             let mut answer =
@@ -779,6 +778,15 @@ fn keep_openrouter<R: Runtime>(key: Secret, key_only: bool) -> Plan<R> {
         let _ = settings.bind_verification(provider, proof);
         Edited::save(settings)
     })
+}
+
+fn asked(given: &LogIn) -> Provider {
+    match given {
+        LogIn::Qq { .. } => Provider::Qq,
+        LogIn::Discord { .. } => Provider::Discord,
+        LogIn::Openrouter { .. } => Provider::Openrouter,
+        LogIn::Chatgpt { .. } => Provider::Chatgpt,
+    }
 }
 
 fn known(provider: SignInProvider) -> Provider {

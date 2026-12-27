@@ -102,12 +102,16 @@ pub(crate) struct Plan<R> {
     pub tell: Option<Tell<R>>,
     pub then: Then,
     pub about: Option<String>,
+    pub note: Option<Note>,
     pub quiet: bool,
     pub cancellable: bool,
 }
 
+type Note = (&'static str, &'static str);
+
 struct Job<R> {
     retires_voice: bool,
+    note: Option<Note>,
     key: Option<(String, Option<Secret>)>,
     replacing: Option<Replacing<R>>,
     kept: Option<(String, Secret)>,
@@ -252,6 +256,7 @@ impl<R> Plan<R> {
             tell: None,
             then: Then::Nothing,
             about: None,
+            note: None,
             quiet: false,
             cancellable: false,
         }
@@ -363,6 +368,11 @@ impl<R> Plan<R> {
         self
     }
 
+    pub fn noted(mut self, name: &'static str, value: &'static str) -> Self {
+        self.note = Some((name, value));
+        self
+    }
+
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
         self
@@ -465,6 +475,7 @@ impl<R: Runtime> Core<R> {
         };
         let job = Job {
             retires_voice: competes && plan.base != Base::Any,
+            note: plan.note,
             key: plan.key,
             replacing: plan.replacing,
             kept: None,
@@ -1368,7 +1379,7 @@ impl<R: Runtime> Shared<R> {
         let result = answer.shown.result.clone();
         if !quiet || saved.is_some() {
             let known = job.failures.first().map(|failure| failure.code.as_str());
-            told(&command, &answer, known);
+            told(&command, &answer, known, job.note);
         }
         let Some(Ended {
             record,
@@ -1540,7 +1551,7 @@ impl Hears {
     }
 }
 
-fn told(command: &str, answer: &Answer, failure: Option<&str>) {
+fn told(command: &str, answer: &Answer, failure: Option<&str>, note: Option<Note>) {
     let status = answer.outcome.status;
     let level = match status {
         Status::Applied | Status::Noop | Status::Cancelled | Status::Interrupted => {
@@ -1549,10 +1560,11 @@ fn told(command: &str, answer: &Answer, failure: Option<&str>) {
         _ => log::Level::Warn,
     };
     let code = answer.shown.code.as_deref().or(failure);
-    match code.filter(|_| status != Status::Applied) {
-        Some(code) => log::log!(level, "[Control] {command} {} {code}", status.as_str()),
-        None => log::log!(level, "[Control] {command} {}", status.as_str()),
-    }
+    let code = code
+        .filter(|_| status != Status::Applied)
+        .map_or_else(String::new, |code| format!(" {code}"));
+    let note = note.map_or_else(String::new, |(name, value)| format!(" {name}={value}"));
+    log::log!(level, "[Control] {command} {}{code}{note}", status.as_str());
 }
 
 pub(crate) fn internal(operation: &str) -> Failure {

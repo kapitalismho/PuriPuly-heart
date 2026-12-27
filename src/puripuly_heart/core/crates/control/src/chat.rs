@@ -168,7 +168,7 @@ impl<R: Runtime> Shared<R> {
 
 impl<R: Runtime> App for Control<R> {
     async fn request(&self, method: Method) -> Result<Map, RequestError> {
-        self.shared.clone().answer(method).await
+        self.shared.clone().answer(method, Some("puri")).await
     }
 
     async fn follow(&self, wanted: Subscription) -> Result<mpsc::Receiver<Map>, RequestError> {

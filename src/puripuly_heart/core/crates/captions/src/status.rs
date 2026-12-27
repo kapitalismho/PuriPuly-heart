@@ -302,6 +302,7 @@ pub enum Report {
     WindowMoved(Option<Position>),
     Calibrated(Calibration),
     Seen(TurnId, Seen),
+    Drawn(TurnId, Channel),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

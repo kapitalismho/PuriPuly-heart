@@ -66,6 +66,28 @@ impl Service {
         }
     }
 
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::ChatGpt => "chatgpt",
+            Self::Discord => "discord",
+            Self::OpenRouter => "openrouter",
+        }
+    }
+
+    fn refusal(self, query: &str) -> &'static str {
+        let has = |name: &str| {
+            form_urlencoded::parse(query.as_bytes())
+                .any(|(key, value)| key == name && !value.is_empty())
+        };
+        if !has("code") && !has("error") {
+            "no_answer"
+        } else if !has("state") {
+            "no_state"
+        } else {
+            "other_state"
+        }
+    }
+
     fn returned(self, query: &str, state: &str) -> Option<Return> {
         let values = |name: &'static str| {
             form_urlencoded::parse(query.as_bytes())
@@ -164,6 +186,11 @@ impl Expected {
         }
         let query = request.uri().query().unwrap_or_default();
         let Some(returned) = self.service.returned(query, &self.state) else {
+            log::warn!(
+                "[SignIn] return refused service={} reason={}",
+                self.service.as_str(),
+                self.service.refusal(query)
+            );
             return empty(StatusCode::BAD_REQUEST);
         };
         let refused = returned.answer.is_err();

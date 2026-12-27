@@ -111,6 +111,8 @@ struct Run {
     unanswered: Option<(u64, Time)>,
     whole: Vec<(TurnId, Arc<str>)>,
     applied: Vec<(TurnId, Arc<str>)>,
+    drawing: BTreeMap<TurnId, Channel>,
+    drawn: BTreeMap<TurnId, Channel>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -268,6 +270,11 @@ impl Machine {
             .stage
             .shown_whole()
             .map(|(id, text)| (id, text.clone()))
+            .collect();
+        run.drawing = picture
+            .blocks
+            .iter()
+            .map(|block| (block.id.turn, block.channel))
             .collect();
         run.sent = Some((picture.clone(), self.settings.calibration.clone()));
         Some(Frame {
@@ -469,6 +476,8 @@ impl Machine {
             unanswered: None,
             whole: Vec::new(),
             applied: Vec::new(),
+            drawing: BTreeMap::new(),
+            drawn: BTreeMap::new(),
         }));
     }
 
@@ -564,6 +573,12 @@ impl Machine {
                 if run.unanswered.is_some_and(|(number, _)| number == scene) {
                     run.unanswered = None;
                     run.applied = std::mem::take(&mut run.whole);
+                    let before = std::mem::take(&mut run.drawn);
+                    run.drawn = std::mem::take(&mut run.drawing);
+                    let new = run.drawn.iter().filter(|(id, _)| !before.contains_key(id));
+                    effects.extend(
+                        new.map(|(id, channel)| Effect::Report(Report::Drawn(*id, *channel))),
+                    );
                 }
             }
             FromRenderer::Failed(failure) => {

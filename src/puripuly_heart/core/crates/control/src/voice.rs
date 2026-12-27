@@ -532,7 +532,7 @@ impl<R: Runtime> Execution<R> {
         let step = self.shared.change(|core| {
             self.guarded(core)?;
             core.voice.stepping = true;
-            let step = core.submit_own(command, plan);
+            let step = core.submit_own(command, plan.noted("by", "voice"));
             core.voice.stepping = false;
             if let Some(run) = core.voice.run(self.op) {
                 run.step = step;
