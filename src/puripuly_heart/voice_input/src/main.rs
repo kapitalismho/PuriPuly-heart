@@ -8,6 +8,7 @@ use puripuly_heart_voice_input::{
     haptic::{HapticCue, Schedule},
     notice::{place, Notice},
     panel::Panel,
+    server::Watch,
     text::{self, Image},
     Attached, Fault, Input, NativeResult, Session, POLL, RETRY,
 };
@@ -171,6 +172,7 @@ fn poll(
         rows.try_send(row).map_err(|e| io::Error::other(format!("voice input event stream unavailable: {e}")))
     }).map_err(|e| e.to_string())?;
     let mut feedback = Feedback::default();
+    let mut server = Watch::new("vrserver.exe");
     loop {
         if settle(&control, &mut feedback, Duration::ZERO) { return Ok(()); }
         let attached = Session::attach().and_then(|session| -> NativeResult<()> {
@@ -208,7 +210,10 @@ fn poll(
         };
         let ms = clock.sample().map_err(|e| e.to_string())?.0;
         stream.unavailable(ms, reason).map_err(|e| e.to_string())?;
-        if settle(&control, &mut feedback, RETRY) { return Ok(()); }
+        loop {
+            if settle(&control, &mut feedback, RETRY) { return Ok(()); }
+            if server.may_run() { break; }
+        }
     }
 }
 

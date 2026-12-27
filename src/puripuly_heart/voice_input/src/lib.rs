@@ -3,6 +3,7 @@ pub mod gesture;
 pub mod haptic;
 pub mod notice;
 pub mod panel;
+pub mod server;
 pub mod text;
 
 use gesture::{temple_distance_m, Hand, Pose};
