@@ -386,7 +386,7 @@ fn a_spoken_line_is_in_the_history_while_it_is_open() {
         || "1".to_owned(),
     ));
     assert!(history.entries()[0].active);
-    assert!(history.withdraw(TurnId(1)));
+    assert_eq!(history.withdraw(TurnId(1)), Some(Channel::Own));
     assert!(history.entries().is_empty());
 }
 

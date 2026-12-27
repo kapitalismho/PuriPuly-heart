@@ -63,9 +63,9 @@ impl History {
         true
     }
 
-    pub fn withdraw(&mut self, turn: TurnId) -> bool {
-        let known = self.entries.iter().rposition(|entry| entry.id == turn);
-        known.is_some_and(|index| self.entries.remove(index).is_some())
+    pub fn withdraw(&mut self, turn: TurnId) -> Option<Channel> {
+        let index = self.entries.iter().rposition(|entry| entry.id == turn)?;
+        self.entries.remove(index).map(|entry| entry.channel)
     }
 }
 

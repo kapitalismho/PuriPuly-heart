@@ -143,16 +143,7 @@ impl<R: Runtime> Shared<R> {
 impl<R: Runtime> Core<R> {
     fn withdraw(&mut self, turn: TurnId) {
         self.events.withdraw(turn);
-        let channel = self
-            .history
-            .entries()
-            .iter()
-            .rev()
-            .find(|entry| entry.id == turn)
-            .map(|e| e.channel);
-        if let Some(channel) = channel
-            && self.history.withdraw(turn)
-        {
+        if let Some(channel) = self.history.withdraw(turn) {
             self.conversation_moved(turn, channel);
         }
         for channel in [Channel::Own, Channel::Peer] {
