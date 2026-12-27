@@ -9,7 +9,7 @@ use puripuly_child::{Child, End, Launch, Manner, News};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
-use tokio::time::{interval, sleep_until};
+use tokio::time::{MissedTickBehavior, interval, sleep_until};
 
 use crate::carrier::{Do, Event as Carried};
 use crate::grants::Grants;
@@ -205,6 +205,7 @@ impl Owner {
         mut changed: UnboundedReceiver<()>,
     ) {
         let mut pulse = interval(PULSE);
+        pulse.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut closing = Vec::new();
         loop {
             let wake = self.machine.next_wake();
