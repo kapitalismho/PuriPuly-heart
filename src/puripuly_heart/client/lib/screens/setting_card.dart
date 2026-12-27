@@ -109,16 +109,10 @@ class CardTitle extends StatelessWidget {
 }
 
 class FoldKeys extends StatefulWidget {
-  const FoldKeys({
-    super.key,
-    required this.open,
-    required this.keys,
-    this.gap = 20,
-  });
+  const FoldKeys({super.key, required this.open, required this.keys});
 
   final bool open;
   final List<Widget> keys;
-  final double gap;
 
   @override
   State<FoldKeys> createState() => _FoldKeysState();
@@ -142,7 +136,7 @@ class _FoldKeysState extends State<FoldKeys> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final (index, key) in widget.keys.indexed) ...[
-          if (index > 0) SizedBox(height: widget.gap),
+          if (index > 0) const SizedBox(height: 20),
           key,
         ],
       ],
@@ -156,7 +150,6 @@ class _FoldKeysState extends State<FoldKeys> {
 List<Widget> optionKeys(
   BuildContext context,
   String field, {
-  KeySize size = KeySize.middle,
   int noteLines = 1,
   void Function(Option option)? onPicked,
 }) {
@@ -168,7 +161,7 @@ List<Widget> optionKeys(
         fields: {field},
         child: KeyCap(
           app.text.option(option),
-          size: size,
+          size: KeySize.middle,
           height: noteLines > 1 && option.description != null ? 108 : null,
           note: switch (option.description) {
             null => '',

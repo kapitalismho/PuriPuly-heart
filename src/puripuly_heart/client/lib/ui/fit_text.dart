@@ -68,8 +68,6 @@ class FitText extends StatelessWidget {
     this.height,
     this.color,
     this.opacity = 1,
-    this.style,
-    this.keep = true,
   }) : span = null;
 
   const FitText.rich(
@@ -81,9 +79,7 @@ class FitText extends StatelessWidget {
     this.height,
     this.color,
     this.opacity = 1,
-    this.style,
-  }) : text = '',
-       keep = true;
+  }) : text = '';
 
   final String text;
   final InlineSpan Function(double size)? span;
@@ -93,8 +89,6 @@ class FitText extends StatelessWidget {
   final double? height;
   final Color? color;
   final double opacity;
-  final TextStyle? style;
-  final bool keep;
 
   @override
   Widget build(BuildContext context) {
@@ -102,12 +96,10 @@ class FitText extends StatelessWidget {
     if (opacity != 1) {
       ink = ink.withValues(alpha: ink.a * opacity);
     }
-    final base = (style ?? DefaultTextStyle.of(context).style).copyWith(
-      color: ink,
-      height: height,
-    );
+    final base = DefaultTextStyle.of(context).style
+        .copyWith(color: ink, height: height);
     return _FitText(
-      text: keep ? keepWords(text) : text,
+      text: keepWords(text),
       span: span,
       base: base,
       size: size,

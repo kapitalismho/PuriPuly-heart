@@ -149,16 +149,10 @@ class LeafPosition extends ScrollPositionWithSingleContext {
 }
 
 class Glide extends StatefulWidget {
-  const Glide({
-    super.key,
-    required this.builder,
-    this.reverse = false,
-    this.start = 0,
-  });
+  const Glide({super.key, required this.builder, this.start = 0});
 
   final Widget Function(BuildContext context, ScrollController controller)
   builder;
-  final bool reverse;
   final double start;
 
   @override
