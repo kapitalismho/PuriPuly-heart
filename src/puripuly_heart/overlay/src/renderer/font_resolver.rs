@@ -10,10 +10,9 @@ use windows::core::{Interface, PCWSTR};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 #[cfg(windows)]
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFactory3, IDWriteFactory5,
-    IDWriteFont1, IDWriteFontCollection, IDWriteFontFallback, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM,
-    DWRITE_UNICODE_RANGE,
+    IDWriteFactory, IDWriteFactory2, IDWriteFactory3, IDWriteFactory5, IDWriteFont1,
+    IDWriteFontCollection, IDWriteFontFallback, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_UNICODE_RANGE,
 };
 
 pub const BUNDLED_FONT_FILE_NAMES: [&str; 5] = [
@@ -62,10 +61,6 @@ pub enum FontLanguageBucket {
 }
 
 impl FontLanguageBucket {
-    pub fn for_text(language: Option<&str>, text: &str) -> Self {
-        Self::for_text_with_ui_language(language, text, None)
-    }
-
     pub fn for_text_with_ui_language(
         language: Option<&str>,
         text: &str,
@@ -283,17 +278,6 @@ impl TextLocaleKey {
             other => Self::Other(stable_compact_hash(other)),
         }
     }
-
-    pub fn locale_name(self) -> Option<&'static str> {
-        match self {
-            Self::EnUs => Some("en-US"),
-            Self::KoKr => Some("ko-KR"),
-            Self::JaJp => Some("ja-JP"),
-            Self::ZhCn => Some("zh-CN"),
-            Self::ZhTw => Some("zh-TW"),
-            Self::Other(_) => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -330,21 +314,6 @@ impl TextStyleKey {
 pub enum FontFallbackReason {
     BundledFontUnavailable,
     DirectWriteStyleResolutionFailure,
-    CatastrophicDirectWriteLayoutFailure,
-}
-
-impl FontFallbackReason {
-    pub fn log_label(self) -> &'static str {
-        match self {
-            Self::BundledFontUnavailable => "bundled_font_unavailable",
-            Self::DirectWriteStyleResolutionFailure => "directwrite_style_resolution_failure",
-            Self::CatastrophicDirectWriteLayoutFailure => "catastrophic_directwrite_layout_failure",
-        }
-    }
-
-    pub fn uses_heuristic_layout_fallback(self) -> bool {
-        matches!(self, Self::CatastrophicDirectWriteLayoutFailure)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,17 +342,6 @@ impl ResolvedFontStyle {
 
     pub fn system_fallback_families(&self) -> &'static [&'static str] {
         self.system_fallback_families
-    }
-
-    pub fn fallback_chain(&self) -> Vec<&'static str> {
-        if self.source == FontSource::BundledNotoMedium {
-            let mut chain = Vec::with_capacity(self.system_fallback_families.len() + 1);
-            chain.push(self.family_name);
-            chain.extend_from_slice(self.system_fallback_families);
-            chain
-        } else {
-            self.system_fallback_families.to_vec()
-        }
     }
 }
 
@@ -415,12 +373,6 @@ impl FontResolver {
             bundled_font_failure: failure,
             ui_language_hint: None,
         }
-    }
-
-    pub fn with_ui_language_hint(mut self, language: impl Into<String>) -> Self {
-        let language = language.into();
-        self.ui_language_hint = clean_language_tag(&language);
-        self
     }
 
     pub(crate) fn with_optional_ui_language_hint(mut self, language: Option<String>) -> Self {
@@ -566,12 +518,6 @@ pub struct WindowsBundledFontCollection {
 
 #[cfg(windows)]
 impl WindowsBundledFontCollection {
-    pub fn load_from_dir(dir: &Path, default_cjk: FontLanguageBucket) -> Result<Self, String> {
-        let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
-            .map_err(|error| format!("create DirectWrite factory: {error}"))?;
-        Self::load_with_factory(&factory, dir, default_cjk)
-    }
-
     pub(crate) fn load_with_factory(
         factory: &IDWriteFactory,
         dir: &Path,

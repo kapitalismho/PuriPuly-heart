@@ -396,18 +396,8 @@ impl PresentationRuntime {
         self.stopped
     }
 
-    pub fn mark_ready_for_test(&mut self) {
-        self.ready = true;
-    }
-
     pub fn ready_sent(&self) -> bool {
         self.ready
-    }
-
-    pub async fn submit_first_texture_for_test(&mut self) -> Result<(), RuntimeFailure> {
-        self.first_texture_submitted = true;
-        self.ready = true;
-        Ok(())
     }
 
     pub fn apply_snapshot(

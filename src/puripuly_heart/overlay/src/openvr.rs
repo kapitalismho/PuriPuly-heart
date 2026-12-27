@@ -583,7 +583,6 @@ pub struct FakeOpenVr {
     call_sequence: RefCell<Vec<&'static str>>,
     spatial_reanchor_count: Cell<usize>,
     visible: Cell<bool>,
-    observed_visible: Cell<Option<bool>>,
     pending_events: RefCell<VecDeque<OpenVrRuntimeEvent>>,
 }
 
@@ -598,10 +597,6 @@ impl FakeOpenVr {
 
     pub fn spatial_reanchor_count(&self) -> usize {
         self.spatial_reanchor_count.get()
-    }
-
-    pub fn set_observed_overlay_visible(&self, visible: Option<bool>) {
-        self.observed_visible.set(visible);
     }
 
     pub fn push_runtime_event(&self, event: OpenVrRuntimeEvent) {
@@ -1937,10 +1932,7 @@ impl OverlayFrameSubmitter for FakeOpenVr {
     }
 
     fn set_overlay_visible(&mut self, visible: bool) -> Result<(), OpenVrError> {
-        let actual_visible = self
-            .observed_overlay_visible()
-            .unwrap_or_else(|| self.visible.get());
-        if actual_visible != visible {
+        if self.visible.get() != visible {
             let api = if visible {
                 "ShowOverlay"
             } else {
@@ -1948,19 +1940,12 @@ impl OverlayFrameSubmitter for FakeOpenVr {
             };
             self.last_call.replace(Some(api.to_string()));
             self.visible.set(visible);
-            self.observed_visible.set(Some(visible));
-        } else {
-            self.visible.set(visible);
         }
         Ok(())
     }
 
     fn observed_overlay_visible(&self) -> Option<bool> {
-        Some(
-            self.observed_visible
-                .get()
-                .unwrap_or_else(|| self.visible.get()),
-        )
+        Some(self.visible.get())
     }
 
     fn poll_runtime_events(&mut self, max_events: usize) -> Vec<OpenVrRuntimeEvent> {

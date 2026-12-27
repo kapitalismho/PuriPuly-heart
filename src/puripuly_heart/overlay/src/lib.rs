@@ -56,5 +56,5 @@ pub use runtime::{
 pub use state::{
     NativeFreshRenderGenerations, OverlayCalibration, OverlayPresentationBlock,
     OverlayPresentationBlockVariant, OverlayPresentationCalibration, OverlayPresentationSnapshot,
-    OverlayScene, OverlaySlot, OverlayState, OverlayStateSnapshot, SemanticRetirementFrontier,
+    OverlayScene, OverlaySlot, OverlayState, SemanticRetirementFrontier,
 };

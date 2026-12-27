@@ -327,10 +327,6 @@ impl BlockBounds {
         }
     }
 
-    pub fn center_x(&self) -> f32 {
-        (self.left_px + self.right_px) * 0.5
-    }
-
     pub fn translate(self, offset_x: f32, offset_y: f32) -> Self {
         Self::new(
             self.left_px + offset_x,

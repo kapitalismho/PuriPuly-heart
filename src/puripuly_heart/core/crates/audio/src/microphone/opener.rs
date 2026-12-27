@@ -784,11 +784,3 @@ impl Stream {
         }
     }
 }
-
-impl Status {
-    pub fn failed_attempts(&self) -> impl Iterator<Item = &Attempt> {
-        self.attempts
-            .iter()
-            .filter(|attempt| attempt.outcome != Outcome::Sound)
-    }
-}
