@@ -619,11 +619,7 @@ describe('Discord key issuance', () => {
     });
 
     const answers = await Promise.all(requests.map(async ({ operation_id, resume_token, installation_id }) => {
-      const answer = await app.request('http://broker.test/v1/providers/openrouter/managed-operation/resume', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ operation_id, resume_token, installation_id }),
-      }, env);
+      const answer = await resume(env, { operation_id, resume_token, installation_id });
       bothDecided.resolve();
       return answer;
     }));
@@ -633,6 +629,24 @@ describe('Discord key issuance', () => {
       error: { subcode: 'global_cap_reached', retry_after_ms: DAY - 5 * 60 * 1000 },
     });
     expect(outside.calls().filter((call) => call === `POST ${KEYS_URL}`)).toHaveLength(1);
+  });
+
+  it.each([
+    ['too early', 7_999, 1, false],
+    ['after eight seconds', 8_000, 1, true],
+    ['on the fifth attempt', 8_000, 5, false],
+  ])('takes back an unacknowledged key on resume: %s', async (_name, elapsed, attempts, reclaimed) => {
+    const signIn = await start();
+    const outside = upstream();
+    const request = await issueRequest(signIn);
+    expect((await postDiscordIssue(signIn.env, request)).status).toBe(200);
+    signIn.env.__db.prepare('UPDATE managed_operations SET attempt_count = ?').run(attempts);
+    vi.setSystemTime(new Date(Date.parse(NOW) + elapsed));
+
+    const answer = await (await resume(signIn.env, request)).json();
+
+    expect(answer).toMatchObject({ state: reclaimed ? 'RETRY_READY' : 'DELIVERY_PENDING' });
+    expect(outside.calls().filter((call) => call === `DELETE ${KEYS_URL}/hash-child-1`)).toHaveLength(reclaimed ? 1 : 0);
   });
 
   it('does not offer a key to an account revoked while the key was being made', async () => {
@@ -720,6 +734,17 @@ async function issueRequest(signIn: SignIn, overrides: Partial<SignedDiscordIssu
     operation_id: buildManagedOperationId(),
     resume_token: buildManagedOperationResumeToken(),
   };
+}
+
+function resume(
+  env: TestBrokerEnv,
+  { operation_id, resume_token, installation_id }: { operation_id: string; resume_token: string; installation_id: string },
+) {
+  return app.request('http://broker.test/v1/providers/openrouter/managed-operation/resume', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ operation_id, resume_token, installation_id }),
+  }, env);
 }
 
 async function readSession({ env, state }: SignIn): Promise<Body> {

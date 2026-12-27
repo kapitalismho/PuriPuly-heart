@@ -176,6 +176,21 @@ describe('QQ auth assertion route', () => {
     expect(offer).not.toHaveProperty('openrouter_user_id');
   });
 
+  it('accepts an acknowledgement until the fifteenth minute, and not a moment later', async () => {
+    const until = Date.parse(NOW) + 15 * 60_000;
+    for (const [at, status] of [[until, 200], [until + 1, 410]] as const) {
+      vi.setSystemTime(new Date(NOW));
+      const env = createTestBrokerEnv();
+      openRouter();
+      const offer = await (await assertQq(env)).json() as Record<string, string>;
+      vi.setSystemTime(new Date(at));
+
+      expect((await acknowledge(env, offer)).status).toBe(status);
+
+      expect(entitlement(env)?.status).toBe(status === 200 ? 'active' : 'delivery_pending');
+    }
+  });
+
   it('acknowledges the key and logs no private values when delivery monitoring fails', async () => {
     const env = createTestBrokerEnv({
       beforeFirst: ({ sql }) => {
