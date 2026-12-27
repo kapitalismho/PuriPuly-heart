@@ -184,7 +184,19 @@
 ["https://a.cn-beijing.maas.aliyuncs.com@attacker.net", "beijing", null],
 ["https://a.cn-beijing.maas.aliyuncs.com@attacker.net", "singapore", null],
 ["dashscope.aliyuncs.com", "beijing", null],
-["dashscope.aliyuncs.com", "singapore", null]
+["dashscope.aliyuncs.com", "singapore", null],
+["MY.cn-beijing.maas.aliyuncs.com", "beijing", "my.cn-beijing.maas.aliyuncs.com"],
+["MY.cn-beijing.maas.aliyuncs.com", "singapore", null],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", "beijing", null],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", "singapore", "my-space.ap-southeast-1.maas.aliyuncs.com"],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/api/v1", "beijing", null],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/api/v1", "singapore", "my-space.ap-southeast-1.maas.aliyuncs.com"],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/other", "beijing", null],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/other", "singapore", null],
+["https://user@my-space.cn-beijing.maas.aliyuncs.com", "beijing", null],
+["https://user@my-space.cn-beijing.maas.aliyuncs.com", "singapore", null],
+["a.b.cn-beijing.maas.aliyuncs.com", "beijing", null],
+["a.b.cn-beijing.maas.aliyuncs.com", "singapore", null]
 ],
 "local_url": [
 ["http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1"],

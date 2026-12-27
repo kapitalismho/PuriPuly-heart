@@ -10,7 +10,6 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
-use crate::alibaba::{self, Region};
 use crate::body::{self, Prepared};
 use crate::extension::{Extension, Extensions, secret_key};
 use crate::failure::{self, category_text};
@@ -83,7 +82,7 @@ fn service(name: &str) -> ServiceConfig {
         "qwen" => ServiceConfig::Qwen {
             api_key: key(),
             model: "qwen3.8-flash".into(),
-            base_url: alibaba::shared_base_url(Region::Beijing),
+            base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".into(),
         },
         "compatible" => ServiceConfig::Compatible(
             CompatibleServer::new(
@@ -698,16 +697,16 @@ fn an_extension_folder_is_read_as_in_python() {
 #[test]
 fn keys_are_checked_as_python_checks_them() {
     for case in list(&values("verifications.json")) {
-        let qwen = |region| KeyCheck::Qwen {
-            base_url: alibaba::shared_base_url(region),
+        let qwen = |host| KeyCheck::Qwen {
+            base_url: format!("https://{host}/compatible-mode/v1"),
             model: "qwen3.8-flash".into(),
         };
         let check = match text(&case["provider"]) {
             "openrouter" => KeyCheck::OpenRouter,
             "openai" => KeyCheck::OpenAi,
             "deepseek" => KeyCheck::DeepSeek,
-            "alibaba_beijing" => qwen(Region::Beijing),
-            _ => qwen(Region::Singapore),
+            "alibaba_beijing" => qwen("dashscope.aliyuncs.com"),
+            _ => qwen("dashscope-intl.aliyuncs.com"),
         };
         let told = |result: Result<(), Failure>| match result {
             Ok(()) => json!({"verified": true}),
@@ -756,15 +755,6 @@ fn addresses_and_languages_are_read_as_in_python() {
     for case in list(&values["base_urls"]) {
         let url = CompatibleServer::normalize_base_url(text(&case[0])).ok();
         assert_eq!(json!(url), case[1], "{case}");
-    }
-    for case in list(&values["api_hosts"]) {
-        for (name, region) in [
-            ("beijing", Region::Beijing),
-            ("singapore", Region::Singapore),
-        ] {
-            let host = alibaba::normalize_api_host(text(&case[0]), region).ok();
-            assert_eq!(json!(host), case[1][name], "{case} {name}");
-        }
     }
     for case in list(&values["extra_fields"]) {
         let extra = Map::from_iter([(text(&case[0]).to_owned(), json!(1))]);

@@ -113,9 +113,9 @@ fn the_first_message_is_that_of_python() {
         let channel = samples::channel(&case);
         let source = samples::spoken(&case);
         let host = match (case["host"].as_str(), case["region"].as_str()) {
-            (Some(host), _) => QwenHost::Workspace(host),
-            (None, Some("singapore")) => QwenHost::Singapore,
-            _ => QwenHost::Beijing,
+            (Some(host), _) => host,
+            (None, Some("singapore")) => "dashscope-intl.aliyuncs.com",
+            _ => "dashscope.aliyuncs.com",
         };
         let service = Qwen::new(
             HttpClients::new(),
