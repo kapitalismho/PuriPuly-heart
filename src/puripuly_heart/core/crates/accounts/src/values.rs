@@ -11,13 +11,11 @@ use serde_json::{Map, Value};
 
 use crate::Source;
 use crate::binding::Binding;
-use crate::broker::{
-    Question, read_acknowledgement, read_assertion, read_exchange, read_issue, read_standing,
-};
+use crate::broker::{Question, read_acknowledgement, read_assertion, read_issue, read_standing};
 use crate::hardware;
 use crate::machine::{Acknowledged, Goal, Issued, Standing, Trouble};
 use crate::owner::{Looked, Refusal, trial};
-use crate::refusal::{Causes, ReleaseTrouble};
+use crate::refusal::Causes;
 use crate::rejection::{Class, Rejection};
 use crate::saved::{ack_token_name, binding_name, key_name};
 use crate::ticket::Ticket;
@@ -42,7 +40,6 @@ struct Given {
     asked: Operation,
     resumed: Operation,
     acknowledged: String,
-    exchanged: Exchange,
 }
 
 #[derive(Deserialize)]
@@ -92,16 +89,6 @@ struct Operation {
     reference: Option<String>,
     delivery_id: Option<String>,
     before_a_key: bool,
-}
-
-#[derive(Deserialize)]
-struct Exchange {
-    key: Option<String>,
-    reference: Option<String>,
-    text: Option<String>,
-    #[serde(default)]
-    spent: bool,
-    wait_ms: Option<u64>,
 }
 
 impl Answers {
@@ -261,7 +248,7 @@ fn an_operation_stands_where_it_stood_before() {
 }
 
 #[test]
-fn deliveries_and_release_tokens_end_as_before() {
+fn deliveries_end_as_before() {
     let answers: Answers = read("answers");
     for given in &answers.answers {
         let (acknowledged, _) = read_acknowledgement(&given.answer());
@@ -271,24 +258,6 @@ fn deliveries_and_release_tokens_end_as_before() {
             Acknowledged::Void => "void",
         };
         assert_eq!(named, given.acknowledged, "{}", given.told());
-    }
-    for given in &answers.answers {
-        let told = given.told();
-        let expected = &given.exchanged;
-        match read_exchange(&given.answer()) {
-            Ok(exchanged) => {
-                let key = expected.key.as_deref();
-                assert_eq!(Some(exchanged.key.expose()), key, "{told}");
-                assert_eq!(exchanged.reference, expected.reference, "{told}");
-            }
-            Err(rejection) => {
-                let trouble = ReleaseTrouble::of(&rejection);
-                let id = Some(trouble.halt.message.id);
-                assert_eq!(id, expected.text, "{told}");
-                assert_eq!(trouble.spent, expected.spent, "{told}");
-                assert_eq!(trouble.wait_ms, expected.wait_ms, "{told}");
-            }
-        }
     }
 }
 

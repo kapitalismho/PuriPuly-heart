@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use puripuly_base::{Failure, FailureCategory};
@@ -13,11 +13,9 @@ use crate::Source;
 use crate::broker::{Broker, Question};
 use crate::hardware;
 use crate::installation::now;
-use crate::machine::{
-    Edit, Effect, Event, Exchanged, Goal, Issued, Machine, Outside, ReleaseSpent, Standing, Write,
-};
+use crate::machine::{Edit, Effect, Event, Goal, Issued, Machine, Outside, Standing, Write};
 use crate::owner::{Inner, Phase, Refusal};
-use crate::refusal::{Causes, Halt, ReleaseTrouble};
+use crate::refusal::{Causes, Halt};
 use crate::ticket::Ticket;
 
 const RETRY: &str = "discord_auth.error.retry";
@@ -46,11 +44,6 @@ pub struct Attempt<'a> {
     grant: Option<Grant>,
     causes: Causes,
     pub changed: bool,
-}
-
-pub struct ReleaseWait {
-    pub until: Instant,
-    pub failure: Failure,
 }
 
 struct Grant {
@@ -154,19 +147,6 @@ impl<'a> Attempt<'a> {
                 self.causes.question = rejection;
                 Event::Acknowledged(answer)
             }
-            Outside::Exchange => match self.exchange().await {
-                Ok(exchanged) => Event::Exchanged(Ok(exchanged)),
-                Err(trouble) => {
-                    if let Some(ms) = trouble.wait_ms {
-                        *self.inner.release_wait() = Some(ReleaseWait {
-                            until: Instant::now() + Duration::from_millis(ms),
-                            failure: trouble.halt.failure.clone(),
-                        });
-                    }
-                    self.causes.halt = Some(trouble.halt);
-                    Event::Exchanged(Err(ReleaseSpent(trouble.spent)))
-                }
-            },
             Outside::Pause { ms } => {
                 tokio::time::sleep(Duration::from_millis(ms)).await;
                 Event::Paused
@@ -334,52 +314,6 @@ impl<'a> Attempt<'a> {
             "resume_token": ticket.token.expose(),
         });
         self.broker.issue(&body, ticket).await
-    }
-
-    async fn exchange(&self) -> Result<Exchanged, ReleaseTrouble> {
-        if let Some(wait) = &*self.inner.release_wait() {
-            let left = wait.until.saturating_duration_since(Instant::now());
-            if !left.is_zero() {
-                let ms = u64::try_from(left.as_micros().div_ceil(1000)).unwrap_or(u64::MAX);
-                return Err(ReleaseTrouble {
-                    wait_ms: None,
-                    ..ReleaseTrouble::wait(ms, wait.failure.clone())
-                });
-            }
-        }
-        *self.inner.release_wait() = None;
-        let saved = self.inner.saved.connection();
-        let token = saved.release_token.unwrap_or_default();
-        let hardware_hash = saved.verified_hardware_hash.unwrap_or_default();
-        let (_turn, identity) = self
-            .inner
-            .installation
-            .for_release(&token)
-            .await
-            .map_err(ReleaseTrouble::of_identity)?;
-        let model = self.inner.configuration().model;
-        let signed_at = now();
-        let proof = Proof::Issue {
-            release_token: &token,
-            hardware_hash: &hardware_hash,
-            reason: REASON,
-            budget_usd: BUDGET_USD,
-            model: &model,
-            signed_at: &signed_at,
-        };
-        let body = json!({
-            "installation_id": identity.installation_id(),
-            "device_public_key": identity.public_key(),
-            "release_token": token,
-            "hardware_hash": hardware_hash,
-            "reason": REASON,
-            "budget_usd": BUDGET_USD,
-            "model": model,
-            "signed_at": signed_at,
-            "signature": identity.sign(&proof),
-        });
-        let exchanged = self.broker.exchange(&body).await;
-        exchanged.map_err(|rejection| ReleaseTrouble::of(&rejection))
     }
 }
 

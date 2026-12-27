@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use crate::Source;
-use crate::machine::{Acknowledged, Delivery, Exchanged, Issued, Receipt, Standing};
+use crate::machine::{Acknowledged, Delivery, Issued, Receipt, Standing};
 use crate::rejection::{Class, QqTrouble, Reached, Rejection, Stuck, text};
 use crate::ticket::Ticket;
 
@@ -147,12 +147,6 @@ impl Broker {
             Ok(answer) => read_acknowledgement(&answer),
             Err(rejection) => (Acknowledged::Later, Some(rejection)),
         }
-    }
-
-    pub async fn exchange(&self, body: &Value) -> Result<Exchanged, Rejection> {
-        const OPERATION: &str = "issue";
-        let path = "/v1/providers/openrouter/issue";
-        read_exchange(&self.post(OPERATION, path, ISSUE_TIMEOUT, body).await?)
     }
 
     async fn post(
@@ -388,24 +382,6 @@ pub fn read_acknowledgement(answer: &Answer) -> (Acknowledged, Option<Rejection>
         let rejection = Rejection::malformed(OPERATION, answer);
         (Acknowledged::Later, Some(rejection))
     }
-}
-
-pub fn read_exchange(answer: &Answer) -> Result<Exchanged, Rejection> {
-    const OPERATION: &str = "issue";
-    let fields = accepted(OPERATION, answer)?;
-    if asks_acknowledgement(&fields) {
-        let code = "managed_delivery_protocol_mismatch";
-        return Err(Rejection::coded(OPERATION, code, Class::Terminal, answer));
-    }
-    let owned = |name| text(&fields, name).map(str::to_owned);
-    let key = text(&fields, "openrouter_api_key")
-        .ok_or_else(|| Rejection::malformed(OPERATION, answer))?;
-    Ok(Exchanged {
-        key: key.to_owned().into(),
-        reference: owned("managed_credential_ref"),
-        expires_at: owned("expires_at"),
-        user: user(&fields),
-    })
 }
 
 fn stuck(fields: &Map<String, Value>, foreign: bool) -> Option<Stuck> {

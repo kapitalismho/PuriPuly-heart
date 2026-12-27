@@ -14,7 +14,6 @@ const PATH: &str = "/v1/installation/rotate";
 pub struct Rotation {
     legacy: ManagedIdentity,
     replacement: ManagedIdentity,
-    activated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -47,10 +46,6 @@ impl Rotation {
 
     pub fn replacement(&self) -> &ManagedIdentity {
         &self.replacement
-    }
-
-    pub fn into_legacy(self) -> Option<ManagedIdentity> {
-        (!self.activated).then_some(self.legacy)
     }
 
     pub(super) fn signed_text(&self, operation: &str, nonce: &str, signed_at: &str) -> String {
@@ -95,7 +90,6 @@ pub(crate) fn begin(
         return Ok(Some(Rotation {
             legacy: active.identity,
             replacement,
-            activated: false,
         }));
     }
     if active.retired_public_key.is_empty() || entries.get(ROTATION_COMMITTED)?.is_some() {
@@ -113,7 +107,6 @@ pub(crate) fn begin(
     Ok(Some(Rotation {
         legacy,
         replacement: active.identity,
-        activated: true,
     }))
 }
 
