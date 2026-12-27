@@ -7,7 +7,7 @@ pub mod server;
 pub mod text;
 
 use gesture::{temple_distance_m, Hand, Pose};
-use haptic::HapticPulse;
+use haptic::{PULSE_AMPLITUDE, PULSE_DURATION, PULSE_FREQUENCY_HZ};
 pub use openvr_sys as vr;
 use std::ffi::{c_char, CStr, CString};
 use std::io;
@@ -266,9 +266,9 @@ impl<'a> Input<'a> {
         Ok(input)
     }
 
-    pub fn trigger_haptic(&self, pulse: HapticPulse) -> NativeResult<()> {
+    pub fn trigger_haptic(&self) -> NativeResult<()> {
         let error = call!(self.api, TriggerHapticVibrationAction, self.haptic, 0.0,
-            pulse.duration.as_secs_f32(), pulse.frequency_hz, pulse.amplitude,
+            PULSE_DURATION.as_secs_f32(), PULSE_FREQUENCY_HZ, PULSE_AMPLITUDE,
             self.set.ulRestrictedToDevice);
         if error != 0 {
             return Err(input_fault(error, "TriggerHapticVibrationAction"));
@@ -528,19 +528,11 @@ mod tests {
         CALLS.lock().unwrap().clear();
         for (hand, source) in [(Hand::Left, 4), (Hand::Right, 5)] {
             let input = Input::resolve(&api, hand, &mut ()).unwrap();
-            input.trigger_haptic(HapticPulse::SOFT).unwrap();
-            let expected = (
-                6,
-                0.0,
-                HapticPulse::SOFT.duration.as_secs_f32(),
-                HapticPulse::SOFT.frequency_hz,
-                HapticPulse::SOFT.amplitude,
-                source,
-            );
-            assert_eq!(CALLS.lock().unwrap().pop(), Some(expected));
+            input.trigger_haptic().unwrap();
+            assert_eq!(CALLS.lock().unwrap().pop(), Some((6, 0.0, 0.04, 160.0, 0.3, source)));
         }
         let mut input = Input::resolve(&api, Hand::Left, &mut ()).unwrap();
         input.haptic = 0;
-        assert!(matches!(input.trigger_haptic(HapticPulse::SOFT), Err(Fault::Fatal(_))));
+        assert!(matches!(input.trigger_haptic(), Err(Fault::Fatal(_))));
     }
 }
