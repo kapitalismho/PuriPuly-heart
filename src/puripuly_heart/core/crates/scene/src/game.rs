@@ -9,8 +9,6 @@ use puripuly_settings::ProcessTarget;
 use windows::Wdk::Storage::FileSystem::{FILE_INFORMATION_CLASS, NtQueryInformationFile};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
-use windows::core::Owned;
 
 const EPOCH_100NS: u64 = 116_444_736_000_000_000;
 const PROCESSES_USING_FILE: FILE_INFORMATION_CLASS = FILE_INFORMATION_CLASS(47);
@@ -118,7 +116,6 @@ fn game(process: &Process) -> Option<Found> {
 pub struct Game {
     pub found: Found,
     pub watch: Option<Watch>,
-    pub exit: Option<Owned<HANDLE>>,
     pub unwatchable: bool,
 }
 
@@ -127,16 +124,12 @@ impl Game {
         Self {
             found,
             watch: None,
-            exit: None,
             unwatchable: false,
         }
     }
 
     pub fn watch(&mut self) -> Result<(), Gone> {
         self.watch = Some(Watch::open(self.found.instance)?);
-        self.exit = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, self.found.instance.pid) }
-            .ok()
-            .map(|handle| unsafe { Owned::new(handle) });
         Ok(())
     }
 

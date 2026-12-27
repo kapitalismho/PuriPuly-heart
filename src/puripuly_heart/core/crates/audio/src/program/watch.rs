@@ -79,6 +79,10 @@ impl Watch {
         }
     }
 
+    pub fn exit(&self) -> Option<HANDLE> {
+        self.waits.then_some(*self.process)
+    }
+
     fn exited(&self) -> Result<bool> {
         if self.waits {
             return Ok(unsafe { WaitForSingleObject(*self.process, 0) } == WAIT_OBJECT_0);

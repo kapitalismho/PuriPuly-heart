@@ -254,9 +254,12 @@ impl Reader {
     }
 
     fn exited_within(&self, pause: Duration) -> bool {
-        let exit = self.game.as_ref().and_then(|game| game.exit.as_ref());
-        let handles = [Some(&self.orders.news), exit].map(|handle| handle.map(|handle| **handle));
-        let handles: Vec<_> = handles.into_iter().flatten().collect();
+        let mut handles = vec![*self.orders.news];
+        handles.extend(
+            self.game
+                .as_ref()
+                .and_then(|game| game.watch.as_ref()?.exit()),
+        );
         let pause = pause.as_millis().try_into().unwrap_or(u32::MAX);
         unsafe { WaitForMultipleObjects(&handles, false, pause) == EXITED }
     }
@@ -434,7 +437,6 @@ impl Reader {
         };
         if let Some(game) = &mut self.game {
             game.watch = None;
-            game.exit = None;
             if std::mem::replace(&mut game.unwatchable, true) {
                 return;
             }
