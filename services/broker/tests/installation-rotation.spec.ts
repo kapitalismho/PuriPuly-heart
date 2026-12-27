@@ -120,7 +120,7 @@ describe('installation rotation boundary', () => {
       installation_id: installationId, status: 'active', budget_usd: 3, managed_credential_ref: 'child-key-ref',
     });
     const before = env.__db.prepare('SELECT * FROM installations').get();
-    const entitlement = env.__db.prepare('SELECT * FROM openrouter_entitlements').get();
+    const { copied: _, ...entitlement } = env.__db.prepare('SELECT * FROM openrouter_entitlements').get()!;
     const token = await post(env, await tokenRequest(old), tokenPath);
     expect(token.status).toBe(200);
     const previous = await token.json() as { access_token: string };
@@ -139,7 +139,7 @@ describe('installation rotation boundary', () => {
     const nextClaims = JSON.parse(Buffer.from(next.access_token.split('.')[1], 'base64url').toString());
     expect(nextClaims.sub).toBe(previousClaims.sub);
     expect(env.__db.prepare('SELECT * FROM installations').get()).toEqual({ ...before, device_public_key: replacement.devicePublicKey });
-    expect(env.__db.prepare('SELECT * FROM openrouter_entitlements').get()).toEqual(entitlement);
+    expect(env.__db.prepare('SELECT * FROM openrouter_entitlements').get()).toEqual({ ...entitlement, copied: expect.any(String) });
     expect(env.__db.prepare('SELECT admitted_at FROM puri_enrollment_admissions').all()).toEqual([]);
 
     vi.setSystemTime(new Date(nextMinute(24 * 60)));

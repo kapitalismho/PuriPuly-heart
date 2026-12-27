@@ -28,12 +28,13 @@ export interface IssuanceWorld {
   now: number;
   cap: number;
   ops: Map<number, IssuanceOp>;
-  accounts: Map<string, { state: string; place: string; key: number }>;
+  accounts: Map<string, { state: string; place: string; key: number; since: number; started: boolean }>;
   runs: Map<number, { kind: string; op: number; step: string; attempt: number; key: number }>;
   asked: number;
   keys: Set<number>;
   made: number;
   source: Map<number, { op: number; attempt: number }>;
+  acknowledged: Set<number>;
   said: { how: string; what: string };
 }
 
@@ -65,8 +66,10 @@ export const subjectRef = (person: string) => isDiscord(person)
 const installation = (place: string) => `installation-${place}`;
 const operation = (o: number) => `ph-mop-v1_${String(o).repeat(32)}`;
 const resumeToken = (o: number) => String(o).repeat(43);
+const OTHER_KEYS = Array.from({ length: 120 }, (_, index) => ({ hash: `other-${index}`, name: `other-${index}`, limit: 0.07 }));
 const keyHash = (key: number) => `key-${key}`;
 const keyNumber = (ref: unknown) => (typeof ref === 'string' ? Number(ref.slice('key-'.length)) : 0);
+const PRIVATE = new RegExp(`sk-replay|(\\d)\\1{42}|qq-quinn|qq-quy|${[...Object.values(SNOWFLAKES), ...Object.values(secret)].join('|')}`);
 
 const pairs = new Map<string, DeviceKeyPair>();
 async function pair(place: string): Promise<DeviceKeyPair> {
@@ -82,6 +85,7 @@ async function soon(work: Promise<unknown>, what: string): Promise<void> {
 }
 
 type Outcome = 'works' | 'fails' | 'refused' | 'lost';
+type Failure = 'unavailable' | 'kept' | 'unread' | 'cut' | 'garbled';
 
 class Task {
   dead = false;
@@ -92,7 +96,7 @@ class Task {
   gate = Promise.withResolvers<Outcome>();
   stopped = Promise.withResolvers<void>();
   until?: () => boolean;
-  cleaning?: Outcome;
+  cleaning?: 'works' | Failure;
   readonly background: Promise<unknown>[] = [];
 
   stop(at: string): Promise<Outcome> {
@@ -131,6 +135,8 @@ export class IssuanceRoom {
   private readonly claims = new Set<string>();
   private current?: Task;
   private made = 0;
+  private leaked?: string;
+  private entered = false;
   readonly transcript: unknown[] = [];
 
   constructor(private readonly service: IssuanceService, world: IssuanceWorld) {
@@ -140,7 +146,41 @@ export class IssuanceRoom {
     this.configure(world.cap);
     vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => this.answersOutside(String(input), init, false));
     for (const level of ['info', 'warn', 'error'] as const) {
-      vi.spyOn(console, level).mockImplementation(() => undefined);
+      vi.spyOn(console, level).mockImplementation((...entries: unknown[]) => this.guards(JSON.stringify(entries)));
+    }
+  }
+
+  private guards(text: string) {
+    if (PRIVATE.test(text)) this.leaked = text;
+  }
+
+  private varies<Kind>(kinds: Kind[]): Kind {
+    return kinds[this.transcript.length % kinds.length];
+  }
+
+  private async seeds(world: IssuanceWorld): Promise<void> {
+    for (const [person, account] of world.accounts) {
+      if (account.state === 'free') continue;
+      const since = new Date(START + account.since * 1000).toISOString();
+      if (!isDiscord(person)) {
+        this.db.prepare(
+          `INSERT INTO qq_managed_entitlements (qq_subject_ref, status, issue_ref, budget_usd, reserved_at, child_key_creation_started_at)
+           VALUES (?, 'issuing', 'issue-before-operations', 0.07, ?, ?)`,
+        ).run(subjectRef(person), since, account.started ? since : null);
+        continue;
+      }
+      const place = installation(account.place);
+      this.db.prepare('INSERT INTO installations (installation_id, device_public_key, app_version) VALUES (?, ?, ?)')
+        .run(place, (await pair(account.place)).devicePublicKey, '2.14.0');
+      this.db.prepare(
+        `INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
+         VALUES (?, ?, 'issuing', ?, ?)`,
+      ).run(subjectRef(person), place, since, since);
+      this.db.prepare(
+        `INSERT INTO openrouter_entitlements (installation_id, status, budget_usd, verified_hardware_hash, verified_hardware_hash_salt_version,
+           discord_user_ref, discord_issue_status, discord_issue_reserved_at)
+         VALUES (?, 'pending_release', 0.07, ?, 7, ?, 'issuing', ?)`,
+      ).run(place, `hardware-${account.place}`, subjectRef(person), since);
     }
   }
 
@@ -171,6 +211,7 @@ export class IssuanceRoom {
     try {
       results = statements.map(({ sql, values }) => {
         const before = this.db.prepare('SELECT total_changes() AS changes').get() as { changes: number };
+        for (const value of values) if (typeof value === 'string') this.guards(value);
         const rows = this.db.prepare(sql).all(...values);
         const after = this.db.prepare('SELECT total_changes() AS total, changes() AS last').get() as { total: number; last: number };
         const changes = after.total === before.changes ? 0 : after.last;
@@ -209,6 +250,7 @@ export class IssuanceRoom {
     const task = this.current;
     const url = new URL(address);
     if (url.hostname === 'discord.test') {
+      this.guards(String(init?.body));
       this.transcript.push(['alert', url.pathname, JSON.parse(String(init?.body))]);
       return new Response(null, { status: 204 });
     }
@@ -236,10 +278,14 @@ export class IssuanceRoom {
     if (!fromUs) throw new Error('The key was not created from the US');
     const outcome = await task.stop('sending');
     if (outcome === 'refused') return Response.json({ error: { code: 400, message: 'refused' } }, { status: 400 });
-    if (outcome === 'lost') throw new TypeError('connection lost');
-    const key = this.makes(name);
+    if (outcome === 'lost') {
+      const status = this.varies([0, 201, 408, 429, 503]);
+      if (status === 0) throw new TypeError('connection lost');
+      return new Response('unreadable', { status });
+    }
+    const key = task.key || this.makes(name);
     task.key = key;
-    return Response.json({ key: `sk-${key}`, data: { hash: keyHash(key), name, limit: 0.07 } }, { status: 201 });
+    return Response.json({ key: `sk-replay-${key}`, data: { hash: keyHash(key), name, limit: 0.07 } }, { status: 201 });
   }
 
   private makes(name: string): number {
@@ -250,28 +296,33 @@ export class IssuanceRoom {
 
   private async cleans(task: Task, method: string, path: string): Promise<Response> {
     const lists = path.startsWith('/keys?');
-    const claims = this.db.prepare('SELECT cleanup_token AS token FROM managed_operation_attempts WHERE cleanup_token IS NOT NULL')
-      .all() as { token: string }[];
+    const claims = this.db.prepare(
+      'SELECT cleanup_token AS token, managed_credential_ref AS ref FROM managed_operation_attempts WHERE cleanup_token IS NOT NULL',
+    ).all() as { token: string; ref: string | null }[];
     const unseen = claims.filter(({ token }) => !this.claims.has(token));
     if (unseen.length > 0) {
       for (const { token } of unseen) this.claims.add(token);
-      task.cleaning = await task.stop('cleaning');
+      const { ref } = unseen[0];
+      const failures: Failure[] = ref === null ? ['cut', 'garbled'] : this.upstream.has(keyNumber(ref)) ? ['kept', 'unread'] : [];
+      task.cleaning = (await task.stop('cleaning')) === 'works' ? 'works' : this.varies(['unavailable', ...failures]);
     }
     const unavailable = () => Response.json({ error: { message: 'unavailable' } }, { status: 503 });
-    if (task.cleaning !== 'works') return unavailable();
+    if (!task.cleaning || task.cleaning === 'unavailable') return unavailable();
     if (lists) {
-      return Response.json({
-        data: [...this.upstream].map(([key, name]) => ({ hash: keyHash(key), name, limit: 0.07 })),
-      });
+      if (task.cleaning === 'garbled') return Response.json({ data: {} });
+      const offset = Number(new URLSearchParams(path.slice('/keys?'.length)).get('offset'));
+      if (task.cleaning === 'cut' && offset > 0) return unavailable();
+      const keys = [...OTHER_KEYS, ...[...this.upstream].map(([key, name]) => ({ hash: keyHash(key), name, limit: 0.07 }))];
+      return Response.json({ data: keys.slice(offset, offset + 100) });
     }
     const key = keyNumber(path.slice('/keys/'.length));
     if (!this.upstream.has(key)) return Response.json({ error: { message: 'not found' } }, { status: 404 });
     if (method === 'PATCH') return Response.json({ data: { hash: keyHash(key), disabled: true } });
     if (method === 'DELETE') {
-      this.upstream.delete(key);
+      if (task.cleaning === 'works') this.upstream.delete(key);
       return Response.json({ deleted: true });
     }
-    return Response.json({ data: { hash: keyHash(key) } });
+    return task.cleaning === 'unread' ? unavailable() : Response.json({ data: { hash: keyHash(key) } });
   }
 
   private context(task?: Task) {
@@ -399,7 +450,11 @@ export class IssuanceRoom {
     const body = await answer.clone().json() as Fields;
     this.transcript.push(['answer', answer.status, Object.fromEntries(answer.headers), body]);
     const said = this.reads(answer.status, body, world);
-    if (said.how === 'key') this.offers.set(key, body);
+    if (said.how === 'key') {
+      this.offers.set(key, body);
+      const stored = this.db.prepare('SELECT * FROM managed_key_deliveries WHERE delivery_id = ?').get(String(body.delivery_id));
+      if (JSON.stringify(stored).includes(String(body.delivery_ack_token))) throw new Error('The delivery token is stored');
+    }
     if (JSON.stringify(said) !== JSON.stringify({ how: world.said.how, what: world.said.what })) {
       throw new Error(`The model answers ${JSON.stringify(world.said)}, the code ${answer.status} ${JSON.stringify(body)}`);
     }
@@ -419,27 +474,43 @@ export class IssuanceRoom {
 
   private askedOp?: number;
 
+  private async asks(o: number, person: string, place: string, world: IssuanceWorld): Promise<void> {
+    this.askedOp = o;
+    const [path, body] = await this.issueRequest(o, person, place);
+    await this.opens(world.asked, world, (task) => this.post(path, body, task));
+  }
+
+  private async resumes(o: number, world: IssuanceWorld): Promise<void> {
+    this.askedOp = o;
+    const body = this.operationRequest(o, world.ops.get(o)!.place);
+    await this.opens(world.asked, world, (task) => this.post('/v1/providers/openrouter/managed-operation/resume', body, task));
+  }
+
   async follow({ action, picks, state: world }: TraceStep<IssuanceWorld>, before: IssuanceWorld): Promise<void> {
+    if (!this.entered) await this.seeds(before);
+    this.entered = true;
     const r = picks.r as number;
     const run = before.runs.get(r);
     this.askedOp = run?.kind === 'issue' || run?.kind === 'resume' ? run.op : undefined;
     this.transcript.push([action, picks]);
     switch (action) {
-      case 'keyIsAsked': {
-        const o = picks.o as number;
-        this.askedOp = o;
-        const [path, body] = await this.issueRequest(o, picks.person as string, picks.place as string);
-        await this.opens(world.asked, world, (task) => this.post(path, body, task));
+      case 'keyIsAsked':
+      case 'asksFor':
+        await this.asks(picks.o as number, picks.person as string, picks.place as string, world);
         break;
-      }
       case 'resumeIsAsked':
+        await this.resumes(picks.o as number, world);
+        break;
+      case 'appReturns':
+        this.setClock(world.now);
+        if (before.ops.size > 0) await this.resumes(1, world);
+        else await this.asks(1, world.ops.get(1)!.person, world.ops.get(1)!.place, world);
+        break;
       case 'statusIsAsked': {
         const o = picks.o as number;
         this.askedOp = o;
         const body = this.operationRequest(o, before.ops.get(o)!.place);
-        const path = (question: string) => `/v1/providers/openrouter/managed-operation/${question}`;
-        if (action === 'statusIsAsked') await this.compares(await this.post(path('status'), body), world);
-        else await this.opens(world.asked, world, (task) => this.post(path('resume'), body, task));
+        await this.compares(await this.post('/v1/providers/openrouter/managed-operation/status', body), world);
         break;
       }
       case 'runGoesOn':
@@ -447,6 +518,9 @@ export class IssuanceRoom {
         break;
       case 'keyIsMade':
         await this.continues(r, world, 'works');
+        break;
+      case 'keyShows':
+        this.tasks.get(r)!.key = this.makes(this.keyName(run!.op, run!.attempt));
         break;
       case 'keyIsRejected':
         await this.continues(r, world, 'refused');
@@ -461,9 +535,11 @@ export class IssuanceRoom {
         break;
       }
       case 'guardrailAnswers':
+      case 'guardrailSays':
         if (picks.works !== true) await this.continues(r, world, 'fails');
         break;
       case 'cleanupAnswers':
+      case 'cleanupSays':
         await this.continues(r, world, picks.works === true ? 'works' : 'fails');
         break;
       case 'runDies':
@@ -473,9 +549,17 @@ export class IssuanceRoom {
         else if (picks.reached === true) this.upstream.delete(run!.key);
         break;
       case 'keyIsAcknowledged':
-        await this.acknowledges(picks.key as number, picks.halfway === true, world);
+        await this.acknowledges(picks.key as number, picks.halfway === true, world, before);
         break;
+      case 'asksAtNight': {
+        this.setClock(world.now);
+        const { person, place } = world.ops.get(world.ops.size)!;
+        await this.asks(world.ops.size, person, place, world);
+        break;
+      }
+      case 'dayTurns':
       case 'timePasses':
+      case 'passes':
         this.setClock(world.now);
         break;
       case 'cronRuns':
@@ -497,12 +581,20 @@ export class IssuanceRoom {
     return row.name;
   }
 
-  private async acknowledges(key: number, halfway: boolean, world: IssuanceWorld): Promise<void> {
+  private async acknowledges(key: number, halfway: boolean, world: IssuanceWorld, before: IssuanceWorld): Promise<void> {
     const offer = this.offers.get(key)!;
     const body = {
       delivery_id: offer.delivery_id, managed_credential_ref: offer.managed_credential_ref, delivery_ack_token: offer.delivery_ack_token,
     };
     const path = '/v1/providers/openrouter/managed-key-delivery/ack';
+    const events = this.db.prepare('SELECT COUNT(*) AS n FROM broker_issue_success_events WHERE managed_credential_ref = ?');
+    const recorded = () => Number(events.get(String(offer.managed_credential_ref))!.n);
+    const expected = recorded() + (world.acknowledged.size - before.acknowledged.size);
+    await this.sends(path, body, halfway, offer, world);
+    if (recorded() !== expected) throw new Error(`The key has ${recorded()} success events, not ${expected}`);
+  }
+
+  private async sends(path: string, body: object, halfway: boolean, offer: Fields, world: IssuanceWorld): Promise<void> {
     if (!halfway) return this.compares(await this.post(path, body), world);
     const task = new Task();
     const acknowledged = this.db.prepare(`SELECT 1 FROM managed_key_deliveries WHERE delivery_id = ? AND status = 'acknowledged'`);
@@ -538,6 +630,7 @@ export class IssuanceRoom {
   }
 
   private matches(world: IssuanceWorld): void {
+    if (this.leaked) throw new Error(`Private text was stored or logged: ${this.leaked}`);
     const model = {
       ops: [...world.ops].map(([o, op]) => [o, {
         person: op.person, place: op.place, state: op.state, why: op.state === 'FAILED' ? op.why : '', known: op.known,

@@ -55,6 +55,9 @@ function writeAsOldWorker(db: DatabaseSync, { next, pick }: Choices, step: numbe
   if (action === 0) {
     db.prepare('DELETE FROM openrouter_entitlements WHERE installation_id = ?').run(installation);
   } else if (action === 1) {
+    if (next(3) > 0) {
+      db.prepare('DELETE FROM openrouter_entitlements WHERE discord_user_ref = ?').run(person);
+    }
     db.prepare(
       `DELETE FROM discord_identities WHERE discord_user_ref = ?
          AND NOT EXISTS (SELECT 1 FROM openrouter_entitlements e WHERE e.discord_user_ref = discord_identities.discord_user_ref)`,
@@ -155,21 +158,29 @@ function differences(db: DatabaseSync): unknown[] {
   ];
 }
 
+function oldRows(db: DatabaseSync): unknown[] {
+  return COPIES.flatMap(([table]) =>
+    db.prepare(`SELECT * FROM ${table}`).all().map((row) => ({ ...row, copied: null })),
+  );
+}
+
 async function adopt(env: TestBrokerEnv): Promise<void> {
   await env.BROKER_DB.batch(adoptOldEntitlements(env.BROKER_DB));
 }
 
 describe('Handover between the old entitlement tables and the new one', () => {
   it('keeps both sides equal whichever Worker writes', async () => {
-    for (let seed = 1; seed <= 10; seed += 1) {
+    for (let seed = 1; seed <= 20; seed += 1) {
       const env = createTestBrokerEnv();
       const choices = random(seed);
       addInstallations(env.__db);
       for (let step = 0; step < 60; step += 1) {
-        for (let writes = choices.next(4); writes >= 0; writes -= 1) {
+        for (let writes = choices.next(6); writes >= 0; writes -= 1) {
           writeAsOldWorker(env.__db, choices, step * 10 + writes);
         }
+        const written = oldRows(env.__db);
         await adopt(env);
+        expect(oldRows(env.__db), `seed ${seed} step ${step} written by the old Worker`).toEqual(written);
         expect(differences(env.__db), `seed ${seed} step ${step} after the old Worker`).toEqual([]);
         writeAsNewWorker(env.__db, choices, step);
         expect(differences(env.__db), `seed ${seed} step ${step} after the new Worker`).toEqual([]);
@@ -177,6 +188,24 @@ describe('Handover between the old entitlement tables and the new one', () => {
       env.__db.close();
     }
   }, 30_000);
+
+  it('leaves a person deleted together with the installation deleted', async () => {
+    const env = createTestBrokerEnv();
+    const at = '2026-12-01T00:00:00.000Z';
+    addInstallations(env.__db);
+    env.__db.exec(`
+      INSERT INTO managed_entitlements (source, subject_ref, subject_version, installation_id, status, created_at, updated_at)
+        VALUES ('discord', 'ph-discord-user-v1_1', 1, 'install-a', 'issuing', '${at}', '${at}');
+      DELETE FROM discord_identities;
+      DELETE FROM installations WHERE installation_id = 'install-a';
+    `);
+
+    await adopt(env);
+
+    expect(oldRows(env.__db)).toEqual([]);
+    expect(env.__db.prepare('SELECT * FROM managed_entitlements').all()).toEqual([]);
+    env.__db.close();
+  });
 
   it('brings in a key that cleanup took over meanwhile, and still refuses to activate it', async () => {
     const env = createTestBrokerEnv();

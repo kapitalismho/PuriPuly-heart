@@ -4,6 +4,7 @@ import app from '../src/index';
 import { reconcileUndeliveredInstallationIssues } from '../src/installation-issue-finalization';
 import { deleteExpiredInstallationRotationState } from '../src/installation-rotation';
 import { createManagedCleanupBudget } from '../src/managed-cleanup';
+import { getSubjectEntitlement } from '../src/managed-entitlements';
 import { createManagedOperation, hashManagedOperationResumeToken } from '../src/managed-operation';
 import {
   createDeviceKeyPair,
@@ -74,7 +75,13 @@ async function trialIssue(env: TestBrokerEnv, keyPair: DeviceKeyPair) {
   }));
 }
 
-async function discordIssue(env: TestBrokerEnv, keyPair: DeviceKeyPair) {
+function newOperation() {
+  return {
+    operation_id: buildManagedOperationId(), resume_token: buildManagedOperationResumeToken(), installation_id: INSTALLATION_ID,
+  };
+}
+
+async function discordIssue(env: TestBrokerEnv, keyPair: DeviceKeyPair, operation = newOperation()) {
   const redirectUri = 'http://127.0.0.1:62187/discord/callback';
   const started = await post(env, '/v1/auth/discord/start', {
     installation_id: INSTALLATION_ID, device_public_key: keyPair.devicePublicKey,
@@ -92,7 +99,35 @@ async function discordIssue(env: TestBrokerEnv, keyPair: DeviceKeyPair) {
     reason: 'llm_start', budget_usd: 0.07, model: MODEL,
     issue_nonce: session.issue_nonce, signed_at: new Date().toISOString(),
   });
-  return (extra?: object) => post(env, '/v1/providers/openrouter/discord/issue', { ...signed, ...extra });
+  return () => post(env, '/v1/providers/openrouter/discord/issue', {
+    ...signed, ...operation, delivery_ack_supported: true,
+  });
+}
+
+function seedDiscordReservation(env: TestBrokerEnv, userRef: string, status: 'issuing' | 'active' | 'cleanup_required'): void {
+  env.__db.prepare(
+    `INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(userRef, INSTALLATION_ID, status, NOW, NOW);
+  insertEntitlement(env, {
+    installation_id: INSTALLATION_ID, status: status === 'active' ? 'active' : 'pending_release', budget_usd: 0.07,
+    discord_user_ref: userRef, discord_issue_status: status, discord_issue_reserved_at: NOW,
+    verified_hardware_hash: 'hardware-rotation-test', verified_hardware_hash_salt_version: 7,
+  });
+}
+
+function seedUndeliveredDiscordKey(
+  env: TestBrokerEnv, key: DeviceKeyPair,
+  issue: { userRef: string; claimId: string; credentialRef: string; operationId?: string },
+): void {
+  env.__db.prepare(
+    `INSERT INTO installation_issue_finalizations
+       (installation_id, device_public_key, claim_id, expires_at, managed_credential_ref, discord_user_ref, operation_id, attempt_index)
+     VALUES (?, ?, ?, '2026-04-08T06:05:00.000Z', ?, ?, ?, ?)`,
+  ).run(
+    INSTALLATION_ID, key.devicePublicKey, issue.claimId, issue.credentialRef, issue.userRef,
+    issue.operationId ?? null, issue.operationId ? 1 : null,
+  );
 }
 
 function discordProvider(onDelete?: () => Promise<Response | undefined>) {
@@ -196,14 +231,10 @@ describe('managed installation continuity', () => {
     const old = await createDeviceKeyPair('ed25519');
     const replacement = await createDeviceKeyPair();
     seedBoundEd25519Installation(env.__db, INSTALLATION_ID, old.devicePublicKey);
-    const issue = await discordIssue(env, old);
+    const operation = newOperation();
+    const issue = await discordIssue(env, old, operation);
     const provider = discordProvider();
-    const operation = {
-      operation_id: buildManagedOperationId(),
-      resume_token: buildManagedOperationResumeToken(),
-      installation_id: INSTALLATION_ID,
-    };
-    const issued = await issue({ ...operation, delivery_ack_supported: true });
+    const issued = await issue();
     expect(issued.status).toBe(200);
     const delivery = await issued.json() as Record<string, unknown>;
     expect(delivery).toMatchObject({ openrouter_api_key: provider.childKey.rawKey, delivery_ack_required: true });
@@ -276,7 +307,7 @@ describe('managed installation continuity', () => {
     expect((await status(env, replacement)).status).toBe(200);
   });
 
-  it.each(['trial', 'discord', 'discord operation'] as const)('reaps an undelivered %s credential after lease expiry without exposing it', async (source) => {
+  it('reaps an undelivered trial credential after lease expiry without exposing it', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW));
     const old = await createDeviceKeyPair('ed25519');
@@ -297,10 +328,6 @@ describe('managed installation continuity', () => {
       },
     });
     seedBoundEd25519Installation(env.__db, INSTALLATION_ID, old.devicePublicKey);
-    const beginIssue = source === 'trial' ? trialIssue : discordIssue;
-    const operation = source === 'discord operation'
-      ? { operation_id: buildManagedOperationId(), resume_token: buildManagedOperationResumeToken(), installation_id: INSTALLATION_ID }
-      : undefined;
     const provider = discordProvider(async () => {
       if (!holdCleanup) return;
       holdCleanup = false;
@@ -308,9 +335,7 @@ describe('managed installation continuity', () => {
       await releaseCleanup.promise;
       return new Response(null, { status: 503 });
     });
-    const issued = operation
-      ? (await discordIssue(env, old))(operation)
-      : (await beginIssue(env, old))();
+    const issued = (await trialIssue(env, old))();
     let reap: Promise<void> | undefined;
     try {
       await Promise.race([monitoring.promise, issued.then(() => { throw new Error('issue completed before finalization hold'); })]);
@@ -339,17 +364,113 @@ describe('managed installation continuity', () => {
     expect(provider.fetchMock.mock.calls.filter(([url, init]) =>
       String(url) === `https://openrouter.ai/api/v1/keys/${provider.childKey.hash}` && init?.method === 'DELETE',
     )).toHaveLength(2);
-    if (operation) {
-      const historic = await post(env, '/v1/providers/openrouter/managed-operation/status', operation);
-      expect(historic.status).toBe(200);
-      await expect(historic.json()).resolves.toMatchObject({ state: 'FAILED', failure_reason: 'terminal_provider_failure' });
-    }
     await expect(rotate(env, old, replacement, 10)).resolves.toMatchObject({ status: 'committed' });
     const freshProvider = discordProvider();
-    const retry = await beginIssue(env, replacement);
+    const retry = await trialIssue(env, replacement);
     const delivered = await retry();
     expect(delivered.status).toBe(200);
     await expect(delivered.json()).resolves.toMatchObject({ openrouter_api_key: freshProvider.childKey.rawKey });
+  });
+
+  it.each(['delivered', 'delivered with an operation', 'quarantined'] as const)('reaps an undelivered Discord key left by the old Worker (%s)', async (left) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+    const env = createTestBrokerEnv();
+    const old = await createDeviceKeyPair('ed25519');
+    const replacement = await createDeviceKeyPair();
+    const userRef = 'ph-discord-user-v1_undelivered';
+    const claimId = 'undelivered-oauth-session';
+    let refuseDelete = true;
+    const provider = discordProvider(async () => refuseDelete ? new Response(null, { status: 503 }) : undefined);
+    const credentialRef = provider.childKey.hash;
+    const operation = left === 'delivered with an operation' ? newOperation() : undefined;
+    const quarantined = left === 'quarantined';
+    seedBoundEd25519Installation(env.__db, INSTALLATION_ID, old.devicePublicKey);
+    seedDiscordReservation(env, userRef, quarantined ? 'cleanup_required' : 'active');
+    env.__db.prepare(
+      `UPDATE openrouter_entitlements SET managed_credential_ref = ?, discord_issue_session_hash = ?, issued_at = ?,
+          expires_at = ?, discord_issue_delivered_at = ?, discord_legacy_quarantined_at = ?`,
+    ).run(credentialRef, claimId, ...(quarantined ? [null, null, null, NOW] : [NOW, '2026-07-08T06:00:00.000Z', NOW, null]));
+    env.__db.prepare(
+      `INSERT INTO discord_oauth_sessions
+         (state_hash, installation_id, device_public_key, redirect_uri, issue_nonce_hash, fingerprint_salt_version, status, expires_at)
+       VALUES (?, ?, ?, 'http://127.0.0.1:62187/discord/callback', 'nonce', 7, 'consumed', ?)`,
+    ).run(claimId, INSTALLATION_ID, old.devicePublicKey, NOW);
+    env.__db.prepare(
+      `INSERT INTO broker_issue_success_events (issue_source, installation_id, subject_ref, managed_credential_ref, observed_at)
+       VALUES ('discord', ?, ?, ?, ?)`,
+    ).run(INSTALLATION_ID, INSTALLATION_ID, credentialRef, NOW);
+    if (operation) {
+      await createManagedOperation(env.BROKER_DB, {
+        operationId: operation.operation_id, resumeTokenHash: await hashManagedOperationResumeToken(operation.resume_token),
+        issueSource: 'discord', subjectRef: userRef, installationId: INSTALLATION_ID,
+        devicePublicKey: old.devicePublicKey, now: new Date(NOW),
+      });
+      env.__db.prepare("UPDATE managed_operations SET state = 'ACTIVE', attempt_count = 1, current_attempt_index = 1").run();
+      env.__db.prepare(
+        `INSERT INTO managed_operation_attempts
+           (operation_id, attempt_index, provider_key_name, managed_credential_ref, outcome, created_at, updated_at)
+         VALUES (?, 1, 'undelivered', ?, 'created', ?, ?)`,
+      ).run(operation.operation_id, credentialRef, NOW, NOW);
+    }
+    seedUndeliveredDiscordKey(env, old, { userRef, claimId, credentialRef, operationId: operation?.operation_id });
+
+    vi.setSystemTime(new Date('2026-04-08T06:16:00Z'));
+    await reconcileUndeliveredInstallationIssues(env, new Date(), createManagedCleanupBudget());
+    expect(env.__db.prepare(
+      `SELECT status, discord_issue_status, managed_credential_ref, issued_at, expires_at, discord_issue_delivered_at
+         FROM openrouter_entitlements`,
+    ).get()).toEqual({
+      status: 'pending_release', discord_issue_status: 'cleanup_required', managed_credential_ref: credentialRef,
+      issued_at: null, expires_at: null, discord_issue_delivered_at: null,
+    });
+    expect(env.__db.prepare('SELECT status FROM discord_identities').get()).toEqual({ status: 'cleanup_required' });
+    expect(env.__db.prepare('SELECT status FROM discord_oauth_sessions').get()).toEqual({ status: 'failed' });
+    expect(env.__db.prepare('SELECT 1 FROM broker_issue_success_events').get()).toBeUndefined();
+    expect(provider.fetchMock.mock.calls.filter(([url]) => String(url) === 'https://discord.test/immediate-alert')).toHaveLength(1);
+    await expect(rotate(env, old, replacement, 7)).resolves.toMatchObject({ status: 'legacy_busy' });
+
+    refuseDelete = false;
+    vi.setSystemTime(new Date('2026-04-08T12:17:00Z'));
+    await reconcileUndeliveredInstallationIssues(env, new Date(), createManagedCleanupBudget());
+    expect(provider.fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([url]) => String(url)))
+      .toEqual(Array(2).fill(`https://openrouter.ai/api/v1/keys/${credentialRef}`));
+    for (const table of ['managed_entitlements', 'openrouter_entitlements', 'discord_identities', 'installation_issue_finalizations']) {
+      expect(env.__db.prepare(`SELECT 1 FROM ${table}`).get(), table).toBeUndefined();
+    }
+    if (operation) {
+      const historic = await post(env, '/v1/providers/openrouter/managed-operation/status', operation);
+      await expect(historic.json()).resolves.toMatchObject({ state: 'FAILED', failure_reason: 'terminal_provider_failure' });
+    }
+    await expect(rotate(env, old, replacement, 8)).resolves.toMatchObject({ status: 'committed' });
+    const freshProvider = discordProvider();
+    const retry = await discordIssue(env, replacement);
+    await expect((await retry()).json()).resolves.toMatchObject({ openrouter_api_key: freshProvider.childKey.rawKey });
+  });
+
+  it('leaves a later Discord entitlement alone while reaping an undelivered key left by the old Worker', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-04-08T06:16:00Z'));
+    const env = createTestBrokerEnv();
+    const key = await createDeviceKeyPair('ed25519');
+    const userRef = 'ph-discord-user-v1_successor';
+    const provider = discordProvider();
+    seedBoundEd25519Installation(env.__db, INSTALLATION_ID, key.devicePublicKey);
+    seedDiscordReservation(env, userRef, 'active');
+    env.__db.prepare(
+      `UPDATE openrouter_entitlements
+          SET managed_credential_ref = 'successor-key', discord_issue_session_hash = 'successor-session', issued_at = ?`,
+    ).run(NOW);
+    seedUndeliveredDiscordKey(env, key, { userRef, claimId: 'earlier-session', credentialRef: provider.childKey.hash });
+    const successor = await getSubjectEntitlement(env.BROKER_DB, 'discord', userRef);
+
+    await reconcileUndeliveredInstallationIssues(env, new Date(), createManagedCleanupBudget());
+
+    expect(await getSubjectEntitlement(env.BROKER_DB, 'discord', userRef)).toEqual(successor);
+    expect(successor).toMatchObject({ status: 'active', managed_credential_ref: 'successor-key' });
+    expect(env.__db.prepare('SELECT 1 FROM installation_issue_finalizations').get()).toBeUndefined();
+    expect(provider.fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([url]) => String(url)))
+      .toEqual([`https://openrouter.ai/api/v1/keys/${provider.childKey.hash}`]);
   });
 
   it.each(['no operation', 'settled history', 'expired authorization', 'relevant outstanding attempt'] as const)('handles abandoned Discord ambiguity with %s', async (history) => {
@@ -360,15 +481,7 @@ describe('managed installation continuity', () => {
     const replacement = await createDeviceKeyPair();
     const userRef = 'ph-discord-user-v1_abandoned-operation';
     seedBoundEd25519Installation(env.__db, INSTALLATION_ID, old.devicePublicKey);
-    env.__db.prepare(
-      `INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
-       VALUES (?, ?, 'issuing', ?, ?)`,
-    ).run(userRef, INSTALLATION_ID, NOW, NOW);
-    insertEntitlement(env, {
-      installation_id: INSTALLATION_ID, status: 'pending_release', budget_usd: 0.07, discord_user_ref: userRef,
-      discord_issue_status: 'issuing', discord_issue_reserved_at: NOW,
-      verified_hardware_hash: 'hardware-rotation-test', verified_hardware_hash_salt_version: 7,
-    });
+    seedDiscordReservation(env, userRef, 'issuing');
     const operationId = buildManagedOperationId();
     if (history !== 'no operation') {
       const historical = history === 'settled history';
@@ -422,148 +535,55 @@ describe('managed installation continuity', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each([
-    'clean', 'retry', 'successor', 'resume cleanup', 'retry resumed cleanup', 'definitive rejection', 'ambiguous response',
-  ] as const)('handles the late no-operation Discord provider result (%s)', async (outcome) => {
+  it.each(['activation', 'response commitment'] as const)('recovers the exact trial %s outcome after a lost D1 reply', async (phase) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW));
     const env = createTestBrokerEnv();
     const old = await createDeviceKeyPair('ed25519');
     const replacement = await createDeviceKeyPair();
     seedBoundEd25519Installation(env.__db, INSTALLATION_ID, old.devicePublicKey);
-    const issue = await discordIssue(env, old);
-    const entered = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
-    let refusedDelete = false;
-    const holdCleanup = outcome === 'resume cleanup' || outcome === 'retry resumed cleanup';
-    const needsRetry = outcome === 'retry' || outcome === 'retry resumed cleanup';
-    const provider = discordProvider(async () => {
-      if (holdCleanup && !refusedDelete) {
-        entered.resolve();
-        await resume.promise;
+    const issue = await trialIssue(env, old);
+    const provider = discordProvider();
+    let dropped = false;
+    const batch = env.BROKER_DB.batch.bind(env.BROKER_DB);
+    vi.spyOn(env.BROKER_DB, 'batch').mockImplementation(async (queries) => {
+      const result = await batch(queries);
+      const committed = phase === 'activation'
+        ? env.__db.prepare(`SELECT 1 FROM installation_issue_finalizations WHERE managed_credential_ref = ?`).get(provider.childKey.hash)
+        : env.__db.prepare(`SELECT 1 FROM openrouter_entitlements WHERE managed_credential_ref = ? AND no_ack_response_claim_id IS NOT NULL`).get(provider.childKey.hash);
+      if (committed && !dropped) {
+        dropped = true;
+        throw new Error('simulated lost D1 reply after commit');
       }
-      if (needsRetry && !refusedDelete) {
-        refusedDelete = true;
-        return new Response(null, { status: 503 });
-      }
+      return result;
     });
-    const upstream = provider.fetchMock.getMockImplementation()!;
-    provider.fetchMock.mockImplementation(async (input, init) => {
-      if (holdCleanup && String(input).includes('/assignments/keys')) return new Response(null, { status: 503 });
-      if (!holdCleanup && String(input) === 'https://openrouter.ai/api/v1/keys' && init?.method === 'POST') {
-        entered.resolve();
-        await resume.promise;
-        if (outcome === 'definitive rejection') return new Response(null, { status: 400 });
-        if (outcome === 'ambiguous response') return new Response(null, { status: 503 });
-      }
-      return upstream(input, init);
-    });
-    const pending = issue();
-    let successor: unknown;
-    try {
-      await Promise.race([entered.promise, pending.then(() => { throw new Error('issue did not reach held provider call'); })]);
-      vi.setSystemTime(new Date('2026-04-08T08:00:00Z'));
-      await expect(rotate(env, old, replacement, 13)).resolves.toMatchObject({ status: 'committed' });
-      expect(env.__db.prepare('SELECT discord_issue_status FROM openrouter_entitlements').get())
-        .toEqual({ discord_issue_status: 'cleanup_required' });
-      if (outcome === 'successor') {
-        env.__db.prepare(
-          `UPDATE openrouter_entitlements SET status = 'active', discord_issue_status = 'active',
-             discord_issue_session_hash = 'successor-oauth-session', discord_legacy_quarantined_at = NULL,
-             managed_credential_ref = 'successor-provider-key' WHERE installation_id = ?`,
-        ).run(INSTALLATION_ID);
-        env.__db.prepare(`UPDATE discord_identities SET status = 'active' WHERE entitlement_installation_id = ?`).run(INSTALLATION_ID);
-        successor = env.__db.prepare('SELECT * FROM openrouter_entitlements').get();
-      }
-    } finally {
-      resume.resolve();
+    const response = await issue();
+    expect(dropped).toBe(true);
+    const replay = await issue();
+    expect(replay.ok).toBe(false);
+    await expect(replay.json()).resolves.not.toHaveProperty('openrouter_api_key');
+    expect(provider.fetchMock.mock.calls.filter(([url, init]) =>
+      String(url) === 'https://openrouter.ai/api/v1/keys' && init?.method === 'POST',
+    )).toHaveLength(1);
+    const deleted = provider.fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE');
+    if (phase === 'activation') {
+      expect(response.status).toBe(500);
+      await expect(response.json()).resolves.not.toHaveProperty('openrouter_api_key');
+      expect(deleted.map(([url]) => String(url))).toEqual([`https://openrouter.ai/api/v1/keys/${provider.childKey.hash}`]);
+      expect(env.__db.prepare(`SELECT 1 FROM openrouter_entitlements WHERE status = 'active'`).get()).toBeUndefined();
+    } else {
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ openrouter_api_key: provider.childKey.rawKey });
+      expect(deleted).toHaveLength(0);
     }
-    const retired = await pending;
-    expect(retired.status).toBe(500);
-    await expect(retired.json()).resolves.not.toHaveProperty('openrouter_api_key');
-    if (needsRetry) {
-      expect(env.__db.prepare(`SELECT discord_issue_status, managed_credential_ref FROM openrouter_entitlements`).get())
-        .toEqual({ discord_issue_status: 'cleanup_required', managed_credential_ref: provider.childKey.hash });
-      const probe = await discordIssue(env, replacement);
-      await expect((await probe()).json()).resolves.toMatchObject({ error: { subcode: 'discord_legacy_cleanup_required' } });
-      vi.setSystemTime(new Date('2026-04-08T14:01:00Z'));
-      await reconcileUndeliveredInstallationIssues(env, new Date(), createManagedCleanupBudget());
+    await expect(rotate(env, old, replacement, 14)).resolves.toMatchObject({ status: 'committed' });
+    if (phase === 'activation') {
+      const freshProvider = discordProvider();
+      const fresh = await trialIssue(env, replacement);
+      await expect((await fresh()).json()).resolves.toMatchObject({ openrouter_api_key: freshProvider.childKey.rawKey });
+    } else {
+      expect(env.__db.prepare(`SELECT status, managed_credential_ref FROM openrouter_entitlements`).get())
+        .toEqual({ status: 'active', managed_credential_ref: provider.childKey.hash });
     }
-    const deletes = provider.fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE');
-    expect(deletes.map(([url]) => String(url))).toEqual(
-      Array(outcome === 'definitive rejection' || outcome === 'ambiguous response' ? 0 : needsRetry ? 2 : 1)
-        .fill(`https://openrouter.ai/api/v1/keys/${provider.childKey.hash}`),
-    );
-    if (outcome === 'successor') {
-      expect(env.__db.prepare('SELECT * FROM openrouter_entitlements').get()).toEqual(successor);
-      expect(env.__db.prepare('SELECT status FROM discord_identities').get()).toEqual({ status: 'active' });
-      return;
-    }
-    if (outcome === 'ambiguous response') {
-      expect(env.__db.prepare(`SELECT discord_issue_status, managed_credential_ref FROM openrouter_entitlements`).get())
-        .toEqual({ discord_issue_status: 'cleanup_required', managed_credential_ref: null });
-      expect(env.__db.prepare('SELECT 1 FROM installation_issue_finalizations').get()).toBeUndefined();
-      return;
-    }
-    expect(env.__db.prepare('SELECT 1 FROM openrouter_entitlements').get()).toBeUndefined();
-    expect(env.__db.prepare('SELECT 1 FROM discord_identities').get()).toBeUndefined();
-    const freshProvider = discordProvider();
-    const retry = await discordIssue(env, replacement);
-    await expect((await retry()).json()).resolves.toMatchObject({ openrouter_api_key: freshProvider.childKey.rawKey });
-  });
-
-  describe.each(['trial', 'discord'] as const)('%s no-ACK D1 reply loss', (source) => {
-    it.each(['activation', 'response commitment'] as const)('recovers the exact %s outcome', async (phase) => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date(NOW));
-      const env = createTestBrokerEnv();
-      const old = await createDeviceKeyPair('ed25519');
-      const replacement = await createDeviceKeyPair();
-      seedBoundEd25519Installation(env.__db, INSTALLATION_ID, old.devicePublicKey);
-      const begin = source === 'trial' ? trialIssue : discordIssue;
-      const issue = await begin(env, old);
-      const provider = discordProvider();
-      let dropped = false;
-      const batch = env.BROKER_DB.batch.bind(env.BROKER_DB);
-      vi.spyOn(env.BROKER_DB, 'batch').mockImplementation(async (queries) => {
-        const result = await batch(queries);
-        const committed = phase === 'activation'
-          ? env.__db.prepare(`SELECT 1 FROM installation_issue_finalizations WHERE managed_credential_ref = ?`).get(provider.childKey.hash)
-          : env.__db.prepare(`SELECT 1 FROM openrouter_entitlements WHERE managed_credential_ref = ? AND no_ack_response_claim_id IS NOT NULL`).get(provider.childKey.hash);
-        if (committed && !dropped) {
-          dropped = true;
-          throw new Error('simulated lost D1 reply after commit');
-        }
-        return result;
-      });
-      const response = await issue();
-      expect(dropped).toBe(true);
-      const replay = await issue();
-      expect(replay.ok).toBe(false);
-      await expect(replay.json()).resolves.not.toHaveProperty('openrouter_api_key');
-      expect(provider.fetchMock.mock.calls.filter(([url, init]) =>
-        String(url) === 'https://openrouter.ai/api/v1/keys' && init?.method === 'POST',
-      )).toHaveLength(1);
-      const deleted = provider.fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE');
-      if (phase === 'activation') {
-        expect(response.status).toBe(500);
-        await expect(response.json()).resolves.not.toHaveProperty('openrouter_api_key');
-        expect(deleted.map(([url]) => String(url))).toEqual([`https://openrouter.ai/api/v1/keys/${provider.childKey.hash}`]);
-        expect(env.__db.prepare(`SELECT 1 FROM openrouter_entitlements WHERE status = 'active'`).get()).toBeUndefined();
-      } else {
-        expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toMatchObject({ openrouter_api_key: provider.childKey.rawKey });
-        expect(deleted).toHaveLength(0);
-      }
-      await expect(rotate(env, old, replacement, 14)).resolves.toMatchObject({ status: 'committed' });
-      if (phase === 'activation') {
-        const freshProvider = discordProvider();
-        const fresh = await begin(env, replacement);
-        await expect((await fresh()).json()).resolves.toMatchObject({ openrouter_api_key: freshProvider.childKey.rawKey });
-      } else {
-        expect(env.__db.prepare(`SELECT status, managed_credential_ref FROM openrouter_entitlements`).get())
-          .toEqual({ status: 'active', managed_credential_ref: provider.childKey.hash });
-      }
-    });
   });
 });

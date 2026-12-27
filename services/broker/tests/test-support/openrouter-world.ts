@@ -29,6 +29,7 @@ export class OpenRouterWorld {
   created = 0;
   createMs = 500;
   answer?: (method: string, path: string) => Response | undefined;
+  answerCreate?: (count: number, create: () => void) => Response | undefined;
   private readonly background: Promise<unknown>[] = [];
 
   constructor(startedAt: string) {
@@ -113,7 +114,10 @@ export class OpenRouterWorld {
       this.created += 1;
       vi.setSystemTime(Date.now() + this.createMs);
       const key = { hash: `made-${this.created}`, name, secret: `sk-or-v1-made-${this.created}` };
-      this.addKey(key);
+      const create = () => this.addKey(key);
+      const answer = this.answerCreate?.(this.created, create);
+      if (answer) return answer;
+      create();
       return Response.json({ key: key.secret, data: { hash: key.hash, name } }, { status: 201 });
     }
     if (path.endsWith('/assignments/keys')) return Response.json({ assigned_count: 1 });

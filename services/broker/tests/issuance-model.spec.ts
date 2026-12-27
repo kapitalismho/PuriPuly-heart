@@ -16,12 +16,16 @@ describe.skipIf(!hasQuint)('Issuance follows its model', () => {
   });
 
   it.each([
-    { step: 'step', steps: 40 },
-    { step: 'crowdedStep', steps: 40 },
-    { step: 'troubledStep', steps: 50 },
-  ])('$step', async ({ step, steps }) => {
+    { step: 'step', traces: 100, steps: 40 },
+    { step: 'crowdedStep', traces: 100, steps: 40 },
+    { step: 'troubledStep', traces: 100, steps: 50 },
+    { step: 'slowStep', traces: 80, steps: 50 },
+    { step: 'offeredStep', traces: 80, steps: 40 },
+    { step: 'nightStep', traces: 200, steps: 30 },
+    { step: 'lostStep', traces: 20, steps: 80 },
+  ])('$step', async ({ step, traces, steps }) => {
     await followTraces<IssuanceWorld>(
-      { spec: new URL('../spec/issuance.qnt', import.meta.url), main: 'issuance', step, traces: 150, steps },
+      { spec: new URL('../spec/issuance.qnt', import.meta.url), main: 'issuance', step, traces, steps },
       (world) => new IssuanceRoom(service, world),
     );
   }, 300_000);

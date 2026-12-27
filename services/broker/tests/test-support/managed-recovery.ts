@@ -38,9 +38,6 @@ export function controlledProvider() {
   let malformedList = false;
   let cleanupGate: Deferred | null = null;
   let cleanupEntered: Deferred | null = null;
-  let createGate: Deferred | null = null;
-  let createEntered: Deferred | null = null;
-  let gateAfterCreate = false;
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
@@ -50,17 +47,10 @@ export function controlledProvider() {
     if (url.hostname !== 'openrouter.ai') throw new Error(`Uncontrolled network boundary: ${url.origin}`);
     if (url.pathname.includes('/guardrails/') && method === 'POST') return Response.json({ assigned_count: 1 });
     if (url.pathname === '/api/v1/keys' && method === 'POST') {
-      const gate = createGate;
-      const entered = createEntered;
-      const afterCreate = gateAfterCreate;
-      createGate = null;
-      if (gate && !afterCreate) { entered?.resolve(); await gate.promise; }
       const hash = `controlled-key-${++creates}`;
       const key = { name: String(body?.name), hash, limit: Number(body?.limit), disabled: false };
       keys.set(hash, key);
-      const rawKey = `sk-controlled-${creates}`;
-      if (gate && afterCreate) { entered?.resolve(); await gate.promise; }
-      return Response.json({ key: rawKey, data: key }, { status: 201 });
+      return Response.json({ key: `sk-controlled-${creates}`, data: key }, { status: 201 });
     }
     if (url.pathname === '/api/v1/keys' && method === 'GET') {
       if (malformedList) return Response.json({ data: {} });
@@ -74,8 +64,10 @@ export function controlledProvider() {
     const key = keys.get(hash);
     if (method === 'GET') return key ? Response.json({ data: key }) : Response.json({ error: { message: 'not found' } }, { status: 404 });
     if (method === 'PATCH' || method === 'DELETE') {
-      cleanupEntered?.resolve();
-      await cleanupGate?.promise;
+      if (method === 'PATCH') {
+        cleanupEntered?.resolve();
+        await cleanupGate?.promise;
+      }
       if (failCleanup) return Response.json({ error: { message: 'controlled unavailable' } }, { status: 503 });
       if (!key) return Response.json({ error: { message: 'not found' } }, { status: 404 });
       if (method === 'PATCH') {
@@ -93,12 +85,6 @@ export function controlledProvider() {
     get creates() { return creates; },
     set failCleanup(value: boolean) { failCleanup = value; },
     set malformedList(value: boolean) { malformedList = value; },
-    gateCreate(afterCreate = false) {
-      createGate = deferred();
-      createEntered = deferred();
-      gateAfterCreate = afterCreate;
-      return { entered: createEntered.promise, release: createGate.resolve };
-    },
     gateCleanup() {
       cleanupGate = deferred();
       cleanupEntered = deferred();

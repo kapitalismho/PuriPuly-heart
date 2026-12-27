@@ -91,6 +91,10 @@ SERVICE_RUNS = (
     Run("broker/spec/issuance.qnt", "issuance", "safe", "step", 40),
     Run("broker/spec/issuance.qnt", "issuance", "safe", "crowdedStep", 40),
     Run("broker/spec/issuance.qnt", "issuance", "safe", "troubledStep", 50),
+    Run("broker/spec/issuance.qnt", "issuance", "safe", "slowStep", 50),
+    Run("broker/spec/issuance.qnt", "issuance", "safe", "offeredStep", 40),
+    Run("broker/spec/issuance.qnt", "issuance", "safe", "nightStep", 40),
+    Run("broker/spec/issuance.qnt", "issuance", "safe", "lostStep", 80),
     Run("agent-relay/spec/admission.qnt", "admission", "safe", "step", 60),
     Run("agent-relay/spec/admission.qnt", "admission", "safe", "busyStep", 60),
 )

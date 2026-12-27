@@ -29,6 +29,7 @@ module issuance {
     day: int,
     started: bool,
     holder: int,
+    beforeOperations: bool,
   }
 
   type Run = {
@@ -38,11 +39,10 @@ module issuance {
     step: str,
     attempt: int,
     before: int,
-    counts: bool,
     key: int,
     sent: bool,
     after: str,
-    queue: List[int],
+    queue: List[{ op: int, attempt: int }],
   }
 
   type Said = { how: str, what: str }
@@ -76,6 +76,7 @@ module issuance {
   pure val LOST = 8
   pure val MOST_ATTEMPTS = 5
   pure val LONGEST_RUN = 15 * MINUTE
+  pure val START = 12 * HOUR
 
   pure val DISCORD = Set("dana", "dave")
   pure val QQ = Set("quinn", "quy")
@@ -83,7 +84,9 @@ module issuance {
   pure val PLACES = Set("home", "work")
   pure val OPS = 1.to(4)
 
-  pure val FREE: Account = { state: "free", place: "", key: 0, since: 0, day: 0, started: false, holder: 0 }
+  pure val FREE: Account = {
+    state: "free", place: "", key: 0, since: 0, day: 0, started: false, holder: 0, beforeOperations: false,
+  }
 
   var w: World
 
@@ -147,7 +150,7 @@ module issuance {
     val attempt = world.ops.get(job.op).attempt + 1
     { ...world,
       order: world.order + 1,
-      runs: world.runs.set(r, { ...job, step: "started", attempt: attempt, before: attempt - 1 }),
+      runs: world.runs.set(r, { ...job, step: "started", attempt: attempt, before: attempt - 1, key: 0 }),
     }.edits(job.op, op => {
       ...op, state: "CREATING", why: op.why, attempt: attempt, touched: job.at, began: job.at, order: world.order + 1,
       key: 0, sent: false, clean: false, cleaner: 0, claimed: 0, checked: -1,
@@ -176,7 +179,7 @@ module issuance {
   pure def asks(world: World, o: int, person: str, place: str): World = {
     val r = world.asked + 1
     val opened = world.opens({
-      kind: "issue", op: o, at: world.now, step: "asked", attempt: 0, before: 0, counts: false, key: 0, sent: false,
+      kind: "issue", op: o, at: world.now, step: "asked", attempt: 0, before: 0, key: 0, sent: false,
       after: "", queue: [],
     })
     if (not(person.isDiscord()) and Set("delivering", "active", "stuck").contains(world.accounts.get(person).state))
@@ -226,8 +229,8 @@ module issuance {
     if (lifetime and job.kind == "resume") restored.tells(r) else restored.ends(r, "refused", what)
   }
 
-  pure def reserved(world: World, r: int, person: str, account: Account, counts: bool): World =
-    { ...world, runs: world.runs.setBy(r, job => { ...job, step: "reserved", counts: counts }) }.holds(person, account)
+  pure def reserved(world: World, r: int, person: str, account: Account): World =
+    world.goes(r, "reserved").holds(person, account)
 
   pure def neighbours(world: World, o: int): Set[str] = {
     val op = world.ops.get(o)
@@ -247,22 +250,24 @@ module issuance {
     else if (world.issuedOn(dayOf(job.at)).size() >= world.cap) remembered.refuses(r, "global_cap_reached")
     else remembered.reserved(r, person, {
       state: "reserved", place: world.ops.get(job.op).place, key: 0, since: job.at, day: dayOf(job.at), started: false,
-      holder: if (job.kind == "issue") r else 0,
-    }, false)
+      holder: if (job.kind == "issue") r else 0, beforeOperations: false,
+    })
   }
 
   pure def reservesDiscordAgain(world: World, r: int): World = {
-    val op = world.ops.get(world.runs.get(r).op)
+    val job = world.runs.get(r)
+    val op = world.ops.get(job.op)
     val account = world.accounts.get(op.person)
+    val reopened = { ...account, state: "reserved", holder: 0, day: dayOf(account.since) }
     if (account.state == "free" or account.place != op.place) {
-      if (world.neighbours(world.runs.get(r).op) != Set()) world.refuses(r, "installation_binding_mismatch")
+      if (world.neighbours(job.op) != Set()) world.refuses(r, "installation_binding_mismatch")
       else world.reservesDiscord(r)
     }
     else if (account.state == "active") world.refuses(r, "discord_lifetime_used")
     else if (account.key != 0) world.ends(r, "odd", "an account keeps the key of a settled attempt")
-    else world.reserved(r, op.person, {
-      ...account, state: "reserved", holder: 0, day: dayOf(account.since),
-    }, true)
+    else if (world.issuedOn(dayOf(job.at)).exclude(Set(op.person)).size() >= world.cap)
+      world.holds(op.person, reopened).refuses(r, "global_cap_reached")
+    else world.reserved(r, op.person, { ...reopened, since: job.at, day: dayOf(job.at) })
   }
 
   pure def reservesQq(world: World, r: int): World = {
@@ -271,13 +276,14 @@ module issuance {
     val account = world.accounts.get(op.person)
     val fresh = {
       state: "reserved", place: op.place, key: 0, since: job.at, day: dayOf(job.at), started: false, holder: r,
+      beforeOperations: false,
     }
-    if (account.state == "free") world.reserved(r, op.person, fresh, true)
+    if (account.state == "free") world.reserved(r, op.person, fresh)
     else if (account.state != "reserved") world.refuses(r, "qq_lifetime_used")
     else if (job.at - account.since < OFFER) world.refuses(r, "qq_already_issuing")
     else if (account.key != 0) world.holds(op.person, { ...account, state: "stuck" }).refuses(r, "qq_lifetime_used")
     else if (account.started) world.refuses(r, "qq_lifetime_used")
-    else world.reserved(r, op.person, fresh, true)
+    else world.reserved(r, op.person, fresh)
   }
 
   pure def reserves(world: World, r: int): World = {
@@ -294,10 +300,15 @@ module issuance {
     and { account.state == "reserved", account.holder == r, account.key == 0, account.started == started }
   }
 
-  pure def withdraws(world: World, r: int, started: bool): World = {
+  pure def withdraws(world: World, r: int, refused: bool): World = {
     val person = world.ops.get(world.runs.get(r).op).person
-    if (not(person.isDiscord()) and world.reservation(r, started)) world.holds(person, FREE) else world
+    if (and {
+      not(person.isDiscord()), world.reservation(r, false) or (refused and world.reservation(r, true)),
+    }) world.holds(person, FREE) else world
   }
+
+  pure def isSettled(op: Op, job: Run): bool =
+    op.attempt > job.attempt or (op.attempt == job.attempt and op.clean)
 
   pure def records(world: World, r: int, key: int): World = {
     val job = world.runs.get(r)
@@ -358,11 +369,7 @@ module issuance {
   pure def gaveUp(world: World, r: int, key: int): World = {
     val job = world.runs.get(r)
     val op = world.ops.get(job.op)
-    val left =
-      if (key != 0) world
-      else if (op.person.isDiscord()) if (op.state != "RETRY_READY") world.sticks(r) else world
-      else if (op.state == "RETRY_READY") world.withdraws(r, true)
-      else world
+    val left = if (key == 0 and op.state != "RETRY_READY") world.sticks(r) else world
     left.withdraws(r, false).ends(r, "refused", "internal_error")
   }
 
@@ -375,10 +382,9 @@ module issuance {
           { ...op, state: "FAILED", why: "terminal_provider_failure", touched: job.at }
         else op)
       if (job.kind == "resume") failed.tells(r)
-      else if (world.ops.get(job.op).person.isDiscord()) failed.ends(r, "refused", "internal_error")
       else failed.withdraws(r, true).ends(r, "refused", "internal_error")
     }
-    else if (job.kind == "resume") unknown.sticks(r).tells(r)
+    else if (job.kind == "resume") unknown.sticks(r).withdraws(r, false).tells(r)
     else if (unknown.ops.get(job.op).mayClean(job.attempt, job.at, false)) {
       val cleaning = unknown.cleans(r, job.op, "gives up")
       { ...cleaning, runs: cleaning.runs.setBy(r, was => { ...was, before: key }) }
@@ -399,9 +405,11 @@ module issuance {
   pure def sends(world: World, r: int): World = {
     val job = world.runs.get(r)
     val op = world.ops.get(job.op)
-    val full = world.issuedOn(dayOf(job.at)).exclude(Set(op.person)).size() >= world.cap
-    if (job.counts and full) world.withdraws(r, false).refuses(r, "global_cap_reached")
-    else if (not(op.person.isDiscord()) and not(world.reservation(r, false))) world.losesReservation(r)
+    val own = PEOPLE.filter(person => person == op.person and world.accounts.get(person).holder == r)
+    val full = world.issuedOn(dayOf(job.at)).exclude(own).size() >= world.cap
+    if (not(op.person.isDiscord()) and full) world.withdraws(r, false).refuses(r, "global_cap_reached")
+    else if (not(op.person.isDiscord()) and (op.isSettled(job) or not(world.reservation(r, false))))
+      world.losesReservation(r)
     else {
       val account = world.accounts.get(op.person)
       val begun =
@@ -419,8 +427,8 @@ module issuance {
 
   pure def receives(world: World, r: int): World = {
     val job = world.runs.get(r)
-    val made = world.makes(job.op, job.attempt)
-    val key = made.made
+    val made = if (job.key == 0) world.makes(job.op, job.attempt) else world
+    val key = if (job.key == 0) made.made else job.key
     val noted = made.edits(job.op, op =>
       if (op.attempt == job.attempt and op.sent) { ...op, sent: false, key: key } else op)
     val person = world.ops.get(job.op).person
@@ -493,13 +501,10 @@ module issuance {
 
   pure def sweepsOn(world: World, r: int): World = {
     val job = world.runs.get(r)
-    val due = job.queue.select(o => {
-      val op = world.ops.get(o)
-      op.mayClean(op.attempt, job.at, true)
-    })
+    val due = job.queue.select(entry => world.ops.get(entry.op).mayClean(entry.attempt, job.at, true))
     if (due.length() == 0) world.ends(r, "swept", "").releases(job)
     else {
-      val o = due.head()
+      val o = due.head().op
       { ...world, runs: world.runs.set(r, { ...job, queue: due.tail() }) }.cleans(r, o, "next")
     }
   }
@@ -558,7 +563,7 @@ module issuance {
     val op = world.ops.get(o)
     val at = world.now
     val opened = world.opens({
-      kind: "resume", op: o, at: at, step: "asked", attempt: op.attempt, before: 0, counts: false, key: 0, sent: false,
+      kind: "resume", op: o, at: at, step: "asked", attempt: op.attempt, before: 0, key: 0, sent: false,
       after: "", queue: [],
     })
     val stale = opened.edits(o, was =>
@@ -631,7 +636,7 @@ module issuance {
     val r = world.asked + 1
     val at = world.now
     val opened = world.opens({
-      kind: kind, op: 0, at: at, step: "asked", attempt: 0, before: 0, counts: false, key: 0, sent: false,
+      kind: kind, op: 0, at: at, step: "asked", attempt: 0, before: 0, key: 0, sent: false,
       after: "next", queue: [],
     })
     val aged = { ...opened, ops: opened.ops.keys().mapBy(o => {
@@ -647,21 +652,25 @@ module issuance {
     val queue = due.fold([], (sorted, o) =>
       sorted.select(other => aged.isBefore(other, o)).append(o)
         .concat(sorted.select(other => aged.isBefore(o, other))))
-    { ...aged, runs: aged.runs.setBy(r, job => { ...job, queue: queue }) }.sweepsOn(r)
+    { ...aged, runs: aged.runs.setBy(r, job => {
+      ...job, queue: queue.foldl([], (entries, o) => entries.append({ op: o, attempt: aged.ops.get(o).attempt })),
+    }) }.sweepsOn(r)
   }
 
-  pure def isOutside(job: Run): bool = Set("sending", "guarding", "cleaning").contains(job.step)
-
   pure def mayWait(world: World, seconds: int): bool =
-    world.runs.keys().forall(r => {
-      val job = world.runs.get(r)
-      job.isOutside() and world.now + seconds - job.at <= LONGEST_RUN
-    })
+    world.runs.keys().forall(r => world.now + seconds - world.runs.get(r).at <= LONGEST_RUN)
+
+  pure val OLD_DISCORD = { ...FREE, state: "reserved", place: "home", beforeOperations: true }
+  pure val OLD_QQ = { ...FREE, state: "reserved", since: START - OFFER + 10, beforeOperations: true }
 
   action init = {
     nondet most = Set(1, 2, 4).oneOf()
+    nondet left = Set(
+      Map(), Map("dana" -> OLD_DISCORD), Map("quinn" -> OLD_QQ), Map("quinn" -> { ...OLD_QQ, started: true })
+    ).oneOf()
     w' = {
-      now: 12 * HOUR, cap: most, ops: Map(), accounts: PEOPLE.mapBy(person => FREE), runs: Map(), asked: 0, order: 0,
+      now: START, cap: most, ops: Map(), runs: Map(), asked: 0, order: 0,
+      accounts: PEOPLE.mapBy(person => if (left.keys().contains(person)) left.get(person) else FREE),
       keys: Set(), made: 0, source: Map(), travels: Set(), told: Set(), acknowledged: Set(),
       said: { how: "none", what: "" }, swept: "",
     }
@@ -669,9 +678,9 @@ module issuance {
 
   action becomes(world: World): bool = w' = { ...world, swept: if (world.swept == w.swept) "" else world.swept }
 
-  action keyIsAsked = {
+  action asksFor(people: Set[str]): bool = {
     nondet o = OPS.oneOf()
-    nondet person = PEOPLE.oneOf()
+    nondet person = people.oneOf()
     nondet place = PLACES.oneOf()
     all {
       w.runs.keys().size() < 3,
@@ -680,6 +689,8 @@ module issuance {
       becomes(w.asks(o, person, place)),
     }
   }
+
+  action keyIsAsked = asksFor(PEOPLE)
 
   action runGoesOn = {
     nondet r = w.runs.keys().oneOf()
@@ -700,9 +711,20 @@ module issuance {
     all { w.runs.get(r).step == "sending", becomes(w.receives(r)) }
   }
 
+  action keyShows = {
+    nondet r = w.runs.keys().oneOf()
+    val job = w.runs.get(r)
+    val shown = w.makes(job.op, job.attempt)
+    all {
+      job.step == "sending",
+      job.key == 0,
+      becomes({ ...shown, runs: shown.runs.setBy(r, was => { ...was, key: shown.made }) }),
+    }
+  }
+
   action keyIsRejected = {
     nondet r = w.runs.keys().oneOf()
-    all { w.runs.get(r).step == "sending", becomes(w.isRejected(r)) }
+    all { w.runs.get(r).step == "sending", w.runs.get(r).key == 0, becomes(w.isRejected(r)) }
   }
 
   action keyReplyIsLost = {
@@ -711,6 +733,7 @@ module issuance {
     val job = w.runs.get(r)
     all {
       job.step == "sending",
+      job.key != 0 implies arrives == "never",
       becomes(
         (if (arrives == "now") w.makes(job.op, job.attempt)
          else if (arrives == "later") { ...w, travels: w.travels.union(Set({ op: job.op, attempt: job.attempt })) }
@@ -723,18 +746,22 @@ module issuance {
     becomes({ ...w, travels: w.travels.exclude(Set(request)) }.makes(request.op, request.attempt))
   }
 
-  action guardrailAnswers = {
+  action guardrailAnswers = guardrailSays(Set(true, false))
+
+  action guardrailSays(answers: Set[bool]): bool = {
     nondet r = w.runs.keys().oneOf()
-    nondet works = Set(true, true, false).oneOf()
+    nondet works = answers.oneOf()
     all {
       w.runs.get(r).step == "guarding",
       becomes(if (works) w.goes(r, "promising") else w.fails(r, w.runs.get(r).key, false)),
     }
   }
 
-  action cleanupAnswers = {
+  action cleanupAnswers = cleanupSays(Set(true, false))
+
+  action cleanupSays(answers: Set[bool]): bool = {
     nondet r = w.runs.keys().oneOf()
-    nondet works = Set(true, false).oneOf()
+    nondet works = answers.oneOf()
     all { w.runs.get(r).step == "cleaning", becomes(w.cleaned(r, works)) }
   }
 
@@ -747,7 +774,7 @@ module issuance {
       else if (job.step == "cleaning" and job.key != 0) { ...w, keys: w.keys.exclude(Set(job.key)) }
       else w
     all {
-      reached implies job.step == "sending" or (job.step == "cleaning" and job.key != 0),
+      reached implies or { job.step == "sending" and job.key == 0, job.step == "cleaning" and job.key != 0 },
       becomes(gone.ends(r, "died", "")),
     }
   }
@@ -757,6 +784,15 @@ module issuance {
     all { w.runs.keys().size() < 3, becomes(w.resumes(o)) }
   }
 
+  action appReturns = {
+    nondet seconds = Set(0, 10).oneOf()
+    all {
+      w.runs.keys().size() == 0,
+      if (w.ops.keys().size() == 0) becomes(w.asks(1, "dave", "work"))
+      else becomes({ ...w, now: w.now + seconds }.resumes(1)),
+    }
+  }
+
   action statusIsAsked = {
     nondet o = w.ops.keys().oneOf()
     becomes(w.isAsked(o))
@@ -764,7 +800,7 @@ module issuance {
 
   action keyIsAcknowledged = {
     nondet key = w.told.oneOf()
-    nondet halfway = Set(false, false, true).oneOf()
+    nondet halfway = Set(true, false).oneOf()
     all {
       halfway implies not(w.acknowledged.contains(key)),
       halfway implies w.acknowledges(key, true).acknowledged.contains(key),
@@ -778,9 +814,28 @@ module issuance {
     becomes(w.sweeps("cron")),
   }
 
-  action timePasses = {
-    nondet seconds = Set(10, STALE + 1, OFFER, OFFER + 1, CLAIM, AUTHORITY, RETRY).oneOf()
+  action timePasses = passes(Set(10, STALE + 1, OFFER, OFFER + 1, CLAIM, AUTHORITY, RETRY))
+
+  action passes(lengths: Set[int]): bool = {
+    nondet seconds = lengths.oneOf()
     all { w.mayWait(seconds), becomes({ ...w, now: w.now + seconds }.says("none", "")) }
+  }
+
+  action asksAtNight = {
+    val o = w.ops.keys().size() + 1
+    all {
+      w.cap == 1,
+      PEOPLE.forall(person => not(w.accounts.get(person).beforeOperations)),
+      o <= 2,
+      becomes({ ...w, now: DAY - OFFER }.asks(o, if (o == 1) "dana" else "dave", if (o == 1) "home" else "work")),
+    }
+  }
+
+  action dayTurns = all {
+    w.now < DAY,
+    w.runs.keys().size() == 0,
+    w.ops.keys().filter(o => w.ops.get(o).state == "RETRY_READY").size() == 2,
+    passes(Set(OFFER)),
   }
 
   action dayEnds = {
@@ -809,6 +864,24 @@ module issuance {
     timePasses, timePasses, dayEnds, dayEnds, keyIsAcknowledged,
   }
 
+  action slowStep = any {
+    asksFor(Set("dana", "quinn")), asksFor(Set("dana", "quinn")), runGoesOn, runGoesOn, runGoesOn, keyShows, keyIsMade,
+    guardrailAnswers, cleanupAnswers, runDies, resumeIsAsked, resumeIsAsked, keyReplyIsLost, cronRuns, cronRuns,
+    passes(Set(10, STALE + 1)), passes(Set(STALE + 1, OFFER)), keyIsAcknowledged, dayEnds,
+  }
+
+  action offeredStep = any {
+    asksFor(Set("dana", "quinn")), runGoesOn, runGoesOn, runGoesOn, keyIsMade, guardrailSays(Set(true)), keyIsAcknowledged,
+    keyIsAcknowledged, passes(Set(10, OFFER)), passes(Set(OFFER, OFFER + 1)), resumeIsAsked, cleanupAnswers, cronRuns,
+  }
+
+  action nightStep = any {
+    asksAtNight, dayTurns, all { w.now >= DAY, resumeIsAsked }, runGoesOn, runGoesOn, keyIsMade,
+    guardrailSays(Set(w.now >= DAY)), cleanupSays(Set(true)),
+  }
+
+  action lostStep = any { appReturns, runGoesOn, keyIsMade, guardrailSays(Set(true)), cleanupSays(Set(true)) }
+
   val keysOf = PEOPLE.mapBy(person => w.keys.filter(key => w.ops.get(w.source.get(key).op).person == person))
 
   val acknowledgedKeyStays = w.acknowledged.subseteq(w.keys)
@@ -826,8 +899,16 @@ module issuance {
     keysOf.get(person) == Set(),
     w.ops.keys().forall(o => w.ops.get(o).person == person implies not(w.ops.get(o).isUnsettled() and w.ops.get(o).sent)),
   })
+  val isLocked = PEOPLE.mapBy(person => {
+    val account = w.accounts.get(person)
+    or {
+      account.state == "delivering",
+      account.state == "stuck",
+      account.state == "reserved" and (person.isDiscord() or account.started),
+    }
+  })
   val lockedForAReason = w.swept == "midnight" implies PEOPLE.forall(person =>
-    Set("reserved", "delivering", "stuck").contains(w.accounts.get(person).state) implies w.ops.keys().exists(o => {
+    isLocked.get(person) implies w.accounts.get(person).beforeOperations or w.ops.keys().exists(o => {
       val op = w.ops.get(o)
       op.person == person and (op.state != "FAILED" or op.isUnsettled())
     }))

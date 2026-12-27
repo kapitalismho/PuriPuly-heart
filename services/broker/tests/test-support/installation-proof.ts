@@ -80,16 +80,6 @@ export async function signCanonicalVerifyRequest(
   };
 }
 
-export async function signNonCanonicalVerifyRequest(
-  privateKey: CryptoKey,
-  input: SignedVerifyRequestInput,
-): Promise<SignedVerifyRequestInput & { signature: string }> {
-  return {
-    ...input,
-    signature: await signPayload(privateKey, 'POST', '/v1/trial/challenge/verify', nonCanonicalVerifyPayload(input)),
-  };
-}
-
 export async function signCanonicalStatusRequest(
   privateKey: CryptoKey,
   input: SignedStatusRequestInput,
@@ -97,16 +87,6 @@ export async function signCanonicalStatusRequest(
   return {
     ...input,
     signature: await signPayload(privateKey, 'GET', '/v1/trial/status', canonicalStatusPayload(input)),
-  };
-}
-
-export async function signNonCanonicalStatusRequest(
-  privateKey: CryptoKey,
-  input: SignedStatusRequestInput,
-): Promise<SignedStatusRequestInput & { signature: string }> {
-  return {
-    ...input,
-    signature: await signPayload(privateKey, 'GET', '/v1/trial/status', nonCanonicalStatusPayload(input)),
   };
 }
 
@@ -141,16 +121,6 @@ export async function signCanonicalDiscordIssueRequest(
   };
 }
 
-export async function signNonCanonicalIssueRequest(
-  privateKey: CryptoKey,
-  input: SignedIssueRequestInput,
-): Promise<SignedIssueRequestInput & { signature: string }> {
-  return {
-    ...input,
-    signature: await signPayload(privateKey, 'POST', '/v1/providers/openrouter/issue', nonCanonicalIssuePayload(input)),
-  };
-}
-
 function canonicalVerifyPayload(input: SignedVerifyRequestInput): string {
   return [
     input.installation_id,
@@ -163,24 +133,8 @@ function canonicalVerifyPayload(input: SignedVerifyRequestInput): string {
   ].join('\n');
 }
 
-function nonCanonicalVerifyPayload(input: SignedVerifyRequestInput): string {
-  return [
-    input.challenge,
-    input.installation_id,
-    input.device_public_key,
-    input.challenge_expires_at,
-    input.hardware_hash,
-    input.app_version,
-    input.signed_at,
-  ].join('\n');
-}
-
 function canonicalStatusPayload(input: SignedStatusRequestInput): string {
   return [input.installation_id, input.timestamp].join('\n');
-}
-
-function nonCanonicalStatusPayload(input: SignedStatusRequestInput): string {
-  return [input.timestamp, input.installation_id].join('\n');
 }
 
 function canonicalIssuePayload(input: SignedIssueRequestInput): string {
@@ -188,19 +142,6 @@ function canonicalIssuePayload(input: SignedIssueRequestInput): string {
     input.installation_id,
     input.device_public_key,
     input.release_token,
-    input.hardware_hash,
-    input.reason,
-    String(input.budget_usd),
-    input.model,
-    input.signed_at,
-  ].join('\n');
-}
-
-function nonCanonicalIssuePayload(input: SignedIssueRequestInput): string {
-  return [
-    input.release_token,
-    input.installation_id,
-    input.device_public_key,
     input.hardware_hash,
     input.reason,
     String(input.budget_usd),

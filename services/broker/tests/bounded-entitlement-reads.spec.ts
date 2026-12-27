@@ -29,11 +29,8 @@ const TRIAL_HARDWARE = {
 
 const CAP_READS: Array<[string, (db: D1Database) => Promise<unknown>]> = [
   ['daily cap', (db) => getManagedDailyIssuanceCapState(db, NOW)],
-  ['daily cap without the current Discord installation', (db) => getManagedDailyIssuanceCapState(db, NOW, {
-    excludeCurrent: { issueSource: 'discord', subjectRef: OWNER.installationId, issueRef: 'operation' },
-  })],
   ['daily cap without the current QQ reservation', (db) => getManagedDailyIssuanceCapState(db, NOW, {
-    excludeCurrent: { issueSource: 'qq', subjectRef: 'ph-qq-subject-v1_new', issueRef: 'issue-new' },
+    exclude: { source: 'qq', subjectRef: 'ph-qq-subject-v1_new', issueRef: 'issue-new' },
   })],
   ['daily cap inside a reservation', (db) => runOnEntitlements(db, [
     db.prepare(`SELECT 1 WHERE ${COUNTED_IN_WINDOW} < 500`).bind(TODAY.startIso, TODAY.endIso),
@@ -218,14 +215,13 @@ describe('bounded entitlement reads', () => {
          VALUES (?, 'issuing', ?, 0.07, ?, ?, ?)`,
       ).run(`ph-qq-subject-v1_${name}`, `issue-${name}`, reservedAt, reservedAt, reservedAt);
     }
-    const count = async (excludeCurrent?: { issueSource: 'discord' | 'qq'; subjectRef: string; issueRef: string }) =>
-      (await getManagedDailyIssuanceCapState(env.BROKER_DB, NOW, { excludeCurrent })).count;
+    const count = async (issueRef?: string) => (await getManagedDailyIssuanceCapState(env.BROKER_DB, NOW, {
+      exclude: issueRef ? { source: 'qq', subjectRef: 'ph-qq-subject-v1_in', issueRef } : undefined,
+    })).count;
 
     expect(await count()).toBe(4);
-    expect(await count({ issueSource: 'discord', subjectRef: 'reserved', issueRef: 'operation' })).toBe(3);
-    expect(await count({ issueSource: 'discord', subjectRef: 'issued-before', issueRef: 'operation' })).toBe(4);
-    expect(await count({ issueSource: 'qq', subjectRef: 'ph-qq-subject-v1_in', issueRef: 'issue-in' })).toBe(3);
-    expect(await count({ issueSource: 'qq', subjectRef: 'ph-qq-subject-v1_in', issueRef: 'issue-older' })).toBe(4);
+    expect(await count('issue-in')).toBe(3);
+    expect(await count('issue-older')).toBe(4);
   });
 
   it.each([

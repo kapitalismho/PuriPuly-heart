@@ -23,12 +23,13 @@ export const bash = process.platform === 'win32'
   : 'bash';
 
 type WorkflowStep = { name: string; condition?: string; script: string; directory: 'broker' | 'root' };
+type DeployWorkflow = { jobs: Record<string, { steps: Array<{ name: string; env?: Record<string, string> }> }> };
 
 function workflowSteps(source: string): WorkflowStep[] {
   const steps: WorkflowStep[] = [];
   for (const block of source.split(/(?=^      - name: )/mu).slice(1)) {
     const name = block.match(/^      - name: (.+)/u)![1];
-    if (block.includes('\n        uses:') || ['Install workspace dependencies', 'Check production key issuance'].includes(name)) continue;
+    if (block.includes('\n        uses:') || name === 'Install workspace dependencies') continue;
     const condition = block.match(/^        if: (.+)$/mu)?.[1];
     if (condition && condition !== 'inputs.apply_migrations') throw new Error(`Unsupported workflow condition: ${condition}`);
     const match = block.match(/^        run: (.*)\n?/mu);
@@ -44,6 +45,9 @@ function workflowSteps(source: string): WorkflowStep[] {
 }
 
 const steps = workflowSteps(workflow);
+const { jobs } = parse(workflow) as DeployWorkflow;
+const stepEnvironments = Object.fromEntries(Object.values(jobs)[0]!.steps.map(({ name, env }) => [name, env ?? {}]));
+const stepVariables = Object.values(stepEnvironments).flatMap(Object.keys);
 export const pendingMigrations = BROKER_MIGRATION_FILENAMES.filter((name) => name >= '0034_');
 const brokerMigrationSql = new Map(
   BROKER_MIGRATION_FILENAMES.map((name) => [name, readFileSync(join(brokerRoot, 'migrations', name), 'utf8')] as const),
@@ -57,6 +61,14 @@ const staticScenarioFiles = [
   { path: 'services/broker/scripts/render-production-wrangler-config.mjs', contents: readFileSync(join(brokerRoot, 'scripts/render-production-wrangler-config.mjs'), 'utf8') },
   { path: 'services/worker-deployment.mjs', contents: readFileSync(join(brokerRoot, '../worker-deployment.mjs'), 'utf8') },
   { path: 'services/broker/wrangler.jsonc', contents: readFileSync(join(brokerRoot, 'wrangler.jsonc'), 'utf8') },
+  {
+    path: 'services/broker/scripts/check-issuance.ts',
+    contents: `import { appendFileSync, readFileSync } from 'node:fs';
+const { QQ_AUTH_HMAC_PSK: secret, SCENARIO_ROOT: root, WRANGLER_OUTPUT_FILE_PATH: output } = process.env;
+const { version_id: version } = JSON.parse(readFileSync(output, 'utf8'));
+appendFileSync(root + '/events.jsonl', JSON.stringify({ event: 'check', version, secret }) + '\\n');
+`,
+  },
   ...BROKER_MIGRATION_FILENAMES.map((name) => ({
     path: `services/broker/migrations/${name}`,
     contents: brokerMigrationSql.get(name)!,
@@ -263,9 +275,15 @@ export async function runDeployWorkflow(scenario: DeployScenario, responses: Par
       const scriptPath = join(scenario.root, 'step.sh');
       writeFileSync(scriptPath, step.script);
       executed.push(step.name);
+      const stepEnv = { ...env };
+      const declared = stepEnvironments[step.name]!;
+      for (const name of stepVariables) if (!(name in declared)) delete stepEnv[name];
+      for (const [name, value] of Object.entries(declared)) {
+        if (value.includes('runner.temp')) stepEnv[name] = value.replace('${{ runner.temp }}', shellPath(scenario.root));
+      }
       const child = spawn(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', shellPath(scriptPath)], {
         cwd: step.directory === 'broker' ? scenario.broker : scenario.root,
-        env,
+        env: stepEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       child.stdout.on('data', (data) => { stdout += String(data); });
@@ -367,6 +385,7 @@ if (args[2] === 'types') {
   const db = new DatabaseSync(databasePath, { readOnly: true });
   try { assert(db.prepare(\"SELECT name FROM pragma_table_info('managed_operation_attempts') WHERE name = 'cleanup_token'\").get()); }
   finally { db.close(); }
+  assert.deepEqual(config.version_metadata, { binding: 'CF_VERSION_METADATA' });
   event({ event: 'deploy' });
   if (process.env.MODE === 'deploy-failure') process.exit(41);
   const path = join(root, 'worker.json');
@@ -374,5 +393,6 @@ if (args[2] === 'types') {
   worker.vars = { ...(args.includes('--keep-vars') ? worker.vars : {}), ...config.vars };
   worker.deployments++;
   writeFileSync(path, JSON.stringify(worker));
+  writeFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.stringify({ type: 'deploy', version_id: 'deployed-version' }) + '\\n');
 } else forbidden();
 `;

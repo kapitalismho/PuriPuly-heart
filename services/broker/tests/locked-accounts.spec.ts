@@ -34,9 +34,9 @@ function lock(world: OpenRouterWorld, person: Person) {
     person === 'tracked' ? null : RESERVED, RESERVED, RESERVED);
   if (person === 'untracked') {
     world.db.prepare(
-      `INSERT INTO discord_oauth_sessions (state_hash, installation_id, device_public_key, redirect_uri, issue_nonce_hash, fingerprint_salt_version, status, created_at, expires_at)
-       VALUES ('untracked-session', ?, 'untracked-device', ?, 'nonce', 7, 'failed', ?, ?)`,
-    ).run(installationId, REDIRECT, RESERVED, RESERVED);
+      `INSERT INTO discord_oauth_sessions (state_hash, installation_id, device_public_key, redirect_uri, issue_nonce_hash, fingerprint_salt_version, discord_user_ref, status, created_at, expires_at)
+       VALUES ('untracked-session', ?, 'untracked-device', ?, 'nonce', 7, ?, 'failed', ?, ?)`,
+    ).run(installationId, REDIRECT, subjectRef, RESERVED, RESERVED);
     return;
   }
   world.db.prepare(
@@ -186,8 +186,14 @@ describe('locked Discord accounts', () => {
       world.db.exec(`UPDATE managed_entitlements SET managed_credential_ref = 'hidden' WHERE source = 'discord'`);
       world.answer = (_method, path) => path === '/keys/hidden' ? Response.json({ data: { hash: 'hidden' } }) : undefined;
     }],
-    ['the installation is unknown', 'key_name_unknown', (world) => {
-      world.db.exec(`UPDATE managed_entitlements SET installation_id = NULL, budget_usd = NULL WHERE source = 'discord'`);
+    ['a delivery is recorded', 'delivery_recorded', (world) => {
+      world.db.prepare(
+        `INSERT INTO managed_key_deliveries (delivery_id, issue_source, subject_ref, managed_credential_ref, ack_token_hash, status, created_at, expires_at, acknowledged_at)
+         VALUES ('delivery', 'discord', ?, 'delivered-key', 'ph-delivery-ack-token-v1_' || printf('%064d', 0), 'acknowledged', ?, ?, ?)`,
+      ).run(subject(world, 'untracked'), RESERVED, RESERVED, RESERVED);
+    }],
+    ['the session of its reservation is lost', 'key_name_unknown', (world) => {
+      world.db.exec('DELETE FROM discord_oauth_sessions');
     }],
   ])('keeps an account locked when %s', async (_case, reason, change) => {
     const world = setUp(['untracked']);
@@ -202,6 +208,87 @@ describe('locked Discord accounts', () => {
     expect((await run(world, 'release', digest)).result).toEqual({ left_locked: 1 });
     expect(dumpTables(world.db, PRIVATE_TABLES)).toEqual(before);
     expect([...world.keys.keys()]).toEqual(upstream);
+  });
+
+  it.each([['', false], [' and the person was refused again', true]])(
+    'keeps an account locked when its installation is lost%s', async (_case, triedAgain) => {
+      const world = setUp(['untracked']);
+      world.addKey({ hash: 'lost-key', name: 'puripuly-heart:lost-installation:lost-session', usage: 0.02 });
+      world.db.exec(`UPDATE managed_entitlements SET installation_id = NULL, budget_usd = NULL WHERE source = 'discord';
+        DELETE FROM discord_oauth_sessions`);
+      if (triedAgain) {
+        expect(await signIn(world, 'untracked')).toMatchObject({ code: expect.any(String) });
+        await world.cron();
+        expect(world.db.prepare('SELECT state FROM managed_operations').all()).toEqual([{ state: 'FAILED' }]);
+      }
+
+      const { digest, result } = await run(world, 'inspect');
+      expect(result).toMatchObject({ undetermined: 1, reasons: { key_name_unknown: 1 } });
+      expect((await run(world, 'release', digest)).result).toEqual({ left_locked: 1 });
+      expect(world.db.prepare(`SELECT 1 FROM managed_entitlements WHERE source = 'discord'`).all()).toHaveLength(1);
+    },
+  );
+
+  it.each<[string, Person, string]>([
+    ['a later attempt', 'tracked', 'puripuly-heart:mop:discord:tracked:a2'],
+    ['its installation before tracking', 'tracked', 'puripuly-heart:tracked-installation:some-session'],
+    ['an earlier installation of the same person', 'untracked', 'puripuly-heart:earlier-installation:earlier-session'],
+  ])('finds a used key named after %s', async (_case, person, name) => {
+    const world = setUp([person]);
+    world.addKey({ hash: 'used-key', name, usage: 0.02 });
+    world.db.prepare(
+      `INSERT INTO discord_oauth_sessions (state_hash, installation_id, device_public_key, redirect_uri, issue_nonce_hash, fingerprint_salt_version, discord_user_ref, status, created_at, expires_at)
+       VALUES ('earlier-session', 'earlier-installation', 'earlier-device', ?, 'nonce', 7, ?, 'failed', '2026-08-01T00:00:00.000Z', '2026-08-01T00:10:00.000Z')`,
+    ).run(REDIRECT, subject(world, person));
+
+    await run(world, 'inspect');
+    expect(verdicts(world)).toEqual({ [person]: ['used', null, null] });
+  });
+
+  it.each<[string, Person, string]>([
+    ['reserved', 'untracked', 'UPDATE managed_entitlements SET reserved_at = ?'],
+    ['tried', 'tracked', 'UPDATE managed_operations SET created_at = ?'],
+  ])('skips an account that was %s less than 24 hours ago', async (_case, person, change) => {
+    const world = setUp([person]);
+    world.db.prepare(change).run(new Date(Date.parse(NOW) - 23 * 60 * 60_000).toISOString());
+
+    expect((await run(world, 'inspect')).result).toMatchObject({ accounts: 0, skipped_recent: 1 });
+  });
+
+  it('refuses a plan that was edited after the inspection', async () => {
+    const world = setUp(['untracked']);
+    world.db.exec('DELETE FROM discord_oauth_sessions');
+    const { digest } = await run(world, 'inspect');
+    world.db.exec(`UPDATE locked_accounts SET verdict = 'no_key', reason = NULL`);
+
+    expect((await run(world, 'release', digest)).result).toEqual({ refused: 'digest_mismatch' });
+  });
+
+  it.each<[string, boolean, (world: OpenRouterWorld) => void]>([
+    ['used_since_inspection', true, (world) => { world.keys.get('untracked-key')!.usage = 0.01; }],
+    ['delete_unconfirmed', true, (world) => {
+      world.answer = (method) => {
+        if (method !== 'DELETE') return undefined;
+        world.keys.get('untracked-key')!.name = 'hidden from the search';
+        return Response.json({ deleted: true });
+      };
+    }],
+    ['key_still_listed', false, (world) => { world.addKey({ hash: 'untracked-key', name: keyName('untracked') }); }],
+    ['changed', false, (world) => {
+      world.answer = (_method, path) => {
+        if (path.startsWith('/keys?')) world.db.exec(`UPDATE managed_entitlements SET issue_ref = 'changed' WHERE source = 'discord'`);
+        return undefined;
+      };
+    }],
+  ])('keeps the account locked when the release finds %s', async (outcome, withKey, change) => {
+    const world = setUp(['untracked']);
+    if (withKey) world.addKey({ hash: 'untracked-key', name: keyName('untracked') });
+    const { digest } = await run(world, 'inspect');
+    change(world);
+
+    expect((await run(world, 'release', digest)).result).toEqual({ [outcome]: 1, left_locked: 1 });
+    expect(world.db.prepare(`SELECT 1 FROM managed_entitlements WHERE source = 'discord'`).all()).toHaveLength(1);
+    expect(world.requests.some((request) => request.startsWith('PATCH'))).toBe(outcome === 'delete_unconfirmed');
   });
 
   it('ignores a key that belongs to another account on the same installation', async () => {

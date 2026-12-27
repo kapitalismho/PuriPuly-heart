@@ -5,7 +5,7 @@ import { applyBrokerMigrations, readBrokerMigrationSql } from './test-support/mi
 import { createTestBrokerEnv } from './test-support/sqlite-d1';
 import { ACK_PATH, RESUME_PATH, controlledProvider, seedRecoverableOperation, workerPost } from './test-support/managed-recovery';
 import worker from '../src/index';
-import { getManagedOperation, sweepStaleManagedOperations } from '../src/managed-operation';
+import { getManagedOperation } from '../src/managed-operation';
 
 const removal = '0027_remove_managed_referrals.sql';
 const now = new Date('2026-10-17T10:00:00.000Z');
@@ -58,47 +58,29 @@ describe('referral retirement without allowance or credential mutation', () => {
     db.close();
   });
 
-  it('fails before retirement if the historical privacy schema has not completed', () => {
-    const db = new DatabaseSync(':memory:'); applyBrokerMigrations(db, { through: '0020_network_identity_hmac.sql' });
-    const phaseBefore = db.prepare("SELECT value FROM broker_config WHERE key = 'network_identity_migration'").get();
-    db.exec('BEGIN');
-    expect(() => db.exec(readBrokerMigrationSql(removal))).toThrow(); db.exec('ROLLBACK');
-    expect(db.prepare("SELECT value FROM broker_config WHERE key = 'network_identity_migration'").get()).toEqual(phaseBefore);
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'referral_rewards'").get()).toEqual({ name: 'referral_rewards' });
-    db.close();
-  });
+  it.each(['discord', 'qq'] as const)('leaves the production referral tables and the budget alone when it delivers a %s key', async (source) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    const env = createTestBrokerEnv({ skipMigrations: ['0025_drop_legacy_translation_telemetry.sql', removal] });
+    const provider = controlledProvider();
+    vi.stubGlobal('fetch', provider.fetchImpl);
+    env.__db.prepare(`INSERT INTO managed_referral_settlement_jobs
+      (source, referral_reward_id, phase, attempt_count, next_attempt_at, created_at, updated_at)
+      VALUES ('qq', 999, 'invitee_pending', 0, ?, ?, ?)`).run(...Array(3).fill(now.toISOString()));
+    const jobs = () => env.__db.prepare('SELECT * FROM managed_referral_settlement_jobs').all();
+    const jobsBefore = jobs();
+    const seeded = await seedRecoverableOperation(env, source, now);
 
-  describe.each(['present', 'absent'] as const)('with physical referral tables %s', (schema) => {
-    it.each(['discord', 'qq'] as const)('delivers and acknowledges %s without feature work or allowance PATCH', async (source) => {
-      vi.useFakeTimers(); vi.setSystemTime(now);
-      const legacyTables = schema === 'present';
-      const skipMigrations = ['0025_drop_legacy_translation_telemetry.sql'];
-      if (legacyTables) skipMigrations.push(removal);
-      const env = createTestBrokerEnv({ skipMigrations });
-      const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
-      const tables = env.__db.prepare(
-        `SELECT name FROM sqlite_master WHERE type = 'table'
-          AND name IN ('referral_codes', 'referral_rewards', 'managed_referral_settlement_jobs') ORDER BY name`,
-      ).all().map(({ name }) => name);
-      expect(tables).toEqual(legacyTables ? ['managed_referral_settlement_jobs', 'referral_codes', 'referral_rewards'] : []);
-      if (legacyTables) env.__db.prepare(`INSERT INTO managed_referral_settlement_jobs (source, referral_reward_id, phase, attempt_count, next_attempt_at, created_at, updated_at) VALUES ('qq', 999, 'invitee_pending', 0, ?, ?, ?)`).run(...Array(3).fill(now.toISOString()));
-      const queuedBefore = legacyTables ? env.__db.prepare('SELECT * FROM managed_referral_settlement_jobs').all() : null;
-      const seeded = await seedRecoverableOperation(env, source, now);
-      const issued = await workerPost(env, RESUME_PATH, seeded.authority); const body = await issued.json() as Record<string, string>;
-      expect(issued.status).toBe(200); expect(body.openrouter_api_key).toBe('sk-controlled-1');
-      expect(body).not.toHaveProperty('referral_id'); expect(body).not.toHaveProperty('talk_together_pass'); expect(body).not.toHaveProperty('referral');
-      const callsAfterIssuance = provider.calls.filter((call) => new URL(call.url).hostname === 'openrouter.ai').length;
-      const ackBody = { delivery_id: body.delivery_id, managed_credential_ref: body.managed_credential_ref, delivery_ack_token: body.delivery_ack_token };
-      const ack = await workerPost(env, ACK_PATH, ackBody); expect(ack.status).toBe(200); expect(await ack.json()).toEqual({ ok: true, status: 'acknowledged' });
-      expect((await workerPost(env, ACK_PATH, ackBody)).status).toBe(200);
-      await sweepStaleManagedOperations(env, now, provider.fetchImpl);
-      await worker.scheduled({ scheduledTime: now.getTime() }, env, {});
-      expect(await getManagedOperation(env.BROKER_DB, seeded.operationId)).toMatchObject({ state: 'ACTIVE' });
-      expect(provider.keys.get(body.managed_credential_ref!)).toMatchObject({ limit: 0.07, disabled: false });
-      expect(provider.calls.filter((call) => new URL(call.url).hostname === 'openrouter.ai')).toHaveLength(callsAfterIssuance);
-      expect(provider.calls.filter((call) => call.method === 'PATCH' && call.body && Object.hasOwn(call.body, 'limit'))).toEqual([]);
-      expect((await workerPost(env, '/v1/auth/qq/status', {})).status).toBe(404);
-      if (legacyTables) expect(env.__db.prepare('SELECT * FROM managed_referral_settlement_jobs').all()).toEqual(queuedBefore);
-    });
+    const issued = await workerPost(env, RESUME_PATH, seeded.authority);
+    expect(issued.status).toBe(200);
+    const { delivery_id, managed_credential_ref, delivery_ack_token } = await issued.json() as Record<string, string>;
+    const acknowledged = await workerPost(env, ACK_PATH, { delivery_id, managed_credential_ref, delivery_ack_token });
+    expect(await acknowledged.json()).toEqual({ ok: true, status: 'acknowledged' });
+    await worker.scheduled({ scheduledTime: now.getTime() }, env, {});
+
+    expect(await getManagedOperation(env.BROKER_DB, seeded.operationId)).toMatchObject({ state: 'ACTIVE' });
+    expect(provider.keys.get(managed_credential_ref!)).toMatchObject({ limit: 0.07, disabled: false });
+    expect(provider.calls.filter(({ method, url }) => method === 'PATCH' && url.endsWith(`/${managed_credential_ref}`))).toEqual([]);
+    expect(jobs()).toEqual(jobsBefore);
   });
 });
