@@ -920,7 +920,7 @@ impl PresentationRuntime {
             } else if blocks.is_empty() {
                 renderer.render_empty_frame()
             } else {
-                renderer.render_blocks_with_debug_overlay(blocks.as_ref().clone(), None)
+                renderer.render_blocks(blocks.as_ref().clone())
             };
             let cpu_render_us = duration_us(render_started.elapsed());
             if recompose {

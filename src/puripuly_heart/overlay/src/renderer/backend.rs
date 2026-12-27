@@ -91,8 +91,8 @@ use super::types::{
     SPEAKER_DIVIDER_FILL_COLOR, TEXT_OUTLINE_COLOR,
 };
 use super::types::{
-    BlockBounds, CaptionDebugOverlay, CaptionFitScales, CaptionLayoutResult, CaptionPresentation,
-    CaptionRenderError, DamageBand, RenderDiagnostics, ResolvedFrameLayout, StyleBucketSourceCount,
+    BlockBounds, CaptionFitScales, CaptionLayoutResult, CaptionPresentation, CaptionRenderError,
+    DamageBand, RenderDiagnostics, ResolvedFrameLayout, StyleBucketSourceCount,
     TextStyleDescriptor,
 };
 use crate::openvr::OpenVrOutputAdapter;
@@ -139,8 +139,6 @@ async fn resolve_bounded_gpu_readiness(
     }
 }
 
-#[cfg(windows)]
-const DEBUG_OVERLAY_DAMAGE_BOTTOM_PX: f32 = 112.0;
 const DAMAGE_BAND_SAFETY_MARGIN_PX: f32 = 32.0;
 #[cfg(windows)]
 const CJK_WARMUP_SAMPLES: [(&str, &str); 4] = [
@@ -288,7 +286,7 @@ impl CaptionRenderer {
     ) -> Result<ScrollSource, CaptionRenderError> {
         let generation = self.scroll_generation.get() + 1;
         self.scroll_generation.set(generation);
-        let FrameData::Direct(info) = self.render_column(blocks, None, Some(geometry))?.data else {
+        let FrameData::Direct(info) = self.render_column(blocks, Some(geometry))?.data else {
             unreachable!()
         };
         let source = ScrollSource {
@@ -367,35 +365,19 @@ impl CaptionRenderer {
     }
 
     pub fn render_empty_frame(&self) -> Result<RenderedFrame, CaptionRenderError> {
-        self.render_empty_frame_with_debug_overlay(None)
-    }
-
-    pub fn render_empty_frame_with_debug_overlay(
-        &self,
-        debug_overlay: Option<CaptionDebugOverlay>,
-    ) -> Result<RenderedFrame, CaptionRenderError> {
-        self.render_blocks_with_debug_overlay(Vec::new(), debug_overlay)
+        self.render_blocks(Vec::new())
     }
 
     pub fn render_blocks(
         &self,
         blocks: Vec<super::types::CaptionBlock>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
-        self.render_blocks_with_debug_overlay(blocks, None)
-    }
-
-    pub fn render_blocks_with_debug_overlay(
-        &self,
-        blocks: Vec<super::types::CaptionBlock>,
-        debug_overlay: Option<CaptionDebugOverlay>,
-    ) -> Result<RenderedFrame, CaptionRenderError> {
-        self.render_column(blocks, debug_overlay, None)
+        self.render_column(blocks, None)
     }
 
     fn render_column(
         &self,
         mut blocks: Vec<super::types::CaptionBlock>,
-        debug_overlay: Option<CaptionDebugOverlay>,
         column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         let presentation = self.presentation.borrow().clone();
@@ -427,15 +409,9 @@ impl CaptionRenderer {
             }
             block.fit_scales = Some(scales);
         }
-        self.backend.borrow_mut().render(
-            &self.policy,
-            &presentation,
-            blocks,
-            width,
-            height,
-            debug_overlay,
-            column,
-        )
+        self.backend
+            .borrow_mut()
+            .render(&self.policy, &presentation, blocks, width, height, column)
     }
 
     fn with_policy(
@@ -718,7 +694,6 @@ struct FrameInfo {
     ink: (i32, i32),
     column_source_top: Option<u32>,
     turn_ink: [Option<(i32, i32)>; 2],
-    debug_overlay: Option<CaptionDebugOverlay>,
 }
 
 impl ScrollSource {
@@ -755,12 +730,6 @@ impl ScrollSource {
     pub fn diagnostics(&self) -> &RenderDiagnostics {
         &self.info.diagnostics
     }
-    pub fn debug_overlay_label(&self) -> Option<&str> {
-        self.info
-            .debug_overlay
-            .as_ref()
-            .map(CaptionDebugOverlay::label)
-    }
 }
 
 impl RenderedFrame {
@@ -796,12 +765,6 @@ impl RenderedFrame {
     }
     pub fn layout(&self) -> &CaptionLayoutResult {
         &self.info().layout
-    }
-    pub fn debug_overlay_label(&self) -> Option<&str> {
-        self.info()
-            .debug_overlay
-            .as_ref()
-            .map(CaptionDebugOverlay::label)
     }
     pub fn pose_serial(&self) -> Option<u64> {
         self.output.map(|(_, serial)| serial)
@@ -925,25 +888,18 @@ impl RenderBackend {
         blocks: Vec<super::types::CaptionBlock>,
         width: u32,
         height: u32,
-        debug_overlay: Option<CaptionDebugOverlay>,
         column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         match self {
             #[cfg(windows)]
-            Self::Windows(renderer) => renderer.render(
-                policy,
-                presentation,
-                blocks,
-                width,
-                height,
-                debug_overlay,
-                column,
-            ),
+            Self::Windows(renderer) => {
+                renderer.render(policy, presentation, blocks, width, height, column)
+            }
             Self::Test(renderer) => {
                 let _ = presentation;
                 let layout =
                     policy.resolve_blocks_for_presentation(blocks, width, height, presentation);
-                renderer.render(layout, debug_overlay)
+                renderer.render(layout)
             }
         }
     }
@@ -993,18 +949,9 @@ struct TestCaptionRenderer {
 }
 
 impl TestCaptionRenderer {
-    fn render(
-        &mut self,
-        layout: ResolvedFrameLayout,
-        debug_overlay: Option<CaptionDebugOverlay>,
-    ) -> Result<RenderedFrame, CaptionRenderError> {
+    fn render(&mut self, layout: ResolvedFrameLayout) -> Result<RenderedFrame, CaptionRenderError> {
         let layout = prepare_layout_for_render(&mut self.previous_layout, layout);
         let fully_transparent = !resolved_layout_has_drawable_text(&layout);
-        let debug_overlay = if fully_transparent {
-            None
-        } else {
-            debug_overlay
-        };
         let public_layout: CaptionLayoutResult = layout.clone().into();
         let mut diagnostics = RenderDiagnostics::default();
         diagnostics.style_bucket_source_counts = style_bucket_source_counts(&layout);
@@ -1024,7 +971,6 @@ impl TestCaptionRenderer {
                 required_ink_rows: 0,
                 canonical_exception: false,
                 turn_ink: [None, None],
-                debug_overlay,
             }),
         })
     }
@@ -1052,7 +998,6 @@ struct WindowsCaptionRenderer {
     viewport: scroll_viewport::Viewport,
     caches: WindowsRendererCaches,
     previous_layout: Option<ResolvedFrameLayout>,
-    previous_debug_overlay_visible: bool,
     frame_text_format_cache_hits: u32,
     frame_text_format_cache_misses: u32,
     font_warmup_attempts: u32,
@@ -1167,7 +1112,6 @@ impl WindowsCaptionRenderer {
             viewport: Default::default(),
             caches: WindowsRendererCaches::default(),
             previous_layout: None,
-            previous_debug_overlay_visible: false,
             frame_text_format_cache_hits: 0,
             frame_text_format_cache_misses: 0,
             font_warmup_attempts: 0,
@@ -1597,44 +1541,6 @@ impl WindowsCaptionRenderer {
         Ok(cached)
     }
 
-    fn build_debug_overlay_visual(
-        &mut self,
-        policy: &CaptionLayoutPolicy,
-        overlay: &CaptionDebugOverlay,
-    ) -> Result<ID2D1CommandList, CaptionRenderError> {
-        let label = overlay.label();
-        let font_size_px = 34.0;
-        let content_width_px = DEFAULT_SURFACE_WIDTH_PX as f32 - 96.0;
-        let line_height_px = 44.0;
-
-        let text_layout = self.create_text_layout(
-            policy,
-            label,
-            font_size_px,
-            content_width_px,
-            line_height_px,
-        )?;
-
-        unsafe {
-            self.cache_self_text_brush.SetOpacity(0.72);
-            self.cache_outline_brush.SetOpacity(0.85);
-        }
-
-        let visual = render_text_layout_to_command_list(
-            &self.d2d_context,
-            &self.d2d_factory,
-            &text_layout,
-            &self.cache_self_text_brush,
-            &self.cache_outline_brush,
-            outline_stroke_width_px(),
-        );
-        unsafe {
-            self.cache_self_text_brush.SetOpacity(1.0);
-            self.cache_outline_brush.SetOpacity(1.0);
-        }
-        visual
-    }
-
     fn draw_speaker_divider(&self, band: SpeakerDividerBand) {
         let rounded = |band: SpeakerDividerBand| {
             let radius = (band.bottom_px - band.top_px) * 0.5;
@@ -1655,19 +1561,6 @@ impl WindowsCaptionRenderer {
                 .FillRoundedRectangle(&rounded(band), &self.cache_outline_brush);
             self.d2d_context
                 .FillRoundedRectangle(&rounded(band.fill_band()), &self.speaker_divider_fill_brush);
-        }
-    }
-
-    fn draw_debug_overlay_visual(&self, visual: &ID2D1CommandList) {
-        let offset = Vector2 { X: 32.0, Y: 24.0 };
-        unsafe {
-            self.d2d_context.DrawImage(
-                visual,
-                Some(&offset),
-                None,
-                D2D1_INTERPOLATION_MODE_LINEAR,
-                D2D1_COMPOSITE_MODE_SOURCE_OVER,
-            );
         }
     }
 
@@ -1802,12 +1695,9 @@ impl WindowsCaptionRenderer {
         mut blocks: Vec<super::types::CaptionBlock>,
         width: u32,
         height: u32,
-        debug_overlay: Option<CaptionDebugOverlay>,
         column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
-        if self.layout_engine.diagnostic_guide_units.is_some()
-            && (column.is_some() || debug_overlay.is_some())
-        {
+        if self.layout_engine.diagnostic_guide_units.is_some() && column.is_some() {
             return Err(CaptionRenderError::Draw(
                 "guide diagnostics require a direct stock scene".into(),
             ));
@@ -1878,11 +1768,6 @@ impl WindowsCaptionRenderer {
         let layout = prepare_layout_for_render(&mut self.previous_layout, layout);
         diagnostics.style_bucket_source_counts = style_bucket_source_counts(&layout);
         let layout_has_drawable_text = resolved_layout_has_drawable_text(&layout);
-        let debug_overlay = if layout_has_drawable_text {
-            debug_overlay
-        } else {
-            None
-        };
         let mut prepared = self.prepare_line_visuals(&layout, &mut diagnostics)?;
         self.prepare_block_visuals(policy, &layout, &mut prepared, &mut diagnostics)?;
         if let Some(geometry) = column {
@@ -1896,12 +1781,10 @@ impl WindowsCaptionRenderer {
             );
         }
         let frame = self.draw_direct(
-            policy,
             presentation,
             &layout,
             layout_has_drawable_text,
             diagnostics,
-            debug_overlay,
             |w, block| w.draw_turn(policy, block, &prepared, None),
         )?;
         if self.layout_engine.diagnostic_guide_units.is_some() {
@@ -1912,12 +1795,10 @@ impl WindowsCaptionRenderer {
 
     fn draw_direct(
         &mut self,
-        policy: &CaptionLayoutPolicy,
         presentation: &CaptionPresentation,
         layout: &ResolvedFrameLayout,
         layout_has_drawable_text: bool,
         mut diagnostics: RenderDiagnostics,
-        debug_overlay: Option<CaptionDebugOverlay>,
         draw_turn: impl Fn(&Self, &ResolvedBlockLayout) -> Result<(), CaptionRenderError>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         let (width, pixel_width, pixel_height) = (
@@ -1925,24 +1806,11 @@ impl WindowsCaptionRenderer {
             self.surface_width_px,
             self.surface_height_px,
         );
-        let debug_overlay_visual = debug_overlay
-            .as_ref()
-            .map(|overlay| self.build_debug_overlay_visual(policy, overlay))
-            .transpose()?;
         let clear_alpha = effective_background_alpha(layout_has_drawable_text, presentation);
         let mut damage_band = layout.damage_band.unwrap_or(DamageBand {
             top_px: 0.0,
             bottom_px: layout.surface_height_px as f32,
         });
-        let should_clear_debug_overlay_band =
-            debug_overlay.is_some() || self.previous_debug_overlay_visible;
-        if should_clear_debug_overlay_band {
-            damage_band.top_px = damage_band.top_px.min(0.0);
-            damage_band.bottom_px = damage_band
-                .bottom_px
-                .max(DEBUG_OVERLAY_DAMAGE_BOTTOM_PX.min(layout.surface_height_px as f32));
-            diagnostics.debug_overlay_clear_count += 1;
-        }
         if self.raster_scale != 1. {
             damage_band = DamageBand {
                 top_px: 0.,
@@ -1989,10 +1857,6 @@ impl WindowsCaptionRenderer {
             {
                 self.draw_speaker_divider(band);
             }
-            if let Some(debug_overlay_visual) = debug_overlay_visual.as_ref() {
-                self.draw_debug_overlay_visual(debug_overlay_visual);
-                diagnostics.debug_overlay_draw_count += 1;
-            }
             self.record_cache_sizes(&mut diagnostics);
             let public_layout: CaptionLayoutResult = layout.clone().into();
             Ok(RenderedFrame {
@@ -2010,7 +1874,6 @@ impl WindowsCaptionRenderer {
                     ink: (0, 0),
                     column_source_top: None,
                     turn_ink: [None, None],
-                    debug_overlay,
                 }),
             })
         })()
@@ -2027,26 +1890,9 @@ impl WindowsCaptionRenderer {
             unsafe { self.d2d_context.SetDpi(96.0, 96.0) };
         }
 
-        match (render_result, end_draw_result) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(frame), Ok(())) => {
-                self.previous_debug_overlay_visible = frame.debug_overlay_label().is_some();
-                Ok(frame)
-            }
-        }
-    }
-
-    fn create_text_format(
-        &mut self,
-        policy: &CaptionLayoutPolicy,
-        text: &str,
-        font_size_px: f32,
-    ) -> Result<IDWriteTextFormat, CaptionRenderError> {
-        let font_size_key = (font_size_px * 100.0).round() as u32;
-        let resolved_style =
-            self.text_format_style_for_available_collections(self.resolve_text_style(policy, text));
-        self.cached_text_format_for_resolved_style(resolved_style, font_size_key, font_size_px)
+        let frame = render_result?;
+        end_draw_result?;
+        Ok(frame)
     }
 
     fn create_text_format_for_line_style(
@@ -2177,31 +2023,6 @@ impl WindowsCaptionRenderer {
         Ok((text_format, resolved_style.style_key))
     }
 
-    fn create_text_layout(
-        &mut self,
-        policy: &CaptionLayoutPolicy,
-        text: &str,
-        font_size_px: f32,
-        max_width_px: f32,
-        max_height_px: f32,
-    ) -> Result<IDWriteTextLayout, CaptionRenderError> {
-        let text_format = self.create_text_format(policy, text, font_size_px)?;
-        let utf16: Vec<u16> = text.encode_utf16().collect();
-        let text_layout = unsafe {
-            self.dwrite_factory
-                .CreateTextLayout(&utf16, &text_format, max_width_px, max_height_px)
-                .map_err(|error| CaptionRenderError::from_windows("draw", error))?
-        };
-        if let Ok(text_layout_2) = text_layout.cast::<IDWriteTextLayout2>() {
-            unsafe {
-                text_layout_2
-                    .SetFontFallback(&self.font_fallback)
-                    .map_err(|error| CaptionRenderError::from_windows("draw", error))?;
-            }
-        }
-        Ok(text_layout)
-    }
-
     fn create_text_layout_for_line_style(
         &mut self,
         style: &TextStyleDescriptor,
@@ -2225,11 +2046,6 @@ impl WindowsCaptionRenderer {
             }
         }
         Ok(text_layout)
-    }
-
-    fn resolve_text_style(&self, policy: &CaptionLayoutPolicy, text: &str) -> ResolvedTextStyle {
-        let requested_style = self.font_resolver.resolve(None, text);
-        self.resolve_requested_text_style(policy, requested_style)
     }
 
     fn text_format_style_for_available_collections(
