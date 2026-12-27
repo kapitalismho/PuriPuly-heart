@@ -141,7 +141,7 @@ pnpm() { node "$D1_ROOT/wrangler.mjs" "$@"; }
 ${process.platform === 'win32' ? 'python3() { python "$@"; }' : ''}
 `);
   const env: Record<string, string | undefined> = {
-    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, BASH_ENV: shellPath(join(root, 'bash-env.sh')), D1_ROOT: shellPath(root),
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, BASH_ENV: shellPath(join(root, 'bash-env.sh')), D1_ROOT: shellPath(root),
     CLOUDFLARE_API_TOKEN: 'synthetic-token', CLOUDFLARE_ACCOUNT_ID: 'synthetic-account',
     BROKER_D1_DATABASE_ID_PRODUCTION: brokerDatabaseId, AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: relayDatabaseId,
     NETWORK_IDENTITY_HMAC_KEY_VERSION_PRODUCTION: '9', NETWORK_IDENTITY_HMAC_KEY_VERSION_PREVIOUS_PRODUCTION: '8',

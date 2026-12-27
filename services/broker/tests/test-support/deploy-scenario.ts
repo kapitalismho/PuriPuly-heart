@@ -201,6 +201,7 @@ export function createDeployScenario(options: {
     env: {
       PATH: process.env.PATH,
       SystemRoot: process.env.SystemRoot,
+      TEMP: process.env.TEMP,
       HOME: shellPath(root),
       BASH_ENV: shellPath(join(root, 'bash-env.sh')),
       SCENARIO_ROOT: shellPath(root),
