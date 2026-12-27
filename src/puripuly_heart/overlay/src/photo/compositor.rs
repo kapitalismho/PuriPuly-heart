@@ -310,7 +310,7 @@ impl PhotoCompositor {
 
     pub fn set_original(&mut self, working: Arc<WorkingPhoto>, source_key: &str) -> Result<(), PhotoError> {
         let (width, height) = working.pixels.dimensions();
-        if self.original_metadata.as_ref().is_some_and(|old| {
+        if self.original.is_some() && self.original_metadata.as_ref().is_some_and(|old| {
             old.source_key == source_key
                 && old.dimensions == [width, height]
                 && old.reference_scale == working.reference_scale
@@ -823,8 +823,8 @@ impl PhotoCompositor {
         self.presented_texture = Some(texture.pointer() as usize);
     }
 
-    pub(super) fn release_settled_spare(&mut self, expected_blocks: usize) {
-        if self.spare_target.is_some()
+    pub(super) fn release_drawn_parts(&mut self, expected_blocks: usize) {
+        if self.original.is_some()
             && self.pending.is_none()
             && !self.dirty
             && self.fade_until.is_none()
@@ -832,8 +832,21 @@ impl PhotoCompositor {
             && self.texture.as_ref().is_some_and(|texture| self.presented_texture == Some(texture.as_raw() as usize))
         {
             self.spare_target = None;
+            self.original = None;
+            self.completed_text = None;
+            for block in &mut self.blocks {
+                block.erase = None;
+            }
             unsafe { self.d3d.Flush() };
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn holds_parts(&self) -> bool {
+        self.original.is_some()
+            || self.spare_target.is_some()
+            || self.completed_text.is_some()
+            || self.blocks.iter().any(|block| block.erase.is_some())
     }
 
     pub fn completed_texture(&self) -> Option<PhotoTexture> {

@@ -1114,7 +1114,7 @@ impl PhotoRuntime {
             if self.pending_gpu_blocks.is_empty()
                 && matches!(photo.phase, PhotoPhase::Completed | PhotoPhase::CompletedCorrected | PhotoPhase::Partial | PhotoPhase::NoText)
             {
-                compositor.release_settled_spare(photo.blocks.len());
+                compositor.release_drawn_parts(photo.blocks.len());
             }
             let visible_block = if drawn && !self.drawn_reported && !photo.first_block_drawn {
                 compositor.first_drawn_block_in([0.0, 0.0, self.interaction.frame.photo_extent, 1.0])
