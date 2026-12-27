@@ -1,5 +1,3 @@
-use std::pin::Pin;
-
 use puripuly_host::{Client, Follow, Handler, HostEvent, Reply};
 use puripuly_messages::Feed;
 use puripuly_messages::request::{Method, Subscription};
@@ -53,10 +51,6 @@ impl<R: Runtime> Shared<R> {
 }
 
 impl<R: Runtime> Handler for Control<R> {
-    fn prepare(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-        Box::pin(std::future::ready(()))
-    }
-
     fn notify(&self, event: HostEvent) {
         match event {
             HostEvent::Joined(client) | HostEvent::FeedsChanged(client) => {

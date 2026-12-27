@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -37,10 +36,6 @@ struct Trial {
 }
 
 impl Handler for Trial {
-    fn prepare(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-        Box::pin(std::future::ready(()))
-    }
-
     fn notify(&self, event: HostEvent) {
         let _ = self.events.send(event);
     }
