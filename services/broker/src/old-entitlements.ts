@@ -78,11 +78,13 @@ INSERT INTO managed_entitlements (${COLUMN_LIST})
 SELECT ${COLUMN_LIST} FROM changed_old_entitlements WHERE true ORDER BY budget_usd IS NOT NULL
 ON CONFLICT(source, subject_ref) DO UPDATE SET ${ASSIGNMENTS}`;
 
+export const ADOPTION = [
+  REMOVE_REPLACED,
+  LEAVE_TAKEN_INSTALLATIONS,
+  COPY_CHANGED,
+  'DELETE FROM deleted_old_entitlements',
+];
+
 export function adoptOldEntitlements(db: D1Database): D1PreparedStatement[] {
-  return [
-    LEAVE_TAKEN_INSTALLATIONS,
-    REMOVE_REPLACED,
-    COPY_CHANGED,
-    'DELETE FROM deleted_old_entitlements',
-  ].map((sql) => db.prepare(sql));
+  return ADOPTION.map((sql) => db.prepare(sql));
 }

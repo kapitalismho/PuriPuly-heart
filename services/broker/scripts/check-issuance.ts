@@ -11,10 +11,10 @@ const CLIENT_LIMIT_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 60_000;
 const POLL_MS = 10_000;
 const CLAIM_WAIT_MS = 12 * 60_000;
-const REMOVAL_WAIT_MS = 5 * 60_000;
+const REMOVAL_WAIT_MS = 8 * 60_000;
 const LOST_REPLY_WAIT_MS = 8_000;
 const EXPIRY_MARGIN_MS = 5_000;
-const REPORT_WINDOW_START_MINUTE = 23 * 60 + 25;
+const REPORT_WINDOW_START_MINUTE = 22 * 60;
 const REPORT_WINDOW_END_MINUTE = 10;
 const MINUTES_PER_DAY = 24 * 60;
 const OPENROUTER = 'https://openrouter.ai/api/v1';
@@ -23,6 +23,10 @@ const ACK_PATH = '/v1/providers/openrouter/managed-key-delivery/ack';
 
 type Source = 'discord' | 'qq';
 type Body = Record<string, unknown>;
+
+interface Foundation {
+  trialProviderPolicy: { managedFreeTrial: { models: string[] } };
+}
 
 export interface CheckPorts {
   versionId: string;
@@ -90,6 +94,14 @@ export async function checkIssuance(ports: CheckPorts): Promise<boolean> {
     installation_id: operation.installationId,
   });
 
+  const askForKey = (operation: CheckedOperation, path: string, body: Body) =>
+    post(path, body).catch(async () => {
+      await retry(5, POLL_MS, () => query(
+        `UPDATE issuance_checks SET claimed_at = ${sqlText(new Date(now()).toISOString())}, issued_at = NULL WHERE version_id = ${sqlText(versionId)} AND source = '${operation.source}'`,
+      ));
+      throw new CheckFailure(`${operation.label} key request was not answered`);
+    });
+
   const useKey = async (operation: CheckedOperation, key: string, model: string): Promise<void> => {
     const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
     const used = await retry(3, 5_000, async () => {
@@ -119,7 +131,7 @@ export async function checkIssuance(ports: CheckPorts): Promise<boolean> {
 
   const recoverLostReply = async (operation: CheckedOperation): Promise<Body> => {
     const recovered = await retry(6, 5_000, async () => {
-      const { body, ms } = await post(`${OPERATION_PATH}/resume`, credentials(operation));
+      const { body, ms } = await askForKey(operation, `${OPERATION_PATH}/resume`, credentials(operation));
       if (typeof body.openrouter_api_key !== 'string') {
         if (ms >= CLIENT_LIMIT_MS) reportTime(`${operation.label} recovery`, ms);
         return null;
@@ -155,7 +167,7 @@ export async function checkIssuance(ports: CheckPorts): Promise<boolean> {
     const removed = await retry(REMOVAL_WAIT_MS / POLL_MS, POLL_MS, async () =>
       (await readCheck(operation.source))?.removed_at ?? null);
     if (removed === null) {
-      fail(`${operation.label} key or records were not removed; they stay for the Broker's cleanup`);
+      fail(`${operation.label} key or records are not removed yet; the Broker keeps trying and needs about an hour when a key creation was never answered`);
       return false;
     }
     report(`${operation.label} key and records: removed`);
@@ -186,9 +198,8 @@ export async function checkIssuance(ports: CheckPorts): Promise<boolean> {
   const finished = new Set<CheckedOperation>();
   try {
     const foundation = await send(`${origin}/v1/foundation`, { method: 'GET' });
-    const { models } = (foundation.body as {
-      trialProviderPolicy: { managedFreeTrial: { models: string[] } };
-    }).trialProviderPolicy.managedFreeTrial;
+    const { trialProviderPolicy } = foundation.body as unknown as Foundation;
+    const { models } = trialProviderPolicy.managedFreeTrial;
 
     const first = await retry(CLAIM_WAIT_MS / POLL_MS, POLL_MS, async () => {
       const check = await readCheck('discord');
@@ -199,7 +210,7 @@ export async function checkIssuance(ports: CheckPorts): Promise<boolean> {
     reportTime('Discord first key', Number(first.issue_ms));
     if (first.issue_result !== 'issued') throw new CheckFailure(`Discord first key: ${first.issue_result}`);
 
-    const qqFirst = await post('/v1/auth/qq/assert', {
+    const qqFirst = await askForKey(qq, '/v1/auth/qq/assert', {
       ...credentials(qq),
       qq_identity: qqIdentity,
       credential: signIdentity(qqIdentity).digest('hex'),

@@ -320,7 +320,7 @@ jobs:
           verify_origin "${BROKER_CANONICAL_WORKERS_DEV_URL%/}"
 
       - name: Check production key issuance
-        timeout-minutes: 90
+        timeout-minutes: 200
         working-directory: services/broker
         env:
           QQ_AUTH_HMAC_PSK: ${{ secrets.QQ_AUTH_HMAC_PSK_PRODUCTION }}

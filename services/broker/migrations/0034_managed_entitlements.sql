@@ -138,8 +138,8 @@ SELECT
   CASE
     WHEN entitlement.installation_id IS NULL THEN identity.status
     WHEN entitlement.status = 'expired' THEN 'expired'
-    WHEN entitlement.discord_issue_status IS NOT NULL THEN entitlement.discord_issue_status
     WHEN entitlement.status = 'active' THEN 'active'
+    WHEN entitlement.discord_issue_status IS NOT NULL THEN entitlement.discord_issue_status
     ELSE 'available'
   END AS status,
   COALESCE(entitlement.status = 'revoked', 0) AS revoked,
@@ -298,6 +298,7 @@ BEGIN
 END;
 
 CREATE TRIGGER managed_entitlements_updated AFTER UPDATE ON managed_entitlements
+WHEN NEW.installation_id IS NOT NULL OR OLD.installation_id IS NULL
 BEGIN
   INSERT INTO discord_identities (
     discord_user_ref, entitlement_installation_id, status, ref_secret_version, created_at, updated_at, copied

@@ -137,7 +137,7 @@ function qqRules(c: Context<BrokerEnv>, target: QqAttempt): Omit<IssueRules, 're
       return keyHash;
     },
     keepUnknownCreation: async () => false,
-    release: (rejected) => releaseReservation(db, target, rejected).catch(() => undefined),
+    release: (withoutKey) => releaseReservation(db, target, withoutKey).catch(() => undefined),
     spendProof: async () => true,
     offered: async ({ key, expiresAt, deliveryId, deliveryAckToken, deliveryAckExpiresAt }) => {
       const openRouterUserId = await deriveOptionalOpenRouterUserId(
@@ -172,7 +172,7 @@ async function reserveWithinCap(c: Context<BrokerEnv>, target: QqAttempt): Promi
     };
   }
   const cap = await getManagedDailyIssuanceCapState(db, target.now, {
-    excludeCurrent: { issueSource: 'qq', subjectRef: target.subjectRef, issueRef: target.issueRef },
+    exclude: { source: 'qq', subjectRef: target.subjectRef, issueRef: target.issueRef },
   });
   if (!cap.reached) return null;
   await releaseReservation(db, target, false);
@@ -383,7 +383,7 @@ async function attachKey(db: D1Database, target: QqAttempt, keyHash: string): Pr
   return updated?.results.length === 1;
 }
 
-async function releaseReservation(db: D1Database, target: QqAttempt, rejected: boolean): Promise<void> {
+async function releaseReservation(db: D1Database, target: QqAttempt, withoutKey: boolean): Promise<void> {
   await runOnEntitlements(db, [
     db
       .prepare(
@@ -391,7 +391,7 @@ async function releaseReservation(db: D1Database, target: QqAttempt, rejected: b
           WHERE source = 'qq' AND subject_ref = ? AND issue_ref = ? AND status = 'issuing'
             AND managed_credential_ref IS NULL AND (creation_started_at IS NULL OR ? = 1)`,
       )
-      .bind(target.subjectRef, target.issueRef, rejected ? 1 : 0),
+      .bind(target.subjectRef, target.issueRef, withoutKey ? 1 : 0),
   ]);
 }
 

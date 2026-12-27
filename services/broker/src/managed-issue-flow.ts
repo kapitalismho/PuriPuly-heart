@@ -68,7 +68,7 @@ export interface IssueRules {
   beginCreation(): Promise<boolean>;
   holdKey(keyHash: string): Promise<string | null>;
   keepUnknownCreation(): Promise<boolean>;
-  release(rejected: boolean): Promise<void>;
+  release(withoutKey: boolean): Promise<void>;
   spendProof(): Promise<boolean>;
   rejectProof?(key: ManagedChildKeyMaterial | null): Promise<void>;
   offered(offer: OfferedKey): Promise<Record<string, unknown>>;
@@ -274,7 +274,7 @@ async function settleFailedIssue(
       await rules.keepUnknownCreation().catch((): boolean => false);
     }
     if (!failure.rejected) {
-      await rules.release(false);
+      await rules.release(!failure.creationStarted);
     }
     return operationStatusResponse(c, operation);
   }
@@ -294,7 +294,7 @@ async function settleFailedIssue(
         occurredAt: now.toISOString(),
       });
     }
-    await rules.release(failure.rejected);
+    await rules.release(failure.rejected || !failure.creationStarted);
   }
   return rules.failed();
 }

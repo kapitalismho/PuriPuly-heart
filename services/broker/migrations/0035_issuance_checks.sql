@@ -11,6 +11,8 @@ CREATE TABLE issuance_checks (
   issue_result TEXT,
   issue_ms INTEGER,
   removal_requested_at TEXT,
+  removal_tried_at TEXT,
+  key_absent_at TEXT,
   removed_at TEXT,
   PRIMARY KEY (version_id, source)
 ) STRICT;

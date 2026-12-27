@@ -233,11 +233,21 @@ async function reserveResumed(
     return conflict;
   }
 
-  const [reopened] = await runOnEntitlements(db, [
+  const nowIso = input.now.toISOString();
+  const { maxCount, windowDays } = (await getBrokerAbuseControlsConfig(db)).newActiveEntitlementsPerDay;
+  const window = getManagedDailyIssuanceCapWindow(input.now, windowDays);
+  const others = `(
+    SELECT COUNT(*) FROM managed_entitlements
+     WHERE counted_at >= ? AND counted_at < ? AND entitlement_id <> ?
+  )`;
+  const otherValues = [window.startIso, window.endIso, existing.entitlement_id];
+  const [counted, reopened] = await runOnEntitlements<{ others?: number }>(db, [
+    db.prepare(`SELECT ${others} AS others`).bind(...otherValues),
     db
       .prepare(
         `UPDATE managed_entitlements
             SET status = 'issuing', issue_ref = NULL, issued_at = NULL, expires_at = NULL, delivered_at = NULL,
+                reserved_at = CASE WHEN ? IS NULL OR ${others} < ? THEN ? ELSE reserved_at END,
                 updated_at = ?
           WHERE entitlement_id = ? AND source = 'discord' AND subject_ref = ? AND installation_id = ?
             AND revoked = 0 AND ${IN_PROGRESS}
@@ -245,7 +255,11 @@ async function reserveResumed(
           RETURNING entitlement_id`,
       )
       .bind(
-        input.now.toISOString(),
+        maxCount,
+        ...otherValues,
+        maxCount,
+        nowIso,
+        nowIso,
         existing.entitlement_id,
         input.discordUserRef,
         input.installationId,
@@ -259,15 +273,8 @@ async function reserveResumed(
   if (await isDiscordHardwareUsed(db, hardware(input), owner)) {
     return refuse({ subcode: 'hardware_duplicate' });
   }
-  const cap = await getManagedDailyIssuanceCapState(db, input.now, {
-    excludeCurrent: {
-      issueSource: 'discord',
-      subjectRef: input.installationId,
-      issueRef: attempt.operation.operation_id,
-    },
-  });
-  if (cap.reached) {
-    return refuse({ subcode: 'global_cap_reached', retryAfterMs: cap.retryAfterMs });
+  if (maxCount !== null && Number(counted?.results[0]?.others) >= maxCount) {
+    return refuse({ subcode: 'global_cap_reached', retryAfterMs: window.end.getTime() - input.now.getTime() });
   }
   const bound = await updateInstallation(db, input).run();
   return Number(bound.meta.changes ?? 0) === 1 ? null : refuse({ subcode: 'entitlement_reservation_failed' });

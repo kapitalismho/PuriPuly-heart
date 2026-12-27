@@ -1,6 +1,7 @@
 import type { BrokerBindings } from './contract';
 import { sha256Base64Url } from './crypto';
 import { runOnEntitlements } from './managed-entitlements';
+import { providerKeyNameForOperationAttempt } from './managed-operation';
 import {
   cleanupManagedChildKey,
   setManagedChildKeyDisabled,
@@ -31,8 +32,19 @@ const FINGERPRINT = `json_array(
             WHERE o.issue_source = 'discord' AND o.subject_ref = e.subject_ref
             ORDER BY o.operation_id, a.attempt_index)))`;
 
+const RESERVATION_KNOWN = `(
+  EXISTS (
+    SELECT 1 FROM managed_operations o
+     WHERE o.issue_source = 'discord' AND o.subject_ref = e.subject_ref AND o.installation_id = e.installation_id
+       AND julianday(e.created_at) BETWEEN julianday(o.created_at) AND julianday(o.auth_expires_at))
+  OR EXISTS (
+    SELECT 1 FROM discord_oauth_sessions s
+     WHERE s.discord_user_ref = e.subject_ref AND s.installation_id = e.installation_id
+       AND julianday(e.created_at) BETWEEN julianday(s.created_at) AND julianday(s.expires_at)))`;
+
 const SELECT_CANDIDATES = `
   SELECT e.subject_ref, e.installation_id, e.issue_ref, e.managed_credential_ref,
+         ${RESERVATION_KNOWN} AS reservation_known,
          substr(COALESCE(e.reserved_at, e.created_at), 1, 7) AS reserved_month, ${FINGERPRINT} AS fingerprint,
          MAX(strftime('%Y-%m-%dT%H:%M:%SZ', COALESCE(e.reserved_at, e.created_at)), COALESCE((
            SELECT strftime('%Y-%m-%dT%H:%M:%SZ', MAX(julianday(o.created_at))) FROM managed_operations o
@@ -56,6 +68,7 @@ interface Candidate {
   installation_id: string | null;
   issue_ref: string | null;
   managed_credential_ref: string | null;
+  reservation_known: number;
   reserved_month: string;
   fingerprint: string;
   last_started_at: string;
@@ -64,8 +77,7 @@ interface Candidate {
 interface AttemptRow {
   subject_ref: string;
   installation_id: string | null;
-  state: string;
-  provider_key_name: string | null;
+  operation_id: string;
   managed_credential_ref: string | null;
   outcome: string | null;
 }
@@ -86,9 +98,9 @@ interface ProviderKey {
 
 interface KeyNames {
   hashes: string[];
-  names: string[];
-  prefixes: string[];
-  suffixes: string[];
+  operations: string[];
+  owners: string[];
+  sessions: string[];
 }
 
 interface Account {
@@ -165,14 +177,13 @@ async function inspect(env: BrokerBindings, run: Run, now: Date): Promise<void> 
       ? await judge(env, candidate, own, sessions, first, second)
       : undetermined('listing_incomplete');
     const blocked =
-      own.some((row) => row.state !== 'FAILED') ? 'operation_not_failed'
-      : delivered.has(candidate.subject_ref) ? 'delivery_recorded'
+      delivered.has(candidate.subject_ref) ? 'delivery_recorded'
       : judged.verdict !== 'used' && unprovenMonths.has(candidate.reserved_month) ? 'control_key_missing'
       : null;
     accounts.push({
       subject_ref: candidate.subject_ref,
       installation_id: candidate.installation_id,
-      tracked: own.some((row) => row.provider_key_name !== null && row.outcome !== 'cleaned') ? 1 : 0,
+      tracked: own.some((row) => row.outcome !== null && row.outcome !== 'cleaned') ? 1 : 0,
       fingerprint: candidate.fingerprint,
       ...judged,
       ...(blocked === null ? {} : { verdict: 'undetermined', reason: blocked }),
@@ -216,7 +227,7 @@ async function loadKeyOwners(
 ): Promise<{ attempts: AttemptRow[]; sessions: SessionRow[] }> {
   const subjects = subjectList(candidates);
   const attempts = (await db.prepare(
-    `SELECT o.subject_ref, o.installation_id, o.state, a.provider_key_name, a.managed_credential_ref, a.outcome
+    `SELECT o.subject_ref, o.installation_id, o.operation_id, a.managed_credential_ref, a.outcome
        FROM managed_operations o
        LEFT JOIN managed_operation_attempts a ON a.operation_id = o.operation_id
       WHERE o.issue_source = 'discord' AND o.subject_ref IN (SELECT value FROM json_each(?))`,
@@ -238,8 +249,8 @@ async function judge(
   first: ProviderKey[],
   second: ProviderKey[],
 ): Promise<Pick<Account, 'verdict' | 'reason' | 'key_hash' | 'key_usage_usd' | 'key_last_used_at'>> {
+  if (candidate.reservation_known !== 1) return undetermined('key_name_unknown');
   const names = collectKeyNames(candidate, attempts, sessions);
-  if (attempts.length === 0 && names.prefixes.length === 1) return undetermined('key_name_unknown');
   const matched = await findOwnKeys(env.BROKER_DB, candidate, attempts, sessions, second);
   const matchedBefore = await findOwnKeys(env.BROKER_DB, candidate, attempts, sessions, first);
   if (matched.map((key) => key.hash).sort().join() !== matchedBefore.map((key) => key.hash).sort().join()) {
@@ -251,8 +262,9 @@ async function judge(
     if (hash !== key?.hash && await readProviderKey(env, hash) !== 'absent') return undetermined('listing_misses_key');
   }
   if (!key) return { verdict: 'no_key', reason: null, key_hash: null, key_usage_usd: null, key_last_used_at: null };
-  const known = names.hashes.includes(key.hash) || names.names.includes(key.name) ||
-    names.suffixes.some((suffix) => key.name.endsWith(`:${suffix}`));
+  const known = names.hashes.includes(key.hash) ||
+    names.operations.some((prefix) => key.name.startsWith(prefix)) ||
+    names.sessions.some((session) => key.name.endsWith(`:${session}`));
   return {
     verdict: isUsed(key) ? 'used' : known ? 'unused' : 'undetermined',
     reason: isUsed(key) || known ? null : 'key_name_unverified',
@@ -280,9 +292,9 @@ function collectKeyNames(candidate: Candidate, attempts: AttemptRow[], sessions:
     (row.discord_user_ref === null || row.discord_user_ref === candidate.subject_ref));
   return {
     hashes: [...new Set([candidate, ...attempts].map((row) => row.managed_credential_ref).filter(isPresent))],
-    names: attempts.map((row) => row.provider_key_name).filter(isPresent),
-    prefixes: [candidate.subject_ref, ...installations].map((owner) => `puripuly-heart:${owner}:`),
-    suffixes: [candidate.issue_ref, ...ownSessions.map((row) => row.state_hash)].filter(isPresent),
+    operations: attempts.map((row) => providerKeyNameForOperationAttempt(row.operation_id, 'discord', 1).slice(0, -1)),
+    owners: [candidate.subject_ref, ...installations].map((owner) => `puripuly-heart:${owner}:`),
+    sessions: [candidate.issue_ref, ...ownSessions.map((row) => row.state_hash)].filter(isPresent),
   };
 }
 
@@ -301,8 +313,8 @@ async function findOwnKeys(
     candidate, attempts.filter((row) => row.subject_ref === candidate.subject_ref), sessions,
   );
   const matched = keys.filter((key) =>
-    names.hashes.includes(key.hash) || names.names.includes(key.name) ||
-    names.prefixes.some((prefix) => key.name.startsWith(prefix)));
+    names.hashes.includes(key.hash) ||
+    [...names.operations, ...names.owners].some((prefix) => key.name.startsWith(prefix)));
   if (matched.length === 0) return [];
   const [others] = await runOnEntitlements<{ managed_credential_ref: string }>(db, [
     db.prepare(
@@ -365,7 +377,9 @@ async function readProvider(env: BrokerBindings, path: string): Promise<unknown>
       signal: AbortSignal.timeout(30_000),
     });
     if (response.status === 404) return 'absent';
-    return response.ok ? (await response.json() as { data?: unknown }).data : null;
+    if (!response.ok) return null;
+    const body: { data?: unknown } = await response.json();
+    return body.data;
   } catch {
     return null;
   }

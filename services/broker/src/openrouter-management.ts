@@ -1,5 +1,5 @@
 import { MANAGED_TRIAL_BUDGET_POLICY } from './contract';
-import type { ManagedIssueMetadata } from './managed-issuance';
+import type { ManagedIssueSource } from './managed-issuance';
 
 const OPENROUTER_MANAGEMENT_API_BASE_URL = 'https://openrouter.ai/api/v1';
 const MANAGED_CHILD_KEY_NAME_PREFIX = 'puripuly-heart';
@@ -39,8 +39,10 @@ type LegacyManagedChildKeyMetadata = {
   issueRef?: never;
 };
 
-type SourceAwareManagedChildKeyMetadata = Omit<ManagedIssueMetadata, 'issueSource'> & {
-  issueSource: ManagedIssueMetadata['issueSource'] | 'photo';
+type SourceAwareManagedChildKeyMetadata = {
+  issueSource: ManagedIssueSource | 'photo';
+  subjectRef: string;
+  issueRef: string;
   installationId?: never;
   releaseSessionRef?: never;
 };

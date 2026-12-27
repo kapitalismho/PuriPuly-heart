@@ -43,9 +43,11 @@ export interface HardwareIdentity {
   saltVersion: number;
 }
 
-export type CapExclusion =
-  | { installationId: string }
-  | { source: EntitlementSource; subjectRef: string; issueRef: string };
+export interface CapExclusion {
+  source: EntitlementSource;
+  subjectRef: string;
+  issueRef: string;
+}
 
 export const LIFETIME_USED = `(revoked = 1 OR status IN ('active', 'expired'))`;
 export const IN_PROGRESS = `status IN ('issuing', 'delivery_pending', 'cleanup_required')`;
@@ -100,15 +102,12 @@ export async function countIssuedInWindow(
   window: { startIso: string; endIso: string },
   exclude?: CapExclusion,
 ): Promise<number> {
-  const exclusion =
-    exclude === undefined
-      ? { sql: '', values: [] }
-      : 'installationId' in exclude
-        ? { sql: ' AND installation_id IS NOT ?', values: [exclude.installationId] }
-        : {
-            sql: ' AND NOT (source = ? AND subject_ref = ? AND issue_ref IS ?)',
-            values: [exclude.source, exclude.subjectRef, exclude.issueRef],
-          };
+  const exclusion = exclude
+    ? {
+        sql: ' AND NOT (source = ? AND subject_ref = ? AND issue_ref IS ?)',
+        values: [exclude.source, exclude.subjectRef, exclude.issueRef],
+      }
+    : { sql: '', values: [] };
   const [counted] = await runOnEntitlements<{ total: number }>(db, [
     db
       .prepare(

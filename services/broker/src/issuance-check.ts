@@ -8,7 +8,6 @@ import type { BrokerBindings } from './contract';
 import { encodeBase64Url, randomBase64Url, sha256Base64Url } from './crypto';
 import { DISCORD_TOKEN_URL, DISCORD_USER_URL, parseDiscordRedirectAllowlist } from './discord-oauth';
 import { MANAGED_ISSUE_TIMING_EVENT_KIND } from './issue-timing';
-import { createManagedCleanupBudget } from './managed-cleanup';
 import { runOnEntitlements } from './managed-entitlements';
 import {
   getManagedOperation,
@@ -17,13 +16,17 @@ import {
   type ManagedOperationAttemptRecord,
   type ManagedOperationRecord,
 } from './managed-operation';
+import { findManagedChildKeyByName, type ManagedChildKeyLookupResult } from './openrouter-management';
 import { MANAGED_TRIAL_BUDGET_POLICY, TRIAL_PROVIDER_POLICY } from './trial-policy';
+import { usEgressFetch } from './us-egress';
 
 export const ISSUANCE_CHECK_URL = 'https://issuance-check.invalid/';
 
 const CLAIM_WINDOW_MS = 10 * 60_000;
 const ISSUE_ABANDONED_MS = 5 * 60_000;
 const RUNNER_ABANDONED_MS = 45 * 60_000;
+const REMOVAL_RETRY_MS = 4 * 60_000;
+const SECOND_SEARCH_MS = 60 * 60_000;
 const ALERT_WINDOW_MS = 60 * 60_000;
 const REQUIRED_CAP_ROOM = 10;
 const ISSUED_PER_CHECK = 2;
@@ -42,6 +45,8 @@ interface IssuanceCheck {
   claimed_at: string | null;
   issued_at: string | null;
   removal_requested_at: string | null;
+  removal_tried_at: string | null;
+  key_absent_at: string | null;
 }
 
 export async function continueIssuanceChecks(
@@ -221,20 +226,58 @@ async function removeCheckedIssue(env: BrokerBindings, check: IssuanceCheck, now
     if (operation.installation_id !== check.installation_id || operation.issue_source !== check.source) {
       throw new Error('issuance check does not own this operation');
     }
-    if (!(await hasNoKey(db, operation.operation_id))) {
+    if (!hasNoKey(await listManagedOperationAttempts(db, operation.operation_id))) {
+      if (isWithin(check.removal_tried_at, REMOVAL_RETRY_MS, now)) return;
+      await db.prepare('UPDATE issuance_checks SET removal_tried_at = ? WHERE version_id = ? AND source = ?')
+        .bind(now.toISOString(), check.version_id, check.source).run();
       await handBackToCleanup(db, operation, now);
-      await reconcileUnknownAttempt(
-        db, env.OPENROUTER_MANAGEMENT_API_KEY, operation, now, undefined, createManagedCleanupBudget(),
-      );
-      if (!(await hasNoKey(db, operation.operation_id))) return;
+      if (!(await settleKey(env, check, operation, now))) return;
     }
   }
   await deleteCheckedRows(db, check, operation?.subject_ref ?? check.subject_ref, now);
 }
 
-async function hasNoKey(db: D1Database, operationId: string): Promise<boolean> {
-  const attempts = await listManagedOperationAttempts(db, operationId);
-  return attempts.every((attempt: ManagedOperationAttemptRecord) =>
+function isWithin(time: string | null, ms: number, now: Date): boolean {
+  return time !== null && Date.parse(time) > now.getTime() - ms;
+}
+
+async function settleKey(
+  env: BrokerBindings,
+  check: IssuanceCheck,
+  operation: ManagedOperationRecord,
+  now: Date,
+): Promise<boolean> {
+  const db = env.BROKER_DB;
+  const operationId = operation.operation_id;
+  const unanswered = (await listManagedOperationAttempts(db, operationId)).find((attempt) =>
+    attempt.managed_credential_ref === null && attempt.create_in_flight === 1);
+  if (unanswered) {
+    if (unanswered.cleanup_token !== null || isWithin(check.key_absent_at, SECOND_SEARCH_MS, now)) return false;
+    const search = await searchAllKeys(env, unanswered.provider_key_name);
+    if (!search.found) {
+      if (!search.complete) return false;
+      if (check.key_absent_at !== null) return true;
+      await db.prepare('UPDATE issuance_checks SET key_absent_at = ? WHERE version_id = ? AND source = ?')
+        .bind(now.toISOString(), check.version_id, check.source).run();
+      return false;
+    }
+  }
+  await reconcileUnknownAttempt(db, env.OPENROUTER_MANAGEMENT_API_KEY, operation, now);
+  return hasNoKey(await listManagedOperationAttempts(db, operationId));
+}
+
+async function searchAllKeys(env: BrokerBindings, keyName: string): Promise<ManagedChildKeyLookupResult> {
+  for (let offset = 0; ;) {
+    const search = await findManagedChildKeyByName({
+      managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY, keyName, offset, fetchImpl: usEgressFetch(env),
+    });
+    if (search.found || search.complete || search.nextOffset === offset) return search;
+    offset = search.nextOffset;
+  }
+}
+
+function hasNoKey(attempts: ManagedOperationAttemptRecord[]): boolean {
+  return attempts.every((attempt) =>
     attempt.cleanup_token === null && attempt.create_in_flight === 0 && (
       attempt.outcome === 'cleaned' ||
       (attempt.managed_credential_ref === null && attempt.legacy_cleanup_state === 'resolved')

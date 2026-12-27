@@ -601,36 +601,6 @@ export async function markAttemptUnknown(db: D1Database, operationId: string, at
   await transitionManagedOperation(db, operationId, 'CREATE_UNKNOWN', now, { from: ['CREATING'], attemptIndex });
 }
 
-export async function releaseUnstartedOperationAttempt(
-  db: D1Database,
-  operationId: string,
-  attemptIndex: number,
-  now: Date,
-): Promise<boolean> {
-  const cleaned = await db
-    .prepare(
-      `UPDATE managed_operation_attempts
-          SET outcome = 'cleaned', legacy_cleanup_state = 'resolved', updated_at = ?
-        WHERE operation_id = ?
-          AND attempt_index = ?
-          AND outcome = 'unknown'
-          AND managed_credential_ref IS NULL AND cleanup_token IS NULL AND create_in_flight = 0
-          AND EXISTS (SELECT 1 FROM managed_operations WHERE operation_id = managed_operation_attempts.operation_id AND current_attempt_index = managed_operation_attempts.attempt_index AND state IN ('CREATING', 'CREATE_UNKNOWN'))
-          AND NOT EXISTS (SELECT 1 FROM managed_key_deliveries WHERE operation_id = ? AND attempt_index = ?)`,
-    )
-    .bind(now.toISOString(), operationId, attemptIndex, operationId, attemptIndex)
-    .run()
-    .catch(() => null);
-  if (Number(cleaned?.meta.changes ?? 0) !== 1) {
-    return false;
-  }
-  const released = await transitionManagedOperation(db, operationId, 'RETRY_READY', now, {
-    from: ['CREATING', 'CREATE_UNKNOWN'],
-    attemptIndex,
-  });
-  return released?.state === 'RETRY_READY';
-}
-
 export async function restoreUnstartedOperationAttempt(
   db: D1Database,
   operationId: string,

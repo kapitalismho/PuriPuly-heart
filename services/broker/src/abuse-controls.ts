@@ -2,8 +2,12 @@ import type { Context } from 'hono';
 
 import type { PublicErrorClass, PublicErrorCode } from './broker-error';
 import type { BrokerEnv } from './contract';
-import { countIssuedInWindow, isTrialHardwareUsed, runOnEntitlements } from './managed-entitlements';
-import type { ManagedIssueMetadata } from './managed-issuance';
+import {
+  countIssuedInWindow,
+  isTrialHardwareUsed,
+  runOnEntitlements,
+  type CapExclusion,
+} from './managed-entitlements';
 import {
   deriveStableNetworkIdentityDigest,
   networkIdentityMigrationStateStatement,
@@ -59,7 +63,7 @@ export interface ManagedDailyIssuanceCapState {
 }
 
 export interface ManagedDailyIssuanceCapOptions {
-  excludeCurrent?: ManagedIssueMetadata;
+  exclude?: CapExclusion;
 }
 export interface RequestNetworkMetadata {
   mode: NetworkIdentityWriteMode;
@@ -738,14 +742,7 @@ export async function getManagedDailyIssuanceCapState(
     now,
     controls.newActiveEntitlementsPerDay.windowDays,
   );
-  const { excludeCurrent } = options;
-  const count = await countIssuedInWindow(
-    db,
-    window,
-    excludeCurrent?.issueSource === 'discord'
-      ? { installationId: excludeCurrent.subjectRef }
-      : excludeCurrent && { source: 'qq', subjectRef: excludeCurrent.subjectRef, issueRef: excludeCurrent.issueRef },
-  );
+  const count = await countIssuedInWindow(db, window, options.exclude);
   const reached = count >= maxCount;
   return {
     reached,
