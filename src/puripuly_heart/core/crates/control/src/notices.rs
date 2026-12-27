@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Failure, Origin, Turn, TurnId};
+use puripuly_base::{Channel, Failure, Turn, TurnId};
 use puripuly_captions::Report;
 use puripuly_catalog::{Diagnostic, Event as Happened, turn_identity};
 use puripuly_host::Circumstances;
@@ -96,7 +96,7 @@ impl<R: Runtime> Shared<R> {
         if let Some(puri) = self.runtime.chat() {
             puri.heard(turn);
         }
-        core.live.show(turn, turn.origin == Origin::Direct);
+        core.live.show(turn);
         let before = core.history.entries().len();
         if core.history.apply(turn, crate::start::time_of_day) {
             let entries = core.history.entries();
