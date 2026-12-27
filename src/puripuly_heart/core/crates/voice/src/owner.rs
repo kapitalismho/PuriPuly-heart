@@ -294,7 +294,7 @@ impl Owner {
         let settings = self.settings.borrow_and_update().clone();
         let voice = &settings.intent.voice_input;
         if voice.enabled && !std::mem::replace(&mut self.prepared, true) {
-            spawn_blocking(|| {
+            local::with_rules(|| {
                 local::prepare();
                 questions::prepare();
             });
