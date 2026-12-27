@@ -9,7 +9,6 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use byteorder::{LittleEndian, ReadBytesExt};
 use parapper_models::backend::reazon_ort::{
     DEFAULT_HOTWORD_PHRASE_MULTIPLIER, ReazonDecodingStrategy, ReazonSpeechOrtAsrEngine,
 };
@@ -143,10 +142,25 @@ fn payload_bytes(samples: u64) -> Result<u64> {
 }
 
 fn read_samples(stdin: &mut impl Read, samples: u64) -> Result<Vec<f32>> {
-    let mut audio = vec![0.0; usize::try_from(samples)?];
-    stdin
-        .read_f32_into::<LittleEndian>(&mut audio)
-        .context("audio payload ended early")?;
+    let count = usize::try_from(samples)?;
+    let mut audio = Vec::with_capacity(count);
+    let mut buffer = [0_u8; 8192];
+    while audio.len() < count {
+        let remaining = count - audio.len();
+        let bytes = remaining.min(buffer.len() / 4) * 4;
+        let chunk = &mut buffer[..bytes];
+        stdin
+            .read_exact(chunk)
+            .context("audio payload ended early")?;
+        audio.extend(
+            chunk
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(f32::from_le_bytes),
+        );
+    }
     Ok(audio)
 }
 
