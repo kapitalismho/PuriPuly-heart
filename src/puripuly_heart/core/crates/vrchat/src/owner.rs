@@ -578,13 +578,9 @@ impl Owner {
         self.connection = settings;
         if moved {
             self.faults.clear();
-            self.retire_discovery();
             self.finish_retry(Some(RediscoveryReason::ConnectionChanged));
-            self.starting = false;
+            self.lose_discovery();
             self.receiver = None;
-            self.status.query_running = false;
-            self.status.advertised_port = None;
-            self.status.remote = None;
             self.status.query_failed = false;
             self.status.listener = ListenerObservation::default();
             self.open().await;
@@ -668,7 +664,6 @@ impl Owner {
                 service,
                 observation,
                 failure,
-                changed,
                 announce,
             }) => {
                 if let Some(failure) = &failure {
@@ -683,14 +678,12 @@ impl Owner {
                     host: service.host.to_string(),
                     send_port: service.send_port,
                 });
-                if changed {
-                    let port = self
-                        .status
-                        .remote
-                        .as_ref()
-                        .and_then(|remote| remote.send_port);
-                    self.aim(host.to_string(), port.unwrap_or(self.types.port));
-                }
+                let port = self
+                    .status
+                    .remote
+                    .as_ref()
+                    .and_then(|remote| remote.send_port);
+                self.aim(host.to_string(), port.unwrap_or(self.types.port));
                 if announce {
                     self.greet();
                 }
