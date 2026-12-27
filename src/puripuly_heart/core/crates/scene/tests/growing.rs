@@ -134,15 +134,14 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
 
     let old = logs.join("output_log_2026-09-07_01-48-58.txt");
     fs::write(&old, joined("Old", PEER) + &picture(r"C:\old.png"))?;
-    let wanted = Wanted {
-        room: true,
-        photos: true,
-        program: None,
-    };
     let (scene, mut reports) = start(Setup {
         directory: logs.clone(),
         program,
-        wanted: wanted.clone(),
+        wanted: Wanted {
+            room: true,
+            photos: true,
+            program: None,
+        },
     })?;
     let nobody = room(&mut reports, |sight| !sight.vrchat_required).await?;
     ensure!(nobody.room.is_none());
@@ -169,12 +168,9 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
     people(&scene, Some(1)).await?;
     game.write(&picture(r"C:\one.png"))?;
     ensure!(taken(&mut reports).await? == Path::new(r"C:\one.png"));
-    scene.configure(Wanted {
-        room: false,
-        ..wanted.clone()
-    });
+    scene.configure(|wanted| wanted.room = false);
     room(&mut reports, |sight| sight.room.is_none()).await?;
-    scene.configure(wanted.clone());
+    scene.configure(|wanted| wanted.room = true);
     room(&mut reports, |sight| sight.room.is_some()).await?;
 
     game.write(&line(&format!("Joining {ROOM}")))?;
@@ -192,10 +188,7 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
     ensure!(taken(&mut reports).await? == Path::new(r"C:\last.png"));
     people(&scene, None).await?;
     room(&mut reports, |sight| sight.room.is_none()).await?;
-    scene.configure(Wanted {
-        room: false,
-        ..wanted
-    });
+    scene.configure(|wanted| wanted.room = false);
 
     let mut game = Game::start(&executable, &logs, 2)?;
     game.enter(ROOM, &[("Self", SELF)])?;
@@ -225,33 +218,29 @@ async fn nobody_is_counted_while_the_log_of_the_game_is_uncertain() -> Result<()
     let executable = folder.path().join(&program);
     let shell = std::env::var_os("ComSpec").context("no ComSpec")?;
     fs::copy(shell, &executable)?;
-    let any = Wanted {
-        room: true,
-        ..Wanted::default()
-    };
-    let chosen = Wanted {
-        program: Some(ProcessTarget::Vrchat(r"c:\games\vrchat.exe".into())),
-        ..any.clone()
-    };
+    let chosen = ProcessTarget::Vrchat(r"c:\games\vrchat.exe".into());
     let (scene, mut reports) = start(Setup {
         directory: logs.clone(),
         program,
-        wanted: any.clone(),
+        wanted: Wanted {
+            room: true,
+            ..Wanted::default()
+        },
     })?;
     let absent = |sight: &Sight| sight.room.is_none() && sight.vrchat_required;
     room(&mut reports, |sight| !sight.vrchat_required).await?;
-    scene.configure(chosen.clone());
+    scene.configure(|wanted| wanted.program = Some(chosen.clone()));
     room(&mut reports, absent).await?;
-    scene.configure(any.clone());
+    scene.configure(|wanted| wanted.program = None);
     room(&mut reports, |sight| !sight.vrchat_required).await?;
 
     let private = format!("{ROOM}~private({SELF})");
     let mut game = Game::start(&executable, &logs, 0)?;
     game.enter(&private, &[("Self", SELF), ("Peer", PEER)])?;
     room(&mut reports, |sight| sight.room.is_some()).await?;
-    scene.configure(chosen);
+    scene.configure(|wanted| wanted.program = Some(chosen));
     room(&mut reports, absent).await?;
-    scene.configure(any);
+    scene.configure(|wanted| wanted.program = None);
     room(&mut reports, |sight| sight.room.is_some()).await?;
 
     let mut second = Game::start(&executable, &logs, 2)?;

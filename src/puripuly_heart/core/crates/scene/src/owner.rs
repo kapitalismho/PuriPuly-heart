@@ -60,8 +60,13 @@ unsafe impl Send for Orders {}
 unsafe impl Sync for Orders {}
 
 impl Orders {
-    fn set(&self, wanted: Option<Wanted>) {
-        *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = wanted;
+    fn change(&self, change: impl FnOnce(&mut Option<Wanted>)) {
+        let mut wanted = self.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = wanted.clone();
+        change(&mut wanted);
+        if *wanted == before {
+            return;
+        }
         if let Err(error) = unsafe { SetEvent(*self.news) } {
             log::error!("VRChat log reader could not be woken: {error}");
         }
@@ -119,8 +124,12 @@ pub fn start(setup: Setup) -> io::Result<(SceneHandle, mpsc::UnboundedReceiver<R
 }
 
 impl SceneHandle {
-    pub fn configure(&self, wanted: Wanted) {
-        self.orders.set(Some(wanted));
+    pub fn configure(&self, change: impl FnOnce(&mut Wanted)) {
+        self.orders.change(|wanted| {
+            if let Some(wanted) = wanted {
+                change(wanted);
+            }
+        });
     }
 
     pub fn watch(&self) -> watch::Receiver<Status> {
@@ -128,7 +137,7 @@ impl SceneHandle {
     }
 
     pub async fn close(&self) {
-        self.orders.set(None);
+        self.orders.change(|wanted| *wanted = None);
         let mut status = self.status.clone();
         while status.changed().await.is_ok() {}
     }
