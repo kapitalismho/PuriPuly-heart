@@ -106,10 +106,10 @@ final class SettingsModel extends ChangeNotifier {
       (this[key] as Map<Object?, Object?>? ?? const {}).cast<String, Object?>();
   double number(String key) => (this[key] as num? ?? 0).toDouble();
 
-  void receive(SettingsState state, Map<String, Object?> values) {
+  void receive(SettingsState state) {
     revision = state.revision;
     withheld = state.withheld.toSet();
-    _saved = values;
+    _saved = state.values.raw;
     notifyListeners();
     review();
   }
@@ -386,8 +386,7 @@ final class CoreState {
       );
     }
     if (sections.settings case final value?) {
-      final raw = ((json['sections'] as Map)['settings'] as Map)['values'];
-      settings.receive(value, (raw as Map).cast<String, Object?>());
+      settings.receive(value);
       final locale = settings.text('locale');
       if (Catalog.resolveLocale(locale) != catalog.value.locale) {
         catalog.value = Catalog(locale);

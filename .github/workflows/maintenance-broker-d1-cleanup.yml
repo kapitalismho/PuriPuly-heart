@@ -164,14 +164,15 @@ jobs:
               hardware_hash_literal = sql_literal(hardware_hash)
               target_installations = f"""
             SELECT DISTINCT e.installation_id
-              FROM openrouter_entitlements e
+              FROM managed_entitlements e
               JOIN installations i ON i.installation_id = e.installation_id
-             WHERE e.status IN ('pending_release', 'active')
+             WHERE e.budget_usd IS NOT NULL
+               AND e.revoked = 0
+               AND e.status <> 'expired'
                AND (
-                 (e.verified_hardware_hash = {hardware_hash_literal} AND e.verified_hardware_hash_salt_version = {salt_version})
+                 (e.hardware_hash = {hardware_hash_literal} AND e.hardware_hash_salt_version = {salt_version})
                  OR (
-                   e.verified_hardware_hash IS NULL
-                   AND e.verified_hardware_hash_salt_version IS NULL
+                   e.hardware_hash IS NULL
                    AND i.hardware_hash = {hardware_hash_literal}
                    AND i.hardware_hash_salt_version = {salt_version}
                  )
@@ -182,22 +183,23 @@ jobs:
           {target_installations}
           )
           SELECT i.installation_id,
+                 e.source,
+                 e.subject_ref,
                  e.status,
+                 e.revoked,
+                 e.budget_usd,
                  e.managed_credential_ref,
-                 COALESCE(e.discord_user_ref, di.discord_user_ref) AS discord_user_ref,
-                 e.discord_issue_status,
                  e.issued_at,
                  e.expires_at,
-                 e.verified_hardware_hash,
-                 e.verified_hardware_hash_salt_version,
+                 e.hardware_hash AS verified_hardware_hash,
+                 e.hardware_hash_salt_version AS verified_hardware_hash_salt_version,
                  i.hardware_hash,
                  i.hardware_hash_salt_version,
                  i.created_at,
                  i.last_seen_at
             FROM target_installations t
             JOIN installations i ON i.installation_id = t.installation_id
-            LEFT JOIN openrouter_entitlements e ON e.installation_id = t.installation_id
-            LEFT JOIN discord_identities di ON di.entitlement_installation_id = i.installation_id
+            LEFT JOIN managed_entitlements e ON e.installation_id = t.installation_id
            ORDER BY i.created_at ASC;
           """
           Path(".maintenance-inspect.sql").write_text(sql.strip() + "\n", encoding="utf-8")
@@ -246,7 +248,6 @@ jobs:
 
           rows = d1_rows(Path(".maintenance-inspect.json"))
           installation_ids = unique_non_empty([row.get('installation_id') for row in rows])
-          discord_user_refs = unique_non_empty([row.get('discord_user_ref') for row in rows])
 
           def in_list(values: list[str]) -> str:
               return ', '.join(sql_literal(value) for value in values)
@@ -259,21 +260,17 @@ jobs:
               delete_oauth_sessions = (
                   f"DELETE FROM discord_oauth_sessions WHERE installation_id IN ({installation_in});"
               )
+              delete_entitlements = (
+                  f"DELETE FROM managed_entitlements WHERE installation_id IN ({installation_in});"
+              )
               delete_installations = (
                   f"DELETE FROM installations WHERE installation_id IN ({installation_in});"
               )
           else:
               delete_request_events = "SELECT 'no matching broker_request_events' AS skipped;"
               delete_oauth_sessions = "SELECT 'no matching discord_oauth_sessions' AS skipped;"
+              delete_entitlements = "SELECT 'no matching managed_entitlements' AS skipped;"
               delete_installations = "SELECT 'no matching installations' AS skipped;"
-
-          if discord_user_refs:
-              delete_discord_identities = (
-                  "DELETE FROM discord_identities "
-                  f"WHERE discord_user_ref IN ({in_list(discord_user_refs)});"
-              )
-          else:
-              delete_discord_identities = "SELECT 'no matching discord_identities' AS skipped;"
 
           Path(".maintenance-delete-request-events.sql").write_text(
               delete_request_events + "\n", encoding="utf-8"
@@ -281,11 +278,11 @@ jobs:
           Path(".maintenance-delete-oauth-sessions.sql").write_text(
               delete_oauth_sessions + "\n", encoding="utf-8"
           )
+          Path(".maintenance-delete-entitlements.sql").write_text(
+              delete_entitlements + "\n", encoding="utf-8"
+          )
           Path(".maintenance-delete-installations.sql").write_text(
               delete_installations + "\n", encoding="utf-8"
-          )
-          Path(".maintenance-delete-discord-identities.sql").write_text(
-              delete_discord_identities + "\n", encoding="utf-8"
           )
           PY
 
@@ -297,13 +294,13 @@ jobs:
           pnpm exec wrangler d1 execute puripuly-heart-broker --remote --config wrangler.production.jsonc --command "$delete_oauth_sessions_sql" --json > .maintenance-delete-oauth-sessions.json
           cat .maintenance-delete-oauth-sessions.json
 
+          delete_entitlements_sql="$(tr '\n' ' ' < .maintenance-delete-entitlements.sql)"
+          pnpm exec wrangler d1 execute puripuly-heart-broker --remote --config wrangler.production.jsonc --command "$delete_entitlements_sql" --json > .maintenance-delete-entitlements.json
+          cat .maintenance-delete-entitlements.json
+
           delete_installations_sql="$(tr '\n' ' ' < .maintenance-delete-installations.sql)"
           pnpm exec wrangler d1 execute puripuly-heart-broker --remote --config wrangler.production.jsonc --command "$delete_installations_sql" --json > .maintenance-delete-installations.json
           cat .maintenance-delete-installations.json
-
-          delete_discord_identities_sql="$(tr '\n' ' ' < .maintenance-delete-discord-identities.sql)"
-          pnpm exec wrangler d1 execute puripuly-heart-broker --remote --config wrangler.production.jsonc --command "$delete_discord_identities_sql" --json > .maintenance-delete-discord-identities.json
-          cat .maintenance-delete-discord-identities.json
 
       - name: Re-inspect after delete
         if: ${{ github.event.inputs.mode == 'delete' }}

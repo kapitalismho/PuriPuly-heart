@@ -516,10 +516,6 @@ pub trait OverlayFrameSubmitter {
         Ok(())
     }
 
-    fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
-        None
-    }
-
     fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
         None
     }
@@ -552,21 +548,6 @@ impl OpenVrOutputAdapter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FrameTimingSample {
-    pub frame_index: u32,
-    pub num_frame_presents: u32,
-    pub num_mis_presented: u32,
-    pub num_dropped_frames: u32,
-    pub system_time_seconds: f64,
-    pub client_frame_interval_ms: f32,
-    pub present_call_cpu_ms: f32,
-    pub wait_for_present_cpu_ms: f32,
-    pub compositor_render_cpu_ms: f32,
-    pub total_render_gpu_ms: f32,
-    pub post_submit_gpu_ms: f32,
-}
-
 pub fn submit_texture<T: OverlayTextureSubmitter>(
     openvr: &T,
     frame: &RenderedFrame,
@@ -583,7 +564,6 @@ pub struct FakeOpenVr {
     call_sequence: RefCell<Vec<&'static str>>,
     spatial_reanchor_count: Cell<usize>,
     visible: Cell<bool>,
-    observed_visible: Cell<Option<bool>>,
     pending_events: RefCell<VecDeque<OpenVrRuntimeEvent>>,
 }
 
@@ -598,10 +578,6 @@ impl FakeOpenVr {
 
     pub fn spatial_reanchor_count(&self) -> usize {
         self.spatial_reanchor_count.get()
-    }
-
-    pub fn set_observed_overlay_visible(&self, visible: Option<bool>) {
-        self.observed_visible.set(visible);
     }
 
     pub fn push_runtime_event(&self, event: OpenVrRuntimeEvent) {
@@ -849,10 +825,6 @@ impl OverlayFrameSubmitter for OpenVrOverlay {
 
     fn release_resources(&mut self) -> Result<(), OpenVrError> {
         self.backend.release_resources()
-    }
-
-    fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
-        self.backend.sample_frame_timing()
     }
 
     fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
@@ -1383,15 +1355,6 @@ impl OpenVrBackend {
         }
     }
 
-    fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
-        match self {
-            #[cfg(windows)]
-            Self::Windows(openvr) => openvr.sample_frame_timing(),
-            #[cfg(not(windows))]
-            Self::Test(_) => None,
-        }
-    }
-
     fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
         match self {
             #[cfg(windows)]
@@ -1707,30 +1670,6 @@ impl WindowsOpenVrOverlay {
         }
     }
 
-    fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
-        let compositor_api = self.compositor_api?;
-        let get_frame_timing = unsafe { (*compositor_api).GetFrameTiming }?;
-        let mut timing: openvr_sys::Compositor_FrameTiming = unsafe { std::mem::zeroed() };
-        timing.m_nSize = std::mem::size_of::<openvr_sys::Compositor_FrameTiming>() as u32;
-        let ok = unsafe { get_frame_timing(&mut timing, 0) };
-        if !ok {
-            return None;
-        }
-        Some(FrameTimingSample {
-            frame_index: timing.m_nFrameIndex,
-            num_frame_presents: timing.m_nNumFramePresents,
-            num_mis_presented: timing.m_nNumMisPresented,
-            num_dropped_frames: timing.m_nNumDroppedFrames,
-            system_time_seconds: timing.m_flSystemTimeInSeconds,
-            client_frame_interval_ms: timing.m_flClientFrameIntervalMs,
-            present_call_cpu_ms: timing.m_flPresentCallCpuMs,
-            wait_for_present_cpu_ms: timing.m_flWaitForPresentCpuMs,
-            compositor_render_cpu_ms: timing.m_flCompositorRenderCpuMs,
-            total_render_gpu_ms: timing.m_flTotalRenderGpuMs,
-            post_submit_gpu_ms: timing.m_flPostSubmitGpuMs,
-        })
-    }
-
     fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
         let compositor_api = self.compositor_api?;
         let scene_focus_process = unsafe { (*compositor_api).GetCurrentSceneFocusProcess }?;
@@ -1937,10 +1876,7 @@ impl OverlayFrameSubmitter for FakeOpenVr {
     }
 
     fn set_overlay_visible(&mut self, visible: bool) -> Result<(), OpenVrError> {
-        let actual_visible = self
-            .observed_overlay_visible()
-            .unwrap_or_else(|| self.visible.get());
-        if actual_visible != visible {
+        if self.visible.get() != visible {
             let api = if visible {
                 "ShowOverlay"
             } else {
@@ -1948,19 +1884,12 @@ impl OverlayFrameSubmitter for FakeOpenVr {
             };
             self.last_call.replace(Some(api.to_string()));
             self.visible.set(visible);
-            self.observed_visible.set(Some(visible));
-        } else {
-            self.visible.set(visible);
         }
         Ok(())
     }
 
     fn observed_overlay_visible(&self) -> Option<bool> {
-        Some(
-            self.observed_visible
-                .get()
-                .unwrap_or_else(|| self.visible.get()),
-        )
+        Some(self.visible.get())
     }
 
     fn poll_runtime_events(&mut self, max_events: usize) -> Vec<OpenVrRuntimeEvent> {

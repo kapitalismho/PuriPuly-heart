@@ -13,7 +13,7 @@ use puripuly_local::Local;
 use puripuly_models::ModelsHandle;
 use puripuly_network::{HttpClients, Secret};
 use puripuly_recognition::{self as recognition, Stop};
-use puripuly_speech::{self as speech, Cutting, Ear, EarState, Level, Mute, Presence};
+use puripuly_speech::{self as speech, Cutting, Ear, Level, Mute};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
 use tokio::task::{AbortHandle, spawn_blocking};
@@ -189,7 +189,7 @@ type Running<T> = Option<Pin<Box<dyn Future<Output = Result<T, Arc<Failure>>> + 
 struct Hearing {
     ear: Option<Ear>,
     heard: Option<UnboundedReceiver<Heard>>,
-    state: watch::Receiver<EarState>,
+    failure: watch::Receiver<Option<Failure>>,
     level: watch::Receiver<Level>,
     captured: Option<watch::Receiver<Captured>>,
 }
@@ -249,12 +249,12 @@ async fn result<T>(running: &mut Running<T>) -> Result<T, Arc<Failure>> {
 
 async fn heard(
     heard: &mut Option<UnboundedReceiver<Heard>>,
-    state: &mut watch::Receiver<EarState>,
+    failure: &mut watch::Receiver<Option<Failure>>,
 ) -> Option<Heard> {
     match heard {
         Some(heard) => heard.recv().await,
         None => {
-            while state.changed().await.is_ok() {}
+            while failure.changed().await.is_ok() {}
             None
         }
     }
@@ -275,7 +275,7 @@ async fn from_ear(ear: &mut Option<Hearing>, measuring: bool) -> Next {
         return pending().await;
     };
     tokio::select! {
-        heard = heard(&mut ear.heard, &mut ear.state) => Next::Heard(heard),
+        heard = heard(&mut ear.heard, &mut ear.failure) => Next::Heard(heard),
         () = changed(ear.captured.as_mut()) => Next::Captured,
         () = changed(measuring.then_some(&mut ear.level)) => {
             Next::Level(*ear.level.borrow_and_update())
@@ -505,19 +505,15 @@ impl Owner {
         let Some(opened) = self.held.take() else {
             unreachable!("an ear is made of the sound that was opened");
         };
-        let smart_turn = match settings.cutting {
-            Cutting::ForDelivery { smart_turn, .. } => {
-                lines::smart_turn(smart_turn);
-                smart_turn.then_some(opened.judges.smart_turn)
-            }
-            _ => None,
-        };
+        if let Cutting::ForDelivery { smart_turn, .. } = settings.cutting {
+            lines::smart_turn(smart_turn);
+        }
         let made = self.timeline.listen(speech::Setup {
             source: opened.source,
             settings,
             mute: self.mute,
             silero: opened.silero,
-            smart_turn,
+            smart_turn: Some(opened.judges.smart_turn),
         });
         let (ear, heard) = match made {
             Ok(made) => made,
@@ -528,7 +524,7 @@ impl Owner {
                 return;
             }
         };
-        let (state, level) = (ear.state(), ear.level());
+        let (failure, level) = (ear.failure(), ear.level());
         ear.share_segments(self.shares_segments);
         if matches!(plan.hearer, Hearer::Recognizer(_)) {
             ear.direct(speech::Direct::Route(self.direct));
@@ -544,7 +540,7 @@ impl Owner {
         self.ear = Some(Hearing {
             ear: Some(ear),
             heard,
-            state,
+            failure,
             level,
             captured: opened.captured,
         });
@@ -586,13 +582,7 @@ impl Owner {
     }
 
     fn ear_ended(&mut self) {
-        let failure = self
-            .ear
-            .take()
-            .and_then(|ear| match &ear.state.borrow().presence {
-                Presence::Ended(failure) => failure.clone(),
-                _ => None,
-            });
+        let failure = self.ear.take().and_then(|ear| ear.failure.borrow().clone());
         if let Mute::Unknown { .. } = self.mute {
             self.mute = Mute::Unknown {
                 since: self.tools.clock.now(),

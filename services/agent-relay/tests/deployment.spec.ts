@@ -229,7 +229,7 @@ describe('manual relay deployment preparation', () => {
       return { ...testEnv(), AGENT_DECISION_MODE: 'decider-only', AGENT_MUSE_MODE: 'benchmark-only', ...config.vars, AGENT_USAGE_DB: db };
     };
     const request = (kind: 'classify' | 'respond', id: number) => new Request(`https://relay.test/v1/${kind}`, {
-      method: 'POST', headers: authHeaders(), body: JSON.stringify({ agent_protocol: 6, turn_id: id.toString(16).padStart(32, '0'),
+      method: 'POST', headers: authHeaders(), body: JSON.stringify({ agent_protocol: 10, turn_id: id.toString(16).padStart(32, '0'),
         ...(kind === 'classify' ? { input: [{ role: 'user', content: 'Synthetic caption question' }] }
           : { route: 'social', effort: 'low', allow_tools: false, input: [{ role: 'user', content: 'Hello' }] }) }),
     });

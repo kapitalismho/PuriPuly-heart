@@ -8,7 +8,6 @@ use futures_util::FutureExt;
 use serde_json::json;
 use puripuly_messages::renderer::Surface;
 use thiserror::Error;
-use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 
 use crate::basic_scroll::{CaptionOutput, Geometry, MAX_MOTION_HZ};
@@ -31,8 +30,8 @@ use crate::presentation::{
 };
 use crate::renderer::{
     has_drawable_caption_text, CaptionBlock, CaptionBlockVariant, CaptionChannel,
-    CaptionLayoutResult, CaptionPresentation, CaptionRenderer, FontSource, RenderDiagnostics,
-    RenderedFrame, ScrollSource, SpeakerStyle,
+    CaptionPresentation, CaptionRenderer, FontSource, RenderDiagnostics, RenderedFrame,
+    ScrollSource, SpeakerStyle,
 };
 use crate::retry_episode::{
     FreshRetryChannel, FreshRetryPolicy as NativeFreshRetryPolicy,
@@ -233,7 +232,6 @@ pub struct PresentationRuntime {
     steamvr_scene_app: Option<SteamVrSceneApp>,
     steamvr_version: Option<String>,
     visibility_request_pending: Option<bool>,
-    last_submitted_had_self: bool,
     stopped: bool,
     state: OverlayState,
     redraw_requested: bool,
@@ -351,7 +349,6 @@ impl PresentationRuntime {
             steamvr_scene_app: None,
             steamvr_version: None,
             visibility_request_pending: None,
-            last_submitted_had_self: false,
             stopped: false,
             state: OverlayState::default(),
             redraw_requested: false,
@@ -396,18 +393,8 @@ impl PresentationRuntime {
         self.stopped
     }
 
-    pub fn mark_ready_for_test(&mut self) {
-        self.ready = true;
-    }
-
     pub fn ready_sent(&self) -> bool {
         self.ready
-    }
-
-    pub async fn submit_first_texture_for_test(&mut self) -> Result<(), RuntimeFailure> {
-        self.first_texture_submitted = true;
-        self.ready = true;
-        Ok(())
     }
 
     pub fn apply_snapshot(
@@ -930,7 +917,7 @@ impl PresentationRuntime {
             } else if blocks.is_empty() {
                 renderer.render_empty_frame()
             } else {
-                renderer.render_blocks_with_debug_overlay(blocks.as_ref().clone(), None)
+                renderer.render_blocks(blocks.as_ref().clone())
             };
             let cpu_render_us = duration_us(render_started.elapsed());
             if recompose {
@@ -957,7 +944,6 @@ impl PresentationRuntime {
             self.emit_renderer_degradation_if_changed(logger, frame.diagnostics())
                 .await?;
         }
-        let self_block_count = visible_self_block_count(frame.layout());
         if let Some(preempted) = self.wait_for_producer(renderer, pipe, preemptible,
             Some((presentation_correlation, presentation_backend))).await? {
             return Ok(Some(preempted));
@@ -1078,7 +1064,6 @@ impl PresentationRuntime {
         self.last_presentation_backend = Some(presentation_backend);
         let first_submission = !self.first_texture_submitted;
         self.first_texture_submitted = true;
-        self.last_submitted_had_self = self_block_count > 0;
         #[cfg(windows)]
         renderer.flush_submitted_frame();
         if should_show_after_submit {
@@ -1343,32 +1328,16 @@ fn frame_content_identity(blocks: &[CaptionBlock], presentation: &CaptionPresent
     hasher.finish()
 }
 
-#[derive(Debug, Clone)]
-pub struct NativePresentationRetryHandle {
-    sender: mpsc::Sender<()>,
-}
-
 pub const NATIVE_FRESH_RETRY_CADENCE: Duration = Duration::from_millis(100);
 pub const NATIVE_FRESH_RETRY_DEADLINE: Duration = Duration::from_millis(500);
 pub const NATIVE_FRESH_RETRY_MAX_COMPLETED: u32 = 5;
 pub const NATIVE_STREAM_RETRY_MAX_COMPLETED: u32 = 4;
 pub const NATIVE_READINESS_NO_PROGRESS_TIMEOUT: Duration = Duration::from_secs(2);
 
-impl NativePresentationRetryHandle {
-    pub fn request(&self) -> bool {
-        match self.sender.try_send(()) {
-            Ok(()) | Err(mpsc::error::TrySendError::Full(())) => true,
-            Err(mpsc::error::TrySendError::Closed(())) => false,
-        }
-    }
-}
-
 pub struct NativePresentationOwner<S: OverlayFrameSubmitter> {
     runtime: PresentationRuntime,
     renderer: Option<CaptionRenderer>,
     openvr: Option<S>,
-    retry_sender: Option<mpsc::Sender<()>>,
-    retry_receiver: mpsc::Receiver<()>,
     retry_policy: NativeFreshRetryPolicy,
     retry_episodes: RetryEpisodes,
     successful_attempt_audit: VecDeque<PresentationCorrelation>,
@@ -1397,15 +1366,12 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         openvr: S,
         profile: QuietTailProfile,
     ) -> Self {
-        let (retry_sender, retry_receiver) = mpsc::channel(1);
         let mut runtime = PresentationRuntime::new(snapshot);
         runtime.configure_retry_profile(profile.id());
         Self {
             runtime,
             renderer: Some(renderer),
             openvr: Some(openvr),
-            retry_sender: Some(retry_sender),
-            retry_receiver,
             retry_policy: NativeFreshRetryPolicy::new(
                 NATIVE_FRESH_RETRY_CADENCE,
                 profile.scheduling_wall(),
@@ -1488,18 +1454,8 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         &self.runtime
     }
 
-    pub fn retry_handle(&self) -> NativePresentationRetryHandle {
-        NativePresentationRetryHandle {
-            sender: self
-                .retry_sender
-                .as_ref()
-                .expect("active native presentation owner")
-                .clone(),
-        }
-    }
-
     pub fn resources_released(&self) -> bool {
-        self.renderer.is_none() && self.openvr.is_none() && self.retry_sender.is_none()
+        self.renderer.is_none() && self.openvr.is_none()
     }
 
     #[doc(hidden)]
@@ -1876,7 +1832,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 records,
                 dropped_records,
                 logger_dropped_records: logger.dropped_records(),
-                reliable_delivery_failures: logger.reliable_delivery_failures(),
                 completed: outcome.is_ok(),
                 primary_failure_reason,
                 cleanup_failure_reason,
@@ -1972,14 +1927,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             .schedules()
             .filter(|schedule| self.fresh_wake(schedule) <= now)
             .map(|schedule| schedule.channel)
-            .collect()
-    }
-
-    fn active_fresh_schedules(&self, now: Instant) -> Vec<NativeFreshSchedule> {
-        self.retry_episodes
-            .schedules()
-            .filter(|schedule| self.fresh_wake(schedule) <= now && now <= schedule.deadline)
-            .cloned()
             .collect()
     }
 
@@ -2283,8 +2230,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         }
         let stop_result = if let Some(reason) = stop_reason {
             self.runtime_stop_reason = Some(reason);
-            self.retry_sender = None;
-            self.retry_receiver.close();
             self.runtime.shutdown_presentation();
             pipe
                 .stopping(reason)
@@ -2424,47 +2369,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         }
                         None
                     }
-                    retry = self.retry_receiver.recv() => {
-                        if retry.is_none() {
-                            return Ok(());
-                        }
-                        let captured_schedules = self.active_fresh_schedules(Instant::now());
-                        for schedule in &captured_schedules {
-                            self.runtime.pending_presentation_causes.insert(Self::intent_cause(
-                                schedule,
-                                PresentationCauseKind::ActiveRetryIntent,
-                            ));
-                        }
-                        if self.runtime.has_accepted_due_work() {
-                            self.arm_due_deadline();
-                        }
-                        self.runtime.request_native_presentation_retry();
-                        match self.present_due_frame(pipe, logger).await? {
-                            Some(outcome) => {
-                                if matches!(&outcome, FrameCycleOutcome::Submitted) {
-                                    self.capture_successful_attempt();
-                                    self.satisfy_schedules_from_last_submission(
-                                        logger,
-                                        &captured_schedules,
-                                        PresentationCauseKind::ActiveRetryIntent,
-                                    ).await?;
-                                } else {
-                                    for schedule in captured_schedules {
-                                        self.runtime.pending_presentation_causes.remove(Self::intent_cause(
-                                            &schedule,
-                                            PresentationCauseKind::ActiveRetryIntent,
-                                        ));
-                                    }
-                                }
-                                pending_message = outcome.pending_message();
-                            }
-                            None => {
-                                self.remove_temporary_intent_causes(&captured_schedules);
-                                pending_message = None;
-                            }
-                        }
-                        None
-                    }
                     _ = sleep_until(hide_deadline.unwrap_or_else(Instant::now)), if hide_deadline.is_some() => {
                         let openvr = self.openvr.as_mut().expect("active OpenVR session");
                         self.runtime.handle_hide_deadline(openvr).await?;
@@ -2536,8 +2440,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
     }
 
     async fn teardown(&mut self) -> Result<(), RuntimeFailure> {
-        self.retry_sender = None;
-        self.retry_receiver.close();
         for schedule in self.retry_episodes.clear() {
             self.push_fresh_retry_audit(schedule, "teardown");
         }
@@ -2603,14 +2505,6 @@ fn logical_caption_identity(state: &OverlayState) -> LogicalCaptionIdentity {
     )
 }
 
-fn visible_self_block_count(layout: &CaptionLayoutResult) -> usize {
-    layout
-        .visible_blocks
-        .iter()
-        .filter(|block| block.channel == Some(CaptionChannel::SelfChannel))
-        .count()
-}
-
 fn startup_error_from_preflight(error: OpenVrStartupPreflightError) -> StartupError {
     match error {
         OpenVrStartupPreflightError::SteamVrNotInstalled => StartupError::SteamVrNotInstalled,
@@ -2630,17 +2524,16 @@ async fn run_over_pipe() -> i32 {
     };
     let logger = OverlayLogger::open();
     let instance = std::process::id().to_string();
-    let exit_code = match prepare_over_pipe(&mut pipe, &instance, &logger).await {
+    match prepare_over_pipe(&mut pipe, &instance, &logger).await {
         Ok(Some(captions)) => captions.present(pipe, &logger).await,
         Ok(None) => 0,
         Err(error) => {
             emit_startup_failure(&logger, &error).await;
+            let _ = logger.shutdown();
             let _ = pipe.failed_to_start(&error);
             error.exit_code()
         }
-    };
-    let _ = logger.shutdown();
-    exit_code
+    }
 }
 
 async fn prepare_over_pipe(
@@ -2929,6 +2822,20 @@ pub(crate) mod tests {
     use crate::logging::OverlayLogger;
     use crate::quiet_tail::{HandoffExperiment, QuietTailProfile};
 
+    #[tokio::test]
+    async fn a_startup_failure_is_logged_with_its_native_cause_before_the_logger_ends() {
+        let stderr = ControlledSink::new(ControlledSinkMode::Success);
+        let logger =
+            OverlayLogger::from_streams(Box::new(std::io::sink()), Box::new(stderr.clone()));
+        let error = super::StartupError::OpenVrInit(NativeFailure::new("openvr_init", Some(101)));
+        super::emit_startup_failure(&logger, &error).await;
+        logger.shutdown().unwrap();
+        assert_eq!(
+            String::from_utf8(stderr.contents()).unwrap(),
+            "[overlay][ERROR] startup_failure reason=openvr_init_failed native_failure={\"native_stage\":\"openvr_init\",\"native_code\":101}\n"
+        );
+    }
+
     #[test]
     fn runtime_and_startup_failure_reasons_preserve_first_distinct_cause() {
         assert_eq!(
@@ -3143,16 +3050,12 @@ pub(crate) mod tests {
             .retry_episodes
             .replace_schedule(FreshRetryChannel::Peer, peer_schedule);
         assert!(owner
-            .active_fresh_schedules(now + Duration::from_millis(99))
+            .due_fresh_channels(now + Duration::from_millis(99))
             .is_empty());
-        let due = owner.active_fresh_schedules(now + Duration::from_millis(100));
+        let due = owner.due_fresh_channels(now + Duration::from_millis(100));
         assert_eq!(due.len(), 2);
-        assert!(due
-            .iter()
-            .any(|value| value.channel == FreshRetryChannel::SelfChannel));
-        assert!(due
-            .iter()
-            .any(|value| value.channel == FreshRetryChannel::Peer));
+        assert!(due.contains(&FreshRetryChannel::SelfChannel));
+        assert!(due.contains(&FreshRetryChannel::Peer));
     }
 
     #[test]
@@ -3350,9 +3253,8 @@ pub(crate) mod tests {
         assert_eq!(scheduled.max_completed, 1);
         assert!(!scheduled.expired_at(scheduled.next_due + Duration::from_millis(50)));
         assert_eq!(
-            one.active_fresh_schedules(scheduled.next_due + Duration::from_millis(50))
-                .len(),
-            1
+            one.due_fresh_channels(scheduled.next_due + Duration::from_millis(50)),
+            vec![FreshRetryChannel::SelfChannel]
         );
         one.retry_episodes
             .accounting_mut(FreshRetryChannel::SelfChannel)
@@ -4323,7 +4225,6 @@ pub(crate) mod tests {
             assert_eq!(trace["completed"], true);
             assert_eq!(trace["dropped_records"], 0);
             assert_eq!(trace["logger_dropped_records"], 0);
-            assert_eq!(trace["reliable_delivery_failures"], 0);
             assert_eq!(trace["cleanup_failure_reason"], serde_json::Value::Null);
             assert_eq!(trace["primary_failure_reason"], serde_json::Value::Null);
             println!("CAPTION_MOTION_TRACE_FIXTURE {trace}");
@@ -4894,11 +4795,9 @@ pub(crate) mod tests {
                                     releases: releases.clone(),
                                 },
                             );
-                            let retry = owner.retry_handle();
                             let outcome = owner.run(&mut pipe, &logger).await;
                             assert_eq!(outcome.is_ok(), !release_fails && !own_fault);
                             assert!(owner.resources_released());
-                            assert!(!retry.request());
                             assert_eq!(releases.load(Ordering::SeqCst), 1);
                             assert_eq!(
                                 acknowledgements.load(Ordering::SeqCst),
@@ -4938,13 +4837,10 @@ pub(crate) mod tests {
 
 async fn emit_startup_failure(logger: &OverlayLogger, error: &StartupError) {
     let _ = logger
-        .error(format!("startup_failure reason={}", error.failure_reason()))
-        .await;
-    let _ = logger
-        .emit_stderr_event(&json!({
-            "type": "startup_error",
-            "failure_reason": error.failure_reason(),
-            "native_failure": error.native_failure(),
-        }))
+        .error(format!(
+            "startup_failure reason={} native_failure={}",
+            error.failure_reason(),
+            json!(error.native_failure()),
+        ))
         .await;
 }

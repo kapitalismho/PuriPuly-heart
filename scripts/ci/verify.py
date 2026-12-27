@@ -77,11 +77,12 @@ def check(job: str, packages: list[str]) -> None:
                     "ours_shares_with_the_node_helper",
                 )
         case "contracts":
-            run(sys.executable, "scripts/ci/check-models.py")
+            run(sys.executable, "scripts/ci/check-models.py", "core")
         case "tooling":
             run("uv", "run", "--locked", "pytest", "-ra", "--junitxml=tooling-results.xml")
             run("uv", "run", "--locked", "python", "-m", "scripts.release.rust_licenses", "--check")
         case "broker-ci":
+            run(sys.executable, "scripts/ci/check-models.py", "services")
             run("pnpm", "install", "--frozen-lockfile")
             run("pnpm", "typecheck")
             run(
@@ -90,8 +91,6 @@ def check(job: str, packages: list[str]) -> None:
                 "vitest",
                 "run",
                 "services/broker/tests",
-                "--exclude",
-                "services/broker/tests/deploy-smoke/**",
             )
             run("pnpm", "--filter", "@puripuly-heart/agent-relay", "test")
             os.environ.update(

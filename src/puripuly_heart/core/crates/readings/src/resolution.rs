@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use puripuly_base::speech::LanguageRun;
 use unicode_script::{Script, UnicodeScript};
 
 use crate::Language;
@@ -7,12 +8,6 @@ use crate::korean::is_syllable;
 use crate::service::Languages;
 
 const MAX_CHARACTERS: usize = 8192;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LanguageRun<'a> {
-    pub text: &'a str,
-    pub language: &'a str,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Run {
@@ -94,26 +89,22 @@ fn evidence(
     fallback: Evidence,
     heard: &[LanguageRun],
 ) -> Vec<(Range<usize>, Evidence)> {
-    let mut rest = text;
-    let covered = heard.iter().all(|run| {
-        rest.strip_prefix(run.text).is_some_and(|after| {
-            rest = after;
-            true
-        })
+    let mut covered = 0;
+    let gapless = heard.iter().all(|run| {
+        let follows = run.text.start == covered;
+        covered = run.text.end;
+        follows
     });
-    if heard.is_empty() || !covered || !rest.is_empty() {
+    if !gapless || covered != text.len() {
         return vec![(0..text.len(), fallback)];
     }
     let mut parts: Vec<(Range<usize>, Evidence)> = Vec::new();
-    let mut offset = 0;
     for run in heard.iter().filter(|run| !run.text.is_empty()) {
-        let current = Evidence::of(run.language).or(fallback);
-        let end = offset + run.text.len();
+        let current = Evidence::of(&run.language).or(fallback);
         match parts.last_mut() {
-            Some((bytes, language)) if *language == current => bytes.end = end,
-            _ => parts.push((offset..end, current)),
+            Some((bytes, language)) if *language == current => bytes.end = run.text.end,
+            _ => parts.push((run.text.clone(), current)),
         }
-        offset = end;
     }
     parts
 }

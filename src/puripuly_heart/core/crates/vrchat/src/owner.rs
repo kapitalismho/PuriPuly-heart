@@ -202,7 +202,6 @@ struct Owner {
     watched: watch::Sender<Option<(IpAddr, u16)>>,
     connection: ConnectionSettings,
     chatbox: Chatbox,
-    chatbox_settings: Arc<ChatboxSettings>,
     controls: Controls,
     sender: Option<Sender>,
     destination: Destination,
@@ -240,13 +239,18 @@ fn publication(code: &str, completed: usize, requested: usize) -> Failure {
     .with("remote_delivery", "unacknowledged")
 }
 
-async fn receive(receiver: Option<&Receiver>, buffer: &mut [u8]) -> usize {
+async fn receive(receiver: Option<&Receiver>, buffer: &mut [u8]) -> Vec<Incoming> {
     let Some(receiver) = receiver else {
         return std::future::pending().await;
     };
     loop {
         match receiver.socket.recv(buffer).await {
-            Ok(length) => return length,
+            Ok(length) => {
+                let messages = incoming(&buffer[..length]);
+                if !messages.is_empty() {
+                    return messages;
+                }
+            }
             Err(_) => tokio::time::sleep(RECEIVE_PAUSE).await,
         }
     }
@@ -290,7 +294,6 @@ impl Owner {
         published_status: watch::Sender<Status>,
         watched: watch::Sender<Option<(IpAddr, u16)>>,
     ) -> Self {
-        let chatbox_settings = Arc::new(chatbox);
         Self {
             types,
             clock: Clock::default(),
@@ -303,8 +306,7 @@ impl Owner {
                 address: None,
             },
             connection,
-            chatbox: Chatbox::new(Arc::clone(&chatbox_settings)),
-            chatbox_settings,
+            chatbox: Chatbox::new(Arc::new(chatbox)),
             controls: Controls::default(),
             sender: None,
             resolving: None,
@@ -350,8 +352,8 @@ impl Owner {
                     Some(command) => self.obey(command).await,
                 },
                 found = next_found(self.discovery.as_mut()) => self.found(found).await,
-                length = receive(self.receiver.as_ref(), &mut buffer) => {
-                    for message in incoming(&buffer[..length]) {
+                messages = receive(self.receiver.as_ref(), &mut buffer) => {
+                    for message in messages {
                         self.receive(message);
                     }
                 }
@@ -372,12 +374,7 @@ impl Owner {
 
     async fn obey(&mut self, command: Command) {
         match command {
-            Command::Chatbox(event) => {
-                if let Event::Settings(settings) = &event {
-                    self.chatbox_settings = Arc::clone(settings);
-                }
-                self.chat(event);
-            }
+            Command::Chatbox(event) => self.chat(event),
             Command::Connect(settings) => self.connect(settings).await,
             Command::Publish(avatar) => {
                 self.control(ControlEvent::State(avatar));
@@ -466,7 +463,7 @@ impl Owner {
         while let Some(effect) = effects.pop_front() {
             let outcome = match effect {
                 Effect::Send(text) => {
-                    let packet = chatbox_packet(&self.chatbox_settings, &text);
+                    let packet = chatbox_packet(self.chatbox.settings(), &text);
                     Event::Sent(self.delivered(page, "publish", packet))
                 }
                 Effect::Typing(on) => {
@@ -573,13 +570,9 @@ impl Owner {
         self.connection = settings;
         if moved {
             self.faults.clear();
-            self.retire_discovery();
             self.finish_retry(Some(RediscoveryReason::ConnectionChanged));
-            self.starting = false;
+            self.lose_discovery();
             self.receiver = None;
-            self.status.query_running = false;
-            self.status.advertised_port = None;
-            self.status.remote = None;
             self.status.query_failed = false;
             self.status.listener = ListenerObservation::default();
             self.open().await;
@@ -663,7 +656,6 @@ impl Owner {
                 service,
                 observation,
                 failure,
-                changed,
                 announce,
             }) => {
                 if let Some(failure) = &failure {
@@ -678,14 +670,12 @@ impl Owner {
                     host: service.host.to_string(),
                     send_port: service.send_port,
                 });
-                if changed {
-                    let port = self
-                        .status
-                        .remote
-                        .as_ref()
-                        .and_then(|remote| remote.send_port);
-                    self.aim(host.to_string(), port.unwrap_or(self.types.port));
-                }
+                let port = self
+                    .status
+                    .remote
+                    .as_ref()
+                    .and_then(|remote| remote.send_port);
+                self.aim(host.to_string(), port.unwrap_or(self.types.port));
                 if announce {
                     self.greet();
                 }

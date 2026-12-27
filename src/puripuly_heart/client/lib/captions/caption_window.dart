@@ -28,10 +28,8 @@ final class _Captions extends ChangeNotifier {
   late final Catalog _texts;
   final _window = NativeWindow();
   final _planner = CaptionPlanner();
-  final _waiting = <CaptionScene>[];
   final _early = <CaptionOrder>[];
   CaptionScene _scene = const CaptionScene();
-  int _revision = -1;
   Rect? _place;
   double _opacity = .6;
   bool _swapped = false;
@@ -64,7 +62,6 @@ final class _Captions extends ChangeNotifier {
       _phase = 'connected';
       _texts = Catalog(opening.locale);
       _scene = opening.scene;
-      _revision = _scene.revision;
       _place = opening.place;
       _opacity = opening.opacity;
       _swapped = opening.swapped;
@@ -141,49 +138,22 @@ final class _Captions extends ChangeNotifier {
     if (_leaving) {
       return;
     }
-    switch (order) {
-      case Stop():
-        unawaited(_leave(0));
-      case ShowScene(:final scene):
-        if (scene.revision <= _revision) {
-          return;
-        }
-        _revision = scene.revision;
-        if (_waiting.isEmpty) {
-          Timer.run(_flush);
-        }
-        _waiting.add(scene);
-      case Place() || Dress() || Unlock():
-        if (!_ready) {
-          _early.add(order);
-          return;
-        }
-        _flush();
-        _apply(order);
+    if (order is Stop) {
+      unawaited(_leave(0));
+    } else if (_ready) {
+      _apply(order);
+    } else {
+      _early.add(order);
     }
-  }
-
-  void _flush() {
-    if (!_ready || _waiting.isEmpty || _leaving) {
-      if (_waiting.isNotEmpty && !_leaving) {
-        Timer(const Duration(milliseconds: 8), _flush);
-      }
-      return;
-    }
-    final scenes = [..._waiting];
-    _waiting.clear();
-    final next = scenes.removeLast();
-    for (final scene in scenes) {
-      _planner.pass(_planFor(scene));
-    }
-    final moving = next.calibration == _scene.calibration;
-    _scene = next;
-    _render(moving: moving);
-    _parent.applied(next);
   }
 
   void _apply(CaptionOrder order) {
     switch (order) {
+      case ShowScene(:final scene):
+        final moving = scene.calibration == _scene.calibration;
+        _scene = scene;
+        _render(moving: moving);
+        _parent.applied(scene);
       case Unlock(:final editing):
         _edit(editing);
       case Place(:final bounds):
@@ -197,7 +167,7 @@ final class _Captions extends ChangeNotifier {
         _opacity = opacity;
         _swapped = swapped;
         _render(moving: false);
-      case ShowScene() || Stop():
+      case Stop():
         break;
     }
   }

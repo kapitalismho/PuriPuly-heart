@@ -4,18 +4,14 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
+use puripuly_audio::program::running;
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
-use windows::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_FILES, HANDLE, NO_ERROR,
-};
+use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedUdpTable, MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, UDP_TABLE_OWNER_PID,
 };
 use windows::Win32::Networking::WinSock::{ADDRESS_FAMILY, AF_INET, AF_INET6};
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-};
 
 use crate::owner::VrchatEvent;
 use crate::status::ListenerStatus;
@@ -34,38 +30,6 @@ struct Binding {
     address: IpAddr,
     port: u16,
     process: u32,
-}
-
-struct Snapshot(HANDLE);
-
-impl Drop for Snapshot {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
-pub fn running(program: &str) -> windows::core::Result<BTreeSet<u32>> {
-    let snapshot = Snapshot(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)? });
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..PROCESSENTRY32W::default()
-    };
-    let mut found = BTreeSet::new();
-    let mut step = unsafe { Process32FirstW(snapshot.0, &mut entry) };
-    while step.is_ok() {
-        let end = entry.szExeFile.iter().position(|unit| *unit == 0);
-        let name = String::from_utf16_lossy(&entry.szExeFile[..end.unwrap_or_default()]);
-        if name.eq_ignore_ascii_case(program) {
-            found.insert(entry.th32ProcessID);
-        }
-        step = unsafe { Process32NextW(snapshot.0, &mut entry) };
-    }
-    match step {
-        Err(error) if error.code() != ERROR_NO_MORE_FILES.to_hresult() => Err(error),
-        _ => Ok(found),
-    }
 }
 
 fn udp_table(family: ADDRESS_FAMILY) -> io::Result<Vec<u32>> {

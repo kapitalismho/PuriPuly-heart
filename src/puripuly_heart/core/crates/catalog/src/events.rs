@@ -33,7 +33,7 @@ pub enum Event<'a> {
         failure: &'a Diagnostic,
     },
     ChatboxSent {
-        turn: Option<TurnId>,
+        turn: TurnId,
     },
     CaptionShown {
         turn: TurnId,
@@ -160,13 +160,12 @@ impl EventLog {
                 "kind": "failure",
                 "diagnostic": failure.to_json(),
             }),
-            Event::ChatboxSent { turn } => {
-                let mut entry = json!({ "topic": "osc_sent", "channel": "self", "source": "osc" });
-                if let Some(turn) = turn {
-                    entry["utterance_id"] = turn_identity(turn).into();
-                }
-                entry
-            }
+            Event::ChatboxSent { turn } => json!({
+                "topic": "osc_sent",
+                "channel": "self",
+                "source": "osc",
+                "utterance_id": turn_identity(turn),
+            }),
             Event::CaptionShown { turn, channel } => json!({
                 "topic": "caption_shown",
                 "channel": channel.as_str(),

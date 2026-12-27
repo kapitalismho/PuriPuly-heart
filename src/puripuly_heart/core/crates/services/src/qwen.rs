@@ -29,13 +29,6 @@ const CONNECTING: Duration = Duration::from_secs(5);
 const FAREWELL: Duration = Duration::from_secs(5);
 const NORMAL: u16 = 1000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QwenHost<'a> {
-    Beijing,
-    Singapore,
-    Workspace(&'a str),
-}
-
 pub struct Qwen {
     http: HttpClients,
     endpoint: String,
@@ -44,12 +37,7 @@ pub struct Qwen {
 }
 
 impl Qwen {
-    pub fn new(http: HttpClients, host: QwenHost, key: Secret, hotwords: Vec<String>) -> Self {
-        let host = match host {
-            QwenHost::Beijing => "dashscope.aliyuncs.com",
-            QwenHost::Singapore => "dashscope-intl.aliyuncs.com",
-            QwenHost::Workspace(host) => host,
-        };
+    pub fn new(http: HttpClients, host: &str, key: Secret, hotwords: Vec<String>) -> Self {
         Self::at(
             http,
             format!("wss://{host}/api-ws/v1/inference"),

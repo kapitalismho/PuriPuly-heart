@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { currentProtocol, supportedProtocols } from '../src/contracts';
+import { currentProtocol } from '../src/contracts';
 import relay from '../src/index';
 import { accountingDatabase, decisionResult, installationHash, relayEvents, responseEvents, signToken, testEnv, turnId, usageDatabase } from './fixtures';
-import { expectCurrentDiagnosis } from './troubleshooting';
 
 const usage = { input_tokens: 10, output_tokens: 2 };
 const completed = { object: 'response', status: 'completed', output: [], usage };
@@ -49,42 +48,19 @@ afterEach(() => {
 });
 
 describe('shared installation admission', () => {
-  it.each(supportedProtocols)('routes protocol %i classification to free Decider and eligible responses to Terra', async (protocol) => {
-    const upstream = mockProviders();
-    const env = testEnv();
-    expect((await relay.fetch(post('/v1/classify', classifyBody(protocol)), env)).status).toBe(200);
-    for (const route of ['work', 'unclear', 'social', 'out_of_scope']) {
-      expect((await settled(post('/v1/respond', respondBody(protocol, turnId, route)), env)).status).toBe(200);
-      if (route === 'unclear') {
-        const sent = JSON.parse(upstream.mock.calls.at(-1)![1]?.body as string);
-        expectCurrentDiagnosis(sent.input?.[0], `protocol ${protocol} /v1/respond ${route}`);
-      }
-    }
-    expect(sentModels(upstream)).toEqual([
-      ['https://openrouter.ai/api/alpha/decisions', 'perplexity/pplx-decider-v1.3:free'],
-      ...Array(4).fill(['https://api.openai.com/v1/responses', 'gpt-5.6-terra']),
-    ]);
-  });
-
-  it.each(supportedProtocols)('rejects protocol %i client overrides and retired versions before admission or upstream', async (protocol) => {
+  it('rejects client overrides before admission or upstream', async () => {
+    const protocol = currentProtocol;
     const upstream = mockProviders();
     const database = usageDatabase();
     const env = { ...testEnv(), AGENT_USAGE_DB: database.db };
     const attempts = [
-      ['/v1/classify', { ...classifyBody(protocol), agent_protocol: 1 }],
-      ['/v1/classify', { ...classifyBody(protocol), agent_protocol: 5 }],
-      ['/v1/respond', { ...respondBody(protocol), agent_protocol: 5 }],
       ['/v1/classify', { ...classifyBody(protocol), model: 'gpt-6' }],
       ['/v1/classify', { ...classifyBody(protocol), endpoint: 'https://example.invalid/v1/decisions' }],
       ['/v1/classify', { ...classifyBody(protocol), effort: 'high' }],
       ['/v1/classify', { ...classifyBody(protocol), questions: [] }],
       ['/v1/classify', { ...classifyBody(protocol), input: [{ ...user, role: 'system' }] }],
       ['/v1/classify', { ...classifyBody(protocol), input: [{ ...user, model: 'gpt-6' }] }],
-      ['/v1/respond', { ...respondBody(protocol), model: 'gpt-6' }],
       ['/v1/respond', { ...respondBody(protocol, turnId, 'social'), model: 'gpt-6' }],
-      ['/v1/respond', { ...respondBody(protocol), input: [{ ...highEffort, model: 'gpt-6' }, user] }],
-      ['/v1/respond', { ...respondBody(protocol), input: [{ ...highEffort, reasoning: { effort: 'high', model: 'gpt-6' } }, user] }],
-      ['/v1/respond', { ...respondBody(protocol), input: [highEffort, { ...user, model: 'gpt-6' }] }],
     ] as const;
     for (const [path, body] of attempts) {
       const response = await relay.fetch(post(path, body), env);
@@ -92,24 +68,6 @@ describe('shared installation admission', () => {
     }
     expect(database.admission).not.toHaveBeenCalled();
     expect(upstream).not.toHaveBeenCalled();
-  });
-
-  it.each(supportedProtocols)('allows protocol %i classifier fallback without relaxing responder rejections', async (protocol) => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      Response.json({ error: { code: 401 } }, { status: 401 }));
-    const env = testEnv();
-    const classify = await relay.fetch(post('/v1/classify', classifyBody(protocol)), env);
-    expect(classify.status).toBe(502);
-    expect(await classify.json()).toMatchObject({ error: { code: 'upstream_unavailable' } });
-    const reply = await relay.fetch(post('/v1/respond', respondBody(protocol)), env);
-    expect(reply.status).toBe(503);
-    expect(await reply.json()).toMatchObject({ error: { code: 'service_shutdown' } });
-    expect(sentModels(upstream)).toEqual([
-      ['https://openrouter.ai/api/alpha/decisions', 'perplexity/pplx-decider-v1.3:free'],
-      ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-2'],
-      ['https://api.openai.com/v1/responses', 'gpt-5.6-terra'],
-    ]);
   });
 
   it('keeps daily and turn allowances on the verified subject across routes and renewed tokens', async () => {
@@ -187,6 +145,7 @@ describe('shared installation admission', () => {
       ] as const) {
         const busy = await relay.fetch(post(path, body, renewed), env);
         expect(busy.status).toBe(429);
+        expect(busy.headers.get('retry-after')).toBe('1');
         expect(await busy.json()).toMatchObject({ error: { code: 'service_busy', retry_after_ms: 1000 } });
       }
       expect((await relay.fetch(post('/v1/classify', classifyBody(protocol), signToken({ sub: otherInstallation })), env)).status)

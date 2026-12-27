@@ -11,7 +11,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{oneshot, watch};
 use tokio::time::sleep_until;
 
-use crate::machine::{Effect, Event, LaneId, LaneNews, Languages, Machine, Sound, is_refusal};
+use crate::machine::{Effect, Event, LaneId, Languages, Machine, Sound, is_refusal};
 
 const COMPONENT: &str = "provider.gemini_live_translate";
 const CODES: &str = "gemini_live_translate";
@@ -176,7 +176,7 @@ impl Owner {
                     if matches!(news, LiveNews::Released(_)) {
                         self.lanes.remove(&lane);
                     }
-                    Event::Lane { lane, news: of_lane(news) }
+                    Event::Lane { lane, news }
                 }
                 heard = heard.recv(), if running => match heard {
                     Some(Heard::Sound { block, .. }) => Event::Sound {
@@ -253,17 +253,6 @@ impl Owner {
         if let Some(orders) = self.lanes.get(&lane) {
             let _ = orders.send(order);
         }
-    }
-}
-
-fn of_lane(news: LiveNews) -> LaneNews {
-    match news {
-        LiveNews::Ready => LaneNews::Ready,
-        LiveNews::Sent => LaneNews::Sent,
-        LiveNews::Source { text, language } => LaneNews::Source { text, language },
-        LiveNews::Translation(text) => LaneNews::Translation(text),
-        LiveNews::MustGo => LaneNews::MustGo,
-        LiveNews::Released(failure) => LaneNews::Released(failure),
     }
 }
 

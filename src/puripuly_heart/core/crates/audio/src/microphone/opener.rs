@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use puripuly_base::Time;
+use puripuly_base::{Failure, Time};
 
 use super::choice::{Choice, Way};
 use super::listing::{Found, Listing};
@@ -107,7 +108,7 @@ pub enum Stage {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Status {
+pub struct State {
     pub stage: Stage,
     pub device: Option<Found>,
     pub way: Option<Way>,
@@ -115,6 +116,7 @@ pub struct Status {
     pub fallback: bool,
     pub only_zeros: bool,
     pub attempts: Vec<Attempt>,
+    pub failure: Option<Arc<Failure>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -246,13 +248,13 @@ impl Opener {
         self.phase == Phase::Off
     }
 
-    pub fn status(&self) -> Status {
+    pub fn status(&self) -> State {
         let stream = match &self.phase {
             Phase::Streaming(stream) => Some(stream),
             _ => None,
         };
         let open = stream.is_some_and(|stream| stream.heard.is_some());
-        Status {
+        State {
             stage: match self.phase {
                 Phase::Failed => Stage::Failed,
                 _ if self.wanted.is_none() => Stage::Off,
@@ -266,6 +268,7 @@ impl Opener {
             fallback: stream.is_some_and(|stream| self.falls_back(&stream.device)),
             only_zeros: stream.is_some_and(|stream| stream.only_zeros),
             attempts: self.attempts.clone(),
+            failure: None,
         }
     }
 
@@ -782,13 +785,5 @@ impl Stream {
             outcome,
             after_ms: now.since(self.asked),
         }
-    }
-}
-
-impl Status {
-    pub fn failed_attempts(&self) -> impl Iterator<Item = &Attempt> {
-        self.attempts
-            .iter()
-            .filter(|attempt| attempt.outcome != Outcome::Sound)
     }
 }

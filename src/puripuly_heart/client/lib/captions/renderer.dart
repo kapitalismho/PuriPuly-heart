@@ -4,7 +4,8 @@
 
 const int rendererContract = 18;
 
-Map<String, Object?> _map(Object? value) => (value as Map).cast<String, Object?>();
+Map<String, Object?> _map(Object? value) =>
+    value is Map<String, Object?> ? value : (value as Map).cast<String, Object?>();
 
 final class SurfaceSteamvr extends Surface {
   const SurfaceSteamvr({

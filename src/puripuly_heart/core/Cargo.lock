@@ -2467,7 +2467,6 @@ dependencies = [
  "rubato",
  "serde",
  "serde_json",
- "thiserror",
  "tokio",
  "wasapi",
  "windows",
@@ -2477,7 +2476,6 @@ dependencies = [
 name = "puripuly-base"
 version = "3.0.9"
 dependencies = [
- "log",
  "puripuly-messages",
  "serde",
  "serde_json",
@@ -2492,6 +2490,7 @@ dependencies = [
  "anyhow",
  "icu_properties",
  "log",
+ "puripuly-audio",
  "puripuly-base",
  "puripuly-child",
  "puripuly-messages",
@@ -2578,7 +2577,6 @@ dependencies = [
  "quint-connect",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "tempfile",
  "tokio",
  "url",
@@ -2679,7 +2677,6 @@ dependencies = [
  "puripuly-speech",
  "puripuly-translate-photo",
  "puripuly-translation",
- "puripuly-view",
  "puripuly-voice",
  "puripuly-vrchat",
  "serde_json",
@@ -2694,7 +2691,6 @@ version = "3.0.9"
 dependencies = [
  "clipboard-win",
  "jiff 0.2.46",
- "log",
  "puripuly-base",
  "puripuly-network",
  "puripuly-settings",
@@ -2854,7 +2850,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "dunce",
- "futures-util",
  "http",
  "http-body",
  "image",
@@ -3247,6 +3242,7 @@ dependencies = [
  "hyper-util",
  "log",
  "mdns-sd",
+ "puripuly-audio",
  "puripuly-base",
  "puripuly-host",
  "quint-connect",

@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use puripuly_base::voice::{VoiceEnd, VoiceId, Voiced};
 use puripuly_base::{Channel, Time};
-use puripuly_direct::machine::{Effect, Event, LaneId, LaneNews, Languages, Machine, Sound};
+use puripuly_direct::machine::{Effect, Event, LaneId, Languages, Machine, Sound};
+use puripuly_services::LiveNews as LaneNews;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

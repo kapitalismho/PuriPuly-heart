@@ -1,6 +1,7 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { accountingDatabase } from '../../../agent-relay/tests/fixtures';
 
+import type { ManagedEntitlement } from '../../src/managed-entitlements';
 import { applyBrokerMigrations, createMigratedBrokerDatabase } from './migrations';
 import {
   resolveNetworkIdentitySecrets,
@@ -52,32 +53,40 @@ class SqliteD1PreparedStatement {
     return row as T;
   }
 
-  async run(collectRows = false): Promise<D1Result> {
+  async run(): Promise<D1Result> {
     await this.hooks.beforeRun?.({
       sql: this.sql,
       params: this.params,
     });
 
     const statement = this.db.prepare(this.sql);
-    if (collectRows && statement.columns().length > 0) {
-      return this.readAll(statement);
+    const before = this.totalChanges();
+    if (statement.columns().length > 0) {
+      const read = await this.readAll(statement);
+      const changes = this.totalChanges() - before;
+      return { ...read, meta: { ...read.meta, changes, rows_written: changes } };
     }
     const result = statement.run(...this.params);
+    const changes = this.totalChanges() - before;
 
     return {
       results: [],
       success: true,
       meta: {
         changed_db: false,
-        changes: Number(result.changes),
+        changes,
         duration: 0,
         last_row_id: Number(result.lastInsertRowid),
         rows_read: 0,
-        rows_written: Number(result.changes),
+        rows_written: changes,
         served_by: 'sqlite-test-double',
         size_after: 0,
       },
     };
+  }
+
+  private totalChanges(): number {
+    return Number(this.db.prepare('SELECT total_changes() AS total').get()?.total);
   }
 
   async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
@@ -106,6 +115,8 @@ class SqliteD1PreparedStatement {
 }
 
 class SqliteD1Database {
+  private last: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly hooks: SqliteD1Hooks = {},
@@ -115,13 +126,19 @@ class SqliteD1Database {
     return new SqliteD1PreparedStatement(this.db, sql, [], this.hooks);
   }
 
-  async batch(statements: SqliteD1PreparedStatement[]): Promise<D1Result[]> {
+  batch(statements: SqliteD1PreparedStatement[]): Promise<D1Result[]> {
+    const run = this.last.then(() => this.runBatch(statements));
+    this.last = run.catch((): void => undefined);
+    return run;
+  }
+
+  private async runBatch(statements: SqliteD1PreparedStatement[]): Promise<D1Result[]> {
     const results: D1Result[] = [];
 
     this.db.exec('BEGIN');
     try {
       for (const statement of statements) {
-        results.push(await statement.run(true));
+        results.push(await statement.run());
       }
       this.db.exec('COMMIT');
       return results;
@@ -200,61 +217,16 @@ export function createTestBrokerEnv(options: SqliteD1Hooks & { throughMigration?
 
 export function insertEntitlement(
   env: TestBrokerEnv,
-  input: {
-    installation_id: string;
-    status: 'pending_release' | 'active' | 'expired' | 'revoked';
-    budget_usd: number;
-    managed_credential_ref?: string | null;
-    issued_at?: string | null;
-    expires_at?: string | null;
-    release_session_ref?: string | null;
-    release_token_hash?: string | null;
-    release_token_expires_at?: string | null;
-    verified_hardware_hash?: string | null;
-    verified_hardware_hash_salt_version?: number | null;
-    discord_user_ref?: string | null;
-    discord_issue_status?: 'issuing' | 'delivery_pending' | 'active' | 'failed' | 'cleanup_required' | null;
-    discord_issue_reserved_at?: string | null;
-    discord_issue_delivered_at?: string | null;
-  },
+  fields: Pick<ManagedEntitlement, 'subject_ref' | 'status'> & Partial<ManagedEntitlement>,
 ): void {
-  env.__db
-    .prepare(
-      `INSERT INTO openrouter_entitlements (
-          installation_id,
-          status,
-          budget_usd,
-          managed_credential_ref,
-          issued_at,
-          expires_at,
-          release_session_ref,
-          release_token_hash,
-          release_token_expires_at,
-          verified_hardware_hash,
-          verified_hardware_hash_salt_version,
-          discord_user_ref,
-          discord_issue_status,
-          discord_issue_reserved_at,
-          discord_issue_delivered_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      input.installation_id,
-      input.status,
-      input.budget_usd,
-      input.managed_credential_ref ?? null,
-      input.issued_at ?? null,
-      input.expires_at ?? null,
-      input.release_session_ref ?? null,
-      input.release_token_hash ?? null,
-      input.release_token_expires_at ?? null,
-      input.verified_hardware_hash ?? null,
-      input.verified_hardware_hash_salt_version ?? null,
-      input.discord_user_ref ?? null,
-      input.discord_issue_status ?? null,
-      input.discord_issue_reserved_at ?? null,
-      input.discord_issue_delivered_at ?? null,
-    );
+  const at = fields.reserved_at ?? new Date().toISOString();
+  const row = {
+    source: 'discord', budget_usd: 0.07, reserved_at: fields.source === 'trial' ? null : at, created_at: at, updated_at: at,
+    hardware_hash_salt_version: fields.hardware_hash ? 7 : null, ...fields,
+  };
+  const columns = Object.keys(row);
+  env.__db.prepare(`INSERT INTO managed_entitlements (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+    .run(...Object.values(row));
 }
 
 export async function seedRequestEvent(

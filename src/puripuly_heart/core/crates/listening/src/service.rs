@@ -6,7 +6,7 @@ use puripuly_local::Local;
 use puripuly_network::{HttpClients, Secret};
 use puripuly_recognition as recognition;
 use puripuly_services::{
-    Build, Builds, Custom, Deepgram, FreeTier, GeminiTranscribe, Qwen, QwenHost, Scribe, Soniox,
+    Build, Builds, Custom, Deepgram, FreeTier, GeminiTranscribe, Qwen, Scribe, Soniox,
 };
 use puripuly_settings::SttProvider;
 
@@ -74,7 +74,7 @@ pub fn service(
             Arc::new(Scribe::new(http.clone(), key(), words, *tells_speakers))
         }
         Service::Qwen { host, .. } => {
-            let host = QwenHost::Workspace(host.as_deref().unwrap_or_default());
+            let host = host.as_deref().unwrap_or_default();
             Arc::new(Qwen::new(http.clone(), host, key(), words))
         }
         Service::FreeTier { .. } => {

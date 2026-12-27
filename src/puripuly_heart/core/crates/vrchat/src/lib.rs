@@ -20,7 +20,7 @@ pub use parameters::{
     AvatarState, Control, LanguageId, Parameter, PresetSlot, RecognizerId, TranslatorId, Value,
     Wish,
 };
-pub use presence::{VRCHAT_PROCESS, running};
+pub use presence::VRCHAT_PROCESS;
 pub use status::{
     Availability, ConnectionMode, DestinationSource, ListenerObservation, ListenerStatus,
     Observation, Rediscovery, RediscoveryOutcome, RediscoveryReason, Remote, Status, Unpublished,

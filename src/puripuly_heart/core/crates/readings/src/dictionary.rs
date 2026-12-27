@@ -36,11 +36,12 @@ pub(crate) const UNIDIC_LITE: Package = Package {
     path: "packages/55/2b/8cf7514cb57d028abcef625afa847d60ff1ffbf0049c36b78faa7c35046f/unidic-lite-1.0.8.tar.gz",
     bytes: 47_356_746,
     sha256: "db9d4572d9fdd4d00a97949d4b0741ec480ee05a7e7e2e32f547500dae27b245",
-    converted_bytes: 103_642_552,
-    converted_sha256: "b82db8c7ed67cffd5313d3254b2099e7649e30e9a4aced98f3299f9d563752a4",
+    converted_bytes: 74_491_300,
+    converted_sha256: "a8dd957aa84dc2c6af74ab9dabf43f625b71d6b8bf2a94b5fb078853cb02d5f5",
 };
 
 const STALLED: Duration = Duration::from_secs(30);
+const READ: usize = 1 << 20;
 
 const FOLDER: &str = "unidic-lite-1.0.8-vibrato";
 const INSTALLED: &str = "system.dic";
@@ -193,7 +194,7 @@ impl Store {
     pub fn open(&self) -> Result<(Japanese, Stamp), Problem> {
         let file = self.verified()?;
         let stamp = Stamp::of(&file.metadata()?)?;
-        let japanese = Japanese::open(BufReader::with_capacity(1 << 20, file))
+        let japanese = Japanese::open(BufReader::with_capacity(READ, file))
             .map_err(|error| Problem::Conversion(io::Error::other(error)))?;
         Ok((japanese, stamp))
     }
@@ -204,7 +205,7 @@ impl Store {
             return Err(Problem::Size);
         }
         let mut digest = Digesting::new(io::sink());
-        io::copy(&mut file, &mut digest)?;
+        io::copy(&mut BufReader::with_capacity(READ, &file), &mut digest)?;
         if digest.finish() != self.package.converted_sha256 {
             return Err(Problem::Checksum);
         }

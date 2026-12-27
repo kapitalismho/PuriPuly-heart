@@ -31,71 +31,24 @@ impl HapticCue {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HapticPulse {
-    pub duration: Duration,
-    pub frequency_hz: f32,
-    pub amplitude: f32,
-}
-
-impl HapticPulse {
-    pub const SOFT: Self = Self {
-        duration: PULSE_DURATION,
-        frequency_hz: PULSE_FREQUENCY_HZ,
-        amplitude: PULSE_AMPLITUDE,
-    };
-}
-
 #[derive(Debug, Default)]
 pub struct Schedule {
-    active: Option<Active>,
-}
-
-#[derive(Debug)]
-struct Active {
-    cue: HapticCue,
-    started: Instant,
-    fired: usize,
+    next: Option<(Instant, usize)>,
 }
 
 impl Schedule {
     pub fn clear(&mut self) {
-        self.active = None;
+        self.next = None;
     }
 
     pub fn cue(&mut self, cue: HapticCue, now: Instant) {
-        self.active = Some(Active {
-            cue,
-            started: now,
-            fired: 0,
-        });
+        self.next = Some((now, cue.pulses()));
     }
 
-    pub fn next_deadline(&self) -> Option<Instant> {
-        self.active
-            .as_ref()
-            .map(|active| active.started + PULSE_INTERVAL * active.fired as u32)
-    }
-
-    pub fn fire_due(&mut self, now: Instant, mut emit: impl FnMut(HapticPulse)) {
-        let Some(active) = self.active.as_ref() else {
-            return;
-        };
-        let total = active.cue.pulses();
-        let started = active.started;
-        let mut fired = active.fired;
-        while fired < total {
-            let due = started + PULSE_INTERVAL * fired as u32;
-            if now < due {
-                break;
-            }
-            fired += 1;
-            emit(HapticPulse::SOFT);
-        }
-        if fired >= total {
-            self.active = None;
-        } else if let Some(active) = self.active.as_mut() {
-            active.fired = fired;
+    pub fn fire_due(&mut self, now: Instant, mut emit: impl FnMut()) {
+        while let Some((due, left)) = self.next.filter(|(due, _)| *due <= now) {
+            emit();
+            self.next = (left > 1).then(|| (due + PULSE_INTERVAL, left - 1));
         }
     }
 }
@@ -105,7 +58,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cue_patterns_have_distinct_short_soft_pulse_counts() {
+    fn cue_patterns_have_distinct_short_pulse_counts() {
         let now = Instant::now();
         for (cue, count) in [
             (HapticCue::Ready, 1),
@@ -113,21 +66,14 @@ mod tests {
             (HapticCue::Check, 3),
         ] {
             let mut schedule = Schedule::default();
-            let mut pulses = Vec::new();
+            let mut fired = 0;
             schedule.cue(cue, now);
             for step in 0..=4 {
-                schedule.fire_due(now + PULSE_INTERVAL * step, |pulse| pulses.push(pulse));
+                schedule.fire_due(now + PULSE_INTERVAL * step, || fired += 1);
             }
-            assert_eq!(pulses.len(), count);
-            assert!(pulses.iter().all(|pulse| {
-                pulse == &HapticPulse::SOFT
-                    && pulse.duration > Duration::ZERO
-                    && pulse.frequency_hz.is_finite()
-                    && pulse.frequency_hz > 0.0
-                    && pulse.amplitude > 0.0
-                    && pulse.amplitude < 0.5
-            }));
-            assert_eq!(schedule.next_deadline(), None);
+            assert_eq!(fired, count);
+            schedule.fire_due(now + PULSE_INTERVAL * 100, || fired += 1);
+            assert_eq!(fired, count);
         }
         let total = PULSE_INTERVAL * (HapticCue::Check.pulses() as u32 - 1) + PULSE_DURATION;
         assert!(total < Duration::from_millis(450));
@@ -139,17 +85,18 @@ mod tests {
         let mut schedule = Schedule::default();
         let mut fired = 0;
         schedule.cue(HapticCue::Applied, now);
-        assert_eq!(schedule.next_deadline(), Some(now));
-        schedule.fire_due(now, |_| fired += 1);
+        schedule.fire_due(now - Duration::from_millis(1), || fired += 1);
+        assert_eq!(fired, 0);
+        schedule.fire_due(now + Duration::from_millis(10), || fired += 1);
         assert_eq!(fired, 1);
-        assert_eq!(schedule.next_deadline(), Some(now + PULSE_INTERVAL));
-        schedule.fire_due(now + PULSE_INTERVAL - Duration::from_millis(1), |_| fired += 1);
+        schedule.fire_due(now + PULSE_INTERVAL - Duration::from_millis(1), || fired += 1);
         assert_eq!(fired, 1);
-        schedule.fire_due(now + PULSE_INTERVAL, |_| fired += 1);
+        schedule.fire_due(now + PULSE_INTERVAL, || fired += 1);
         assert_eq!(fired, 2);
-        schedule.fire_due(now + PULSE_INTERVAL * 3, |_| fired += 1);
+        schedule.fire_due(now + PULSE_INTERVAL * 3, || fired += 1);
         assert_eq!(fired, 2);
-        assert_eq!(schedule.next_deadline(), None);
+        schedule.fire_due(now + PULSE_INTERVAL * 100, || fired += 1);
+        assert_eq!(fired, 2);
     }
 
     #[test]
@@ -158,20 +105,20 @@ mod tests {
         let mut schedule = Schedule::default();
         let mut fired = 0;
         schedule.cue(HapticCue::Check, now);
-        schedule.fire_due(now, |_| fired += 1);
-        schedule.fire_due(now + PULSE_INTERVAL, |_| fired += 1);
+        schedule.fire_due(now, || fired += 1);
+        schedule.fire_due(now + PULSE_INTERVAL, || fired += 1);
         assert_eq!(fired, 2);
         let replacement = now + PULSE_INTERVAL + Duration::from_millis(10);
         schedule.cue(HapticCue::Ready, replacement);
-        schedule.fire_due(replacement, |_| fired += 1);
+        schedule.fire_due(replacement, || fired += 1);
         assert_eq!(fired, 3);
-        schedule.fire_due(now + PULSE_INTERVAL * 3, |_| fired += 1);
+        schedule.fire_due(now + PULSE_INTERVAL * 3, || fired += 1);
         assert_eq!(fired, 3);
 
         schedule.cue(HapticCue::Check, now);
-        schedule.fire_due(now, |_| fired += 1);
+        schedule.fire_due(now, || fired += 1);
         schedule.clear();
-        schedule.fire_due(now + PULSE_INTERVAL * 2, |_| fired += 1);
+        schedule.fire_due(now + PULSE_INTERVAL * 2, || fired += 1);
         assert_eq!(fired, 4);
     }
 }

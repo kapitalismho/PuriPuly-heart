@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Failure, Origin, Turn, TurnId};
+use puripuly_base::{Channel, Failure, Turn, TurnId};
 use puripuly_captions::Report;
 use puripuly_catalog::{Diagnostic, Event as Happened, turn_identity};
 use puripuly_host::Circumstances;
@@ -96,16 +96,12 @@ impl<R: Runtime> Shared<R> {
         if let Some(puri) = self.runtime.chat() {
             puri.heard(turn);
         }
-        core.live.show(turn, turn.origin == Origin::Direct);
+        core.live.show(turn);
         let before = core.history.entries().len();
-        if core.history.apply(self.clock.now(), turn) {
-            let newest = core.history.entries().back().map(|entry| entry.id);
-            let inserted = !core.times.contains_key(&turn.id) && newest != Some(turn.id);
-            core.redraw |= inserted;
-            core.times
-                .entry(turn.id)
-                .or_insert_with(crate::start::time_of_day);
-            core.redraw |= core.history.entries().len() < before;
+        if core.history.apply(turn, crate::start::time_of_day) {
+            let entries = core.history.entries();
+            let newest = entries.back().is_some_and(|entry| entry.id == turn.id);
+            core.redraw |= entries.len() < before || entries.len() > before && !newest;
             core.conversation_moved(turn.id, turn.channel);
         }
     }
@@ -147,16 +143,7 @@ impl<R: Runtime> Shared<R> {
 impl<R: Runtime> Core<R> {
     fn withdraw(&mut self, turn: TurnId) {
         self.events.withdraw(turn);
-        let channel = self
-            .history
-            .entries()
-            .iter()
-            .rev()
-            .find(|entry| entry.id == turn)
-            .map(|e| e.channel);
-        if let Some(channel) = channel
-            && self.history.withdraw(turn)
-        {
+        if let Some(channel) = self.history.withdraw(turn) {
             self.conversation_moved(turn, channel);
         }
         for channel in [Channel::Own, Channel::Peer] {

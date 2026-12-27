@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io::{self, Cursor, Read, Write};
 
 use flate2::read::GzDecoder;
@@ -38,6 +39,13 @@ struct Lexicon {
     readings: Readings,
 }
 
+struct Costs {
+    table: Vec<[u8; 2]>,
+    width: usize,
+    rights: Vec<usize>,
+    lefts: Vec<usize>,
+}
+
 #[derive(Default)]
 struct Readings {
     text: String,
@@ -54,28 +62,29 @@ pub(crate) fn convert(
         inner: archive,
         cancel,
     }));
-    let (mut characters, mut matrix, mut words, mut unknown) = (None, None, None, None);
+    let (mut characters, mut costs, mut words, mut unknown) = (None, None, None, None);
     for entry in archive.entries()? {
         let entry = entry?;
         let path = entry.path()?.to_string_lossy().into_owned();
         match path.strip_prefix(DIRECTORY) {
             Some("char.bin") => characters = Some(contents(entry)?),
-            Some("matrix.bin") => matrix = Some(contents(entry)?),
-            Some("sys.dic") => words = Some(Lexicon::read(entry)?.words()?),
-            Some("unk.dic") => unknown = Some(Lexicon::read(entry)?.words()?),
+            Some("matrix.bin") => costs = Some(Costs::read(&contents(entry)?)?),
+            Some("sys.dic") => words = Some(Lexicon::read(entry)?),
+            Some("unk.dic") => unknown = Some(Lexicon::read(entry)?),
             _ => {}
         }
     }
-    let (Some(characters), Some(matrix), Some(words), Some(unknown)) =
-        (characters, matrix, words, unknown)
+    let (Some(characters), Some(costs), Some(words), Some(unknown)) =
+        (characters, costs, words, unknown)
     else {
         return Err(damaged());
     };
+    let (words, unknown) = (words.words(&costs)?, unknown.words(&costs)?);
     progress(ARCHIVE_READ as u8);
     let dictionary = SystemDictionaryBuilder::from_readers(
         Cursor::new(words),
         Cancellable {
-            inner: MatrixText::new(matrix, &mut progress)?,
+            inner: MatrixText::new(costs.table, costs.width, &mut progress),
             cancel,
         },
         Cursor::new(character_definitions(&characters)?),
@@ -157,13 +166,13 @@ impl Lexicon {
         })
     }
 
-    fn words(&self) -> io::Result<Vec<u8>> {
+    fn words(self, costs: &Costs) -> io::Result<Vec<u8>> {
         let mut rows = Vec::new();
         let root = self.units.first().ok_or_else(damaged)?.base;
         let mut pending = vec![(root, Vec::new())];
         while let Some((base, key)) = pending.pop() {
             if let Some(unit) = self.child(base, 0).filter(|unit| unit.base < 0) {
-                self.word(&key, (-1 - unit.base) as usize, &mut rows)?;
+                self.word(&key, (-1 - unit.base) as usize, costs, &mut rows)?;
             }
             for byte in (0..=u8::MAX).rev() {
                 if let Some(unit) = self.child(base, usize::from(byte) + 1) {
@@ -183,7 +192,7 @@ impl Lexicon {
             .filter(|unit| unit.check == base)
     }
 
-    fn word(&self, key: &[u8], value: usize, rows: &mut Vec<u8>) -> io::Result<()> {
+    fn word(&self, key: &[u8], value: usize, costs: &Costs, rows: &mut Vec<u8>) -> io::Result<()> {
         let surface = str::from_utf8(key).map_err(|_| damaged())?;
         let quoted = if surface.contains([',', '"', '\r', '\n']) {
             Cow::Owned(format!("\"{}\"", surface.replace('"', "\"\"")))
@@ -202,14 +211,54 @@ impl Lexicon {
             } else {
                 ""
             };
-            writeln!(
-                rows,
-                "{quoted},{},{},{},{reading}",
-                token.left, token.right, token.cost
-            )?;
+            let left = costs.lefts.get(usize::from(token.left));
+            let right = costs.rights.get(usize::from(token.right));
+            let (Some(left), Some(right)) = (left, right) else {
+                return Err(damaged());
+            };
+            writeln!(rows, "{quoted},{left},{right},{},{reading}", token.cost)?;
         }
         Ok(())
     }
+}
+
+impl Costs {
+    fn read(bytes: &[u8]) -> io::Result<Self> {
+        let ([a, b, c, d], costs) = bytes.split_first_chunk().ok_or_else(damaged)?;
+        let (rights, lefts) = (usize::from(half(*a, *b)), usize::from(half(*c, *d)));
+        let (costs, []) = costs.as_chunks() else {
+            return Err(damaged());
+        };
+        if costs.is_empty() || costs.len() != rights * lefts {
+            return Err(damaged());
+        }
+        let (columns, height, lefts) = turn_distinct_rows(costs, rights);
+        let (table, width, rights) = turn_distinct_rows(&columns, height);
+        Ok(Self {
+            table,
+            width,
+            rights,
+            lefts,
+        })
+    }
+}
+
+fn turn_distinct_rows(table: &[[u8; 2]], width: usize) -> (Vec<[u8; 2]>, usize, Vec<usize>) {
+    let mut known = HashMap::new();
+    let mut kept = Vec::new();
+    let numbers = table
+        .chunks_exact(width)
+        .map(|row| {
+            *known.entry(row).or_insert_with(|| {
+                kept.push(row);
+                kept.len() - 1
+            })
+        })
+        .collect();
+    let turned = (0..width)
+        .flat_map(|column| kept.iter().map(move |row| row[column]))
+        .collect();
+    (turned, kept.len(), numbers)
 }
 
 impl Readings {
@@ -323,7 +372,7 @@ impl<R: Read> Read for Cancellable<'_, R> {
 }
 
 struct MatrixText<P> {
-    costs: Vec<u8>,
+    costs: Vec<[u8; 2]>,
     rights: usize,
     lefts: usize,
     left: usize,
@@ -333,19 +382,17 @@ struct MatrixText<P> {
 }
 
 impl<P: FnMut(u8)> MatrixText<P> {
-    fn new(costs: Vec<u8>, progress: P) -> io::Result<Self> {
-        let [a, b, c, d] = *costs.first_chunk().ok_or_else(damaged)?;
-        let (rights, lefts) = (half(a, b), half(c, d));
-        let row = format!("{rights} {lefts}\n").into_bytes();
-        Ok(Self {
+    fn new(costs: Vec<[u8; 2]>, rights: usize, progress: P) -> Self {
+        let lefts = costs.len() / rights;
+        Self {
             costs,
-            rights: usize::from(rights),
-            lefts: usize::from(lefts),
+            rights,
+            lefts,
             left: 0,
-            row,
+            row: format!("{rights} {lefts}\n").into_bytes(),
             sent: 0,
             progress,
-        })
+        }
     }
 }
 
@@ -354,8 +401,8 @@ impl<P: FnMut(u8)> Read for MatrixText<P> {
         if self.sent == self.row.len() {
             self.row.clear();
             self.sent = 0;
-            let costs = self.costs[4..].as_chunks::<2>().0;
-            for (right, cost) in costs
+            for (right, cost) in self
+                .costs
                 .iter()
                 .skip(self.left * self.rights)
                 .take(self.rights)

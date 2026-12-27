@@ -5,7 +5,6 @@ import {
   type RequestNetworkMetadata,
 } from './abuse-controls';
 import type { BrokerBindings, BrokerIssueSuccessSource } from './contract';
-import { resolveNetworkIdentityWriteMode, type NetworkIdentityWriteMode } from './network-identity';
 import { sendDiscordEmbed } from './discord-alerts';
 
 type IssuanceIncidentKind = 'issuance_spike_warning' | 'automatic_issuance_brake';
@@ -43,7 +42,6 @@ interface CommonIssueSuccessInput {
   observedAt: string;
   network: RequestNetworkMetadata;
   deliveryId?: string;
-  finalizationId?: string;
 }
 
 export type RecordIssueSuccessInput = CommonIssueSuccessInput &
@@ -60,18 +58,11 @@ export type RecordIssueSuccessInput = CommonIssueSuccessInput &
       }
   );
 
-export async function recordIssueSuccess(
-  db: D1Database,
-  input: RecordIssueSuccessInput,
-): Promise<void> {
-  await prepareIssueSuccessInsert(db, input, await resolveNetworkIdentityWriteMode(db)).run();
-}
-
 export function prepareIssueSuccessInsert(
   db: D1Database,
   input: RecordIssueSuccessInput,
-  mode: NetworkIdentityWriteMode = 'keyed',
 ): D1PreparedStatement {
+  const { mode } = input.network;
   const issueSubject = normalizeIssueSuccessSubject(input);
   const deliveryGuard = input.deliveryId
     ? `AND EXISTS (
@@ -79,12 +70,6 @@ export function prepareIssueSuccessInsert(
           WHERE delivery_id = ?
             AND managed_credential_ref = ?
             AND status IN ('pending', 'acknowledged')
-       )`
-    : '';
-  const finalizationGuard = input.finalizationId
-    ? `AND EXISTS (
-         SELECT 1 FROM installation_issue_finalizations
-          WHERE installation_id = ? AND claim_id = ? AND managed_credential_ref = ? AND cleanup_token IS NULL
        )`
     : '';
   return db
@@ -108,7 +93,7 @@ ${mode === 'legacy' ? '          ip_hash,\n          ip_prefix_hash,' : mode ===
            SELECT 1 FROM broker_issue_success_events
             WHERE managed_credential_ref = ?
          )
-         ${deliveryGuard} ${finalizationGuard}`,
+         ${deliveryGuard}`,
     )
     .bind(
       issueSubject.issueSource,
@@ -138,7 +123,6 @@ ${mode === 'legacy' ? '          ip_hash,\n          ip_prefix_hash,' : mode ===
       ...(input.deliveryId
         ? [input.deliveryId, input.managedCredentialRef]
         : []),
-      ...(input.finalizationId ? [issueSubject.installationId, input.finalizationId, input.managedCredentialRef] : []),
     );
 }
 
@@ -180,10 +164,11 @@ export async function evaluateImmediateAbuseState(
     .prepare(
       `SELECT COUNT(*) AS count
          FROM broker_issue_success_events
-        WHERE julianday(observed_at) >= julianday(?)
+        WHERE observed_at >= date(?)
+          AND julianday(observed_at) >= julianday(?)
           AND julianday(observed_at) <= julianday(?)`,
     )
-    .bind(windowStart, nowIso)
+    .bind(windowStart, windowStart, nowIso)
     .first<{ count: number }>();
   const issueSuccess60m = Number(row?.count ?? 0);
   const runtimeUpdate = await applyImmediateRuntimeStateChanges({
@@ -489,10 +474,6 @@ async function resolveLongestRequestEventWindowMinutes(
   controls: Awaited<ReturnType<typeof getBrokerAbuseControlsConfig>>,
 ): Promise<number> {
   const configuredWindows = [
-    controls.trialChallenge.windowMinutes,
-    controls.trialChallengeVerify.windowMinutes,
-    controls.openrouterIssue.windowMinutes,
-    controls.trialStatus.windowMinutes,
     controls.discordAuthStartIp.windowMinutes,
     controls.discordAuthStartInstallation.windowMinutes,
     controls.discordOpenrouterIssueIp.windowMinutes,
@@ -538,9 +519,10 @@ async function deleteIssueSuccessRowsOlderThan(
   const result = await db
     .prepare(
       `DELETE FROM broker_issue_success_events
-        WHERE julianday(observed_at) < julianday(?)`,
+        WHERE observed_at < date(?, '+1 day')
+          AND julianday(observed_at) < julianday(?)`,
     )
-    .bind(cutoffIso)
+    .bind(cutoffIso, cutoffIso)
     .run();
   return Number(result.meta.changes ?? 0);
 }

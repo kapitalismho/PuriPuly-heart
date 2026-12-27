@@ -11,7 +11,6 @@ pub use annotation::{Annotation, Language, Reading, Span};
 pub use dictionary::{
     DICTIONARY_BYTES, DICTIONARY_ID, DICTIONARY_NAME, DictionaryState, DictionaryStatus,
 };
-pub use resolution::LanguageRun;
 pub use service::{Answer, Languages, ReadingsHandle};
 
 #[cfg(test)]

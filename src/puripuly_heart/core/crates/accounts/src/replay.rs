@@ -48,9 +48,12 @@ struct World {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Held {
     Unknown,
+    Fresh,
     Creating,
     Ready,
     Failed,
+    Stopped,
+    Late,
     Offered { expired: bool },
     Active,
 }
@@ -120,7 +123,7 @@ fn written(write: &Write, own: Source) -> &'static str {
             Edit::Deliver { .. } => "deliver",
             Edit::Settle { .. } => "settle",
             Edit::Drop { .. } => "drop",
-            Edit::ClearRelease | Edit::Exchange { .. } => "release",
+            Edit::ClearRelease => "release",
         },
     }
 }
@@ -137,6 +140,8 @@ fn result(result: &std::result::Result<(), Trouble>) -> &'static str {
             | Trouble::KeyUnstored
             | Trouble::DeliveryUnsaved => "not stored",
             Trouble::Request => "request",
+            Trouble::Resume => "resume",
+            Trouble::Stopped => "stopped",
             Trouble::Stalled => "stalled",
             Trouble::Expired => "expired",
             Trouble::Unbound => "unbound",
@@ -180,7 +185,6 @@ impl State<Room> for World {
                     Outside::Resume(_) => "resuming",
                     Outside::Acknowledge(_) => "acking",
                     Outside::Pause { .. } => "pausing",
-                    Outside::Exchange => "exchanging",
                 },
                 "none",
             ),
@@ -313,7 +317,9 @@ impl Room {
             Held::Unknown => Standing::Unknown,
             Held::Creating => Standing::Waiting,
             Held::Ready => Standing::Ready { again: true },
-            Held::Failed => Standing::Failed { expired: true },
+            Held::Fresh => Standing::Ready { again: false },
+            Held::Failed | Held::Late => Standing::Failed { expired: true },
+            Held::Stopped => Standing::Failed { expired: false },
             Held::Active => Standing::Active { reference },
             Held::Offered { .. } => Standing::Deliverable {
                 delivery_id: id,
@@ -382,6 +388,11 @@ impl Driver for Room {
                 if arrives { self.held = Held::Creating } else { self.travels = true }
                 self.send(Event::Issued(Issued::Lost))?;
             },
+            issueIsTaken(how: String, held: String) => {
+                self.held = if held == "fresh" { Held::Fresh } else { Held::Creating };
+                let issued = if how == "lost" { Issued::Lost } else { Issued::Failed };
+                self.send(Event::Issued(issued))?;
+            },
             issueIsRefused(known: bool) => {
                 let issued = if self.travels {
                     Issued::Refused { busy: true }
@@ -404,9 +415,18 @@ impl Driver for Room {
             brokerFinishes(how: String) => match how.as_str() {
                 "offered" => { self.offer(); },
                 "ready" => self.held = Held::Ready,
+                "stopped" => self.held = Held::Stopped,
                 _ => self.held = Held::Failed,
             },
-            offerExpires => self.held = Held::Offered { expired: true },
+            offerExpires => self.held = match self.held {
+                Held::Late => Held::Failed,
+                _ => Held::Offered { expired: true },
+            },
+            brokerBegins => self.held = Held::Creating,
+            hourPasses => self.held = match self.held {
+                Held::Offered { expired: false } => Held::Late,
+                _ => Held::Failed,
+            },
             statusIsTold => self.send(Event::Status(self.standing()))?,
             statusIsLost => self.send(Event::Status(Standing::Unanswered))?,
             pauseEnds => self.send(Event::Paused)?,
@@ -415,6 +435,10 @@ impl Driver for Room {
                 let standing = if answered { Standing::Delivered(delivery) } else { Standing::Unanswered };
                 self.send(Event::Resumed(Some(standing)))?;
             },
+            resumeIsRefused => {
+                self.held = Held::Ready;
+                self.send(Event::Resumed(None))?;
+            },
             resumeWaits => self.send(Event::Resumed(Some(self.standing())))?,
             acknowledgementArrives(answered: bool) => {
                 let Some((_, Effect::Outside(Outside::Acknowledge(receipt)))) = &self.running else {
@@ -422,7 +446,7 @@ impl Driver for Room {
                 };
                 let own = receipt.reference == delivery(self.offered).reference
                     && receipt.token == delivery(self.offered).ack_token;
-                let good = own && matches!(self.held, Held::Active | Held::Offered { expired: false });
+                let good = own && matches!(self.held, Held::Active | Held::Late | Held::Offered { expired: false });
                 if good {
                     self.held = Held::Active;
                 }

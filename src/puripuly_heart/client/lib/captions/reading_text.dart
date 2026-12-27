@@ -131,7 +131,6 @@ class ReadingLayout {
       locale: locale,
       maxLines: 1,
     )..layout();
-    final metric = shaped('国', widget.style);
     final readingStyle = widget.style.copyWith(
       fontSize: widget.readingSize,
       height: 1.15,
@@ -140,16 +139,6 @@ class ReadingLayout {
         widget.readingBand *
         scaler.scale(widget.readingSize) /
         widget.readingSize;
-    final lineHeight = metric.height + band;
-    final heightLimit = box.maxHeight.isFinite
-        ? math.max(1, (box.maxHeight / lineHeight).floor())
-        : null;
-    final limit = heightLimit == null
-        ? widget.maxLines
-        : widget.maxLines == null
-        ? heightLimit
-        : math.min(widget.maxLines!, heightLimit);
-    metric.dispose();
     final spans = <InlineSpan>[];
     final dimensions = <PlaceholderDimensions>[];
     var sourceOffset = 0;
@@ -210,7 +199,7 @@ class ReadingLayout {
                     widget.style,
                     forceStrutHeight: true,
                   ),
-            maxLines: limit,
+            maxLines: widget.maxLines,
           )
           ..setPlaceholderDimensions(dimensions)
           ..layout(

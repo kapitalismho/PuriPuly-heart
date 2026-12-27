@@ -164,7 +164,6 @@ class KeptField extends StatefulWidget {
     required this.onSubmitted,
     this.onReveal,
     this.onLeft,
-    this.focusNode,
     this.obscure = false,
     this.multiline = false,
     this.maxLength,
@@ -172,7 +171,6 @@ class KeptField extends StatefulWidget {
 
   final String label;
   final TextEditingController controller;
-  final FocusNode? focusNode;
   final bool kept;
   final VoidCallback onDelete;
   final ValueChanged<String> onSubmitted;
@@ -260,7 +258,6 @@ class _KeptFieldState extends State<KeptField> {
         LabelField(
           label: widget.label,
           controller: widget.controller,
-          focusNode: widget.focusNode,
           obscure: widget.obscure && !_open,
           stored: !widget.kept
               ? null

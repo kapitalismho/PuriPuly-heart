@@ -101,8 +101,7 @@ bool isCjk(int rune) =>
 
 final class CaptionBlock {
   CaptionBlock(Block block)
-    : id = block.id,
-      occupant = block.occupantKey,
+    : occupant = block.occupantKey,
       order = block.appearanceSeq,
       peer = block.channel == BlockChannel.peer,
       active = block.blockVariant != BlockVariant.finalized,
@@ -132,7 +131,6 @@ final class CaptionBlock {
       ),
       expiry = block.expiresAtMs;
 
-  final String id;
   final String occupant;
   final int order;
   final bool peer;

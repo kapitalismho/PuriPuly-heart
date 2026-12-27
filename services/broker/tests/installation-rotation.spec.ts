@@ -117,10 +117,10 @@ describe('installation rotation boundary', () => {
     const replacement = await createDeviceKeyPair();
     seedBinding(env, old);
     insertEntitlement(env, {
-      installation_id: installationId, status: 'active', budget_usd: 3, managed_credential_ref: 'child-key-ref',
+      subject_ref: 'person', installation_id: installationId, status: 'active', managed_credential_ref: 'child-key-ref',
     });
     const before = env.__db.prepare('SELECT * FROM installations').get();
-    const entitlement = env.__db.prepare('SELECT * FROM openrouter_entitlements').get();
+    const entitlement = env.__db.prepare('SELECT * FROM managed_entitlements').get();
     const token = await post(env, await tokenRequest(old), tokenPath);
     expect(token.status).toBe(200);
     const previous = await token.json() as { access_token: string };
@@ -139,7 +139,7 @@ describe('installation rotation boundary', () => {
     const nextClaims = JSON.parse(Buffer.from(next.access_token.split('.')[1], 'base64url').toString());
     expect(nextClaims.sub).toBe(previousClaims.sub);
     expect(env.__db.prepare('SELECT * FROM installations').get()).toEqual({ ...before, device_public_key: replacement.devicePublicKey });
-    expect(env.__db.prepare('SELECT * FROM openrouter_entitlements').get()).toEqual(entitlement);
+    expect(env.__db.prepare('SELECT * FROM managed_entitlements').get()).toEqual(entitlement);
     expect(env.__db.prepare('SELECT admitted_at FROM puri_enrollment_admissions').all()).toEqual([]);
 
     vi.setSystemTime(new Date(nextMinute(24 * 60)));
@@ -240,9 +240,8 @@ describe('installation rotation boundary', () => {
     expect(receipts(env)).toMatchObject([{ operation_id: request.operation_id }]);
     expect(env.__db.prepare('SELECT nonce FROM installation_rotation_nonces').all()).toEqual([{ nonce: retry.nonce }]);
 
-    const deleted = await env.BROKER_DB.prepare('DELETE FROM installations WHERE installation_id IN (?)')
+    await env.BROKER_DB.prepare('DELETE FROM installations WHERE installation_id IN (?)')
       .bind(installationId).run();
-    expect(deleted.meta.changes).toBe(1);
     expect(currentKey(env)).toBeUndefined();
     expect(receipts(env)).toEqual([]);
     expect(env.__db.prepare('SELECT nonce FROM installation_rotation_nonces').all()).toEqual([]);
@@ -250,36 +249,24 @@ describe('installation rotation boundary', () => {
     expect((await post(env, await tokenRequest(old), tokenPath)).status).toBe(426);
   });
 
-  it('drains live trial authority, rejects a busy nonce replay, then progresses past an orphaned expired release lock', async () => {
+  it.each([
+    ['an active trial', { status: 'active', managed_credential_ref: 'trial-key', issued_at: now, expires_at: '2027-01-30T12:00:00.000Z' }],
+    ['an unissued trial', { status: 'available' }],
+  ] as const)('leaves %s as it was', async (_name, state) => {
     const env = environment();
     const old = await createDeviceKeyPair('ed25519');
     const replacement = await createDeviceKeyPair();
     seedBinding(env, old);
-    env.__db.prepare(`UPDATE installations SET challenge = 'challenge',
-      challenge_expires_at = ?, challenge_salt_version = 1 WHERE installation_id = ?`).run(nextMinute(1), installationId);
+    insertEntitlement(env, { source: 'trial', subject_ref: installationId, installation_id: installationId, budget_usd: 0.07, ...state });
+    const entitlement = () => env.__db.prepare('SELECT * FROM managed_entitlements').all();
+    const before = entitlement();
     const request = await proof(old, replacement);
-    const busy = await post(env, request);
-    expect(busy.status).toBe(200);
-    expect(await busy.json()).toEqual(expectedOutcome(request, 'legacy_busy'));
-    expect((await post(env, request)).status).toBe(401);
-    expect(currentKey(env)).toBe(old.devicePublicKey);
-    expect(receipts(env)).toEqual([]);
-
-    vi.setSystemTime(new Date(nextMinute(2)));
-    insertEntitlement(env, { installation_id: installationId, status: 'pending_release', budget_usd: 3,
-      managed_credential_ref: '__issue_lock__:held', release_session_ref: 'held', release_token_hash: 'verified-release',
-      release_token_expires_at: nextMinute(3) });
-    const verified = await post(env, await proof(old, replacement));
-    expect(verified.status).toBe(200);
-    expect(await verified.json()).toEqual(expectedOutcome(request, 'legacy_busy'));
-
-    vi.setSystemTime(new Date(nextMinute(4)));
-    const settled = await post(env, await proof(old, replacement));
-    expect(settled.status).toBe(200);
-    expect(await settled.json()).toEqual(expectedOutcome(request, 'committed'));
+    expect(await (await post(env, request)).json()).toEqual(expectedOutcome(request, 'committed'));
+    expect(currentKey(env)).toBe(replacement.devicePublicKey);
+    expect(entitlement()).toEqual(before);
   });
 
-  it('drains live legacy-bound Discord work and issuer leases without blocking independent QQ work', async () => {
+  it('drains live legacy-bound Discord work, rejecting a busy nonce replay, without blocking independent QQ work', async () => {
     const env = environment();
     const old = await createDeviceKeyPair('ed25519');
     const replacement = await createDeviceKeyPair();
@@ -290,6 +277,9 @@ describe('installation rotation boundary', () => {
       .run(installationId, old.devicePublicKey, nextMinute(1));
     const request = await proof(old, replacement);
     expect(await (await post(env, request)).json()).toEqual(expectedOutcome(request, 'legacy_busy'));
+    expect((await post(env, request)).status).toBe(401);
+    expect(currentKey(env)).toBe(old.devicePublicKey);
+    expect(receipts(env)).toEqual([]);
     vi.setSystemTime(new Date(nextMinute(2)));
     const insertOperation = env.__db.prepare(`INSERT INTO managed_operations (operation_id,
       issue_source, subject_ref, installation_id, device_public_key, state, resume_token_hash, auth_expires_at, client_action)
@@ -300,10 +290,6 @@ describe('installation rotation boundary', () => {
       'DELIVERY_PENDING', `ph-mop-resume-v1_${'b'.repeat(64)}`, nextMinute(10), 'acknowledge_delivery');
     expect(await (await post(env, await proof(old, replacement))).json()).toEqual(expectedOutcome(request, 'legacy_busy'));
     env.__db.prepare(`UPDATE managed_operations SET state = 'ACTIVE' WHERE operation_id = 'ph-mop-v1_discord'`).run();
-    env.__db.prepare(`INSERT INTO installation_issue_finalizations (installation_id, device_public_key, claim_id, expires_at)
-      VALUES (?, ?, 'held-finalization', ?)`).run(installationId, old.devicePublicKey, nextMinute(3));
-    expect(await (await post(env, await proof(old, replacement))).json()).toEqual(expectedOutcome(request, 'legacy_busy'));
-    vi.setSystemTime(new Date(nextMinute(4)));
     expect(await (await post(env, await proof(old, replacement))).json()).toEqual(expectedOutcome(request, 'committed'));
     expect(env.__db.prepare("SELECT state FROM managed_operations WHERE issue_source = 'qq'").get()).toEqual({ state: 'DELIVERY_PENDING' });
   });

@@ -30,7 +30,6 @@ pub enum Reason {
     TargetUnavailable,
     SourceLost,
     VadFailed,
-    SessionFailed,
     CleanupFailed,
 }
 
@@ -69,7 +68,6 @@ impl Reason {
             Self::TargetUnavailable => "target_unavailable",
             Self::SourceLost => "source_lost",
             Self::VadFailed => "vad_failed",
-            Self::SessionFailed => "session_failed",
             Self::CleanupFailed => "cleanup_failed",
         }
     }

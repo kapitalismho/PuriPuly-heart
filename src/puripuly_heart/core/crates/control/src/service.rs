@@ -5,11 +5,10 @@ use puripuly_base::{Failure, FailureCategory};
 use puripuly_gemma::{Model, Selection};
 use puripuly_secrets::{Secret, SecretStore, names};
 use puripuly_settings::{
-    CheckOutcome, Connection, EndpointMode, Evidence, OPENAI_GPT_6_LUNA, QwenRegion, Settings,
-    Translation, TranslationModel, VerifiedProvider,
+    CheckOutcome, Connection, Evidence, OPENAI_GPT_6_LUNA, QwenRegion, Settings, Translation,
+    TranslationModel, VerifiedProvider,
 };
 use puripuly_signin::chatgpt;
-use puripuly_translation::alibaba::{self, Region};
 use puripuly_translation::extension::Extensions;
 use puripuly_translation::{
     CompatibleServer, IndexModel, KeyCheck, OpenRouterKey, OpenRouterModel, Secret as ServiceKey,
@@ -270,13 +269,6 @@ async fn managed_user(settings: &Settings, secrets: &SecretStore) -> Option<Stri
         .then_some(user)
 }
 
-fn region(region: QwenRegion) -> Region {
-    match region {
-        QwenRegion::Beijing => Region::Beijing,
-        QwenRegion::Singapore => Region::Singapore,
-    }
-}
-
 pub(crate) fn qwen_key(region: QwenRegion) -> &'static str {
     match region {
         QwenRegion::Beijing => names::ALIBABA_BEIJING,
@@ -285,13 +277,8 @@ pub(crate) fn qwen_key(region: QwenRegion) -> &'static str {
 }
 
 fn qwen_base_url(settings: &Settings, of: QwenRegion) -> Option<String> {
-    let endpoint = settings.intent.translation.qwen.endpoint(of);
-    match endpoint.endpoint_mode {
-        EndpointMode::LegacyShared => Some(alibaba::shared_base_url(region(of))),
-        EndpointMode::WorkspaceDedicated => {
-            alibaba::workspace_base_url(region(of), &endpoint.api_host).ok()
-        }
-    }
+    let host = settings.intent.translation.qwen.endpoint(of).host(of)?;
+    Some(format!("https://{host}/compatible-mode/v1"))
 }
 
 pub(crate) fn qwen_region(provider: VerifiedProvider) -> Option<QwenRegion> {
@@ -337,11 +324,7 @@ pub(crate) fn proof(
     }
     if let Some(of) = qwen_region(provider) {
         let endpoint = settings.intent.translation.qwen.endpoint(of);
-        let base_url = qwen_base_url(settings, of).unwrap_or_default();
-        let host = base_url
-            .strip_prefix("https://")
-            .and_then(|rest| rest.split('/').next())
-            .unwrap_or_default();
+        let host = endpoint.host(of).unwrap_or_default();
         let Value::Object(connection) = json!({
             "base_url": format!("https://{host}/api/v1"),
             "region": of.as_str(),
@@ -401,6 +384,7 @@ pub(crate) fn untranslatable() -> Failure {
 #[cfg(test)]
 mod tests {
     use puripuly_secrets::Backend;
+    use puripuly_settings::EndpointMode;
 
     use super::*;
 
@@ -448,6 +432,36 @@ mod tests {
             key,
             model: OpenRouterModel::Gemma,
         })
+    }
+
+    #[test]
+    fn alibaba_is_asked_at_the_chosen_address_and_the_proof_names_its_host() {
+        use EndpointMode::{LegacyShared, WorkspaceDedicated};
+        use QwenRegion::{Beijing, Singapore};
+        let own = "my-space.ap-southeast-1.maas.aliyuncs.com";
+        for (region, mode, api_host, host) in [
+            (Beijing, LegacyShared, "", "dashscope.aliyuncs.com"),
+            (Singapore, LegacyShared, "", "dashscope-intl.aliyuncs.com"),
+            (Singapore, WorkspaceDedicated, own, own),
+            (Beijing, WorkspaceDedicated, "", ""),
+        ] {
+            let mut settings = Settings::default();
+            let endpoint = settings.intent.translation.qwen.endpoint_mut(region);
+            endpoint.endpoint_mode = mode;
+            endpoint.api_host = api_host.to_owned();
+            let provider = region.verified_provider();
+            let expected = (!host.is_empty()).then(|| {
+                crate::runtime::KeyCheck::Translation(KeyCheck::Qwen {
+                    base_url: format!("https://{host}/compatible-mode/v1"),
+                    model: "qwen3.8-flash".to_owned(),
+                })
+            });
+            assert_eq!(key_check(&settings, provider), expected);
+            let key = Secret::from(KEY.to_owned());
+            let proof = proof(&settings, provider, qwen_key(region), &key).verifier_context;
+            assert_eq!(proof["host"], host);
+            assert_eq!(proof["base_url"], format!("https://{host}/api/v1"));
+        }
     }
 
     #[tokio::test]

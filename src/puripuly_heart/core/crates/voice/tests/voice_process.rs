@@ -22,7 +22,7 @@ use puripuly_secrets::{Backend, Secret, SecretStore};
 use puripuly_settings::{Settings, SttProvider};
 use puripuly_voice::{
     Control, Done, Goal, GoalReceipt, Happened, Program, Receipt, Report, Setup, Status,
-    SwitchReceipt, TrialKeys, TrialKeysRead, VoiceHandle, start,
+    SwitchReceipt, TrialKeys, TrialKeysRead, Verdict, VoiceHandle, start,
 };
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -33,6 +33,7 @@ use tokio::time::{sleep, timeout};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const SPOKEN: &str = "Hide the captions";
+const UNCLEAR: &str = "Make it a little nicer for my new friend";
 
 static LOGGED: Mutex<String> = Mutex::new(String::new());
 
@@ -89,11 +90,13 @@ fn checks() {
         a_newer_command_stops_the_older_one().await;
         an_ended_program_is_started_again_when_asked().await;
         a_written_command_is_understood().await;
+        a_newer_question_replaces_the_older_one().await;
+        questions_end_with_voice_control().await;
     });
     let logged = LOGGED.lock().unwrap();
     assert!(logged.contains("[VoiceInput]"));
     assert!(!logged.to_lowercase().contains(&SPOKEN.to_lowercase()));
-    println!("8 voice process checks passed");
+    println!("10 voice process checks passed");
 }
 
 fn append(path: &Path, line: &str) {
@@ -215,11 +218,11 @@ impl Drop for CountedStream {
 
 type Written = Arc<Mutex<Vec<(Option<String>, String)>>>;
 
-struct NoTrial;
+struct Unanswered;
 
-impl TrialKeys for NoTrial {
+impl TrialKeys for Unanswered {
     fn read(&self, _: &Settings, _: Source) -> TrialKeysRead {
-        Box::pin(async { Ok(None) })
+        Box::pin(std::future::pending())
     }
 }
 
@@ -341,7 +344,7 @@ impl World {
                 path: folder.path().join("secrets.json"),
                 passphrase: Secret::from("test".to_owned()),
             }),
-            trial_keys: Arc::new(NoTrial),
+            trial_keys: Arc::new(Unanswered),
             record: Box::new(record),
             program: Program {
                 command: command.to_vec(),
@@ -679,5 +682,29 @@ async fn a_written_command_is_understood() {
             },
         })
     );
+    world.close().await;
+}
+
+async fn a_newer_question_replaces_the_older_one() {
+    let world = World::custom().await;
+    let ask = |transcript: &str| world.voice.interpret(transcript.to_owned());
+    let (older, newer) = tokio::join!(ask(UNCLEAR), ask(SPOKEN));
+    assert_eq!(older.verdict, Verdict::Cancelled("superseded".into()));
+    assert!(matches!(newer.verdict, Verdict::Accepted(_)), "{newer:?}");
+    world.close().await;
+}
+
+async fn questions_end_with_voice_control() {
+    let world = World::custom().await;
+    let (before, (), after) = tokio::join!(
+        biased;
+        world.voice.interpret(UNCLEAR.to_owned()),
+        world.voice.close(),
+        world.voice.interpret(SPOKEN.to_owned()),
+    );
+    for decision in [before, after] {
+        let stopping = Verdict::Unavailable("host_stopping".into());
+        assert_eq!(decision.verdict, stopping);
+    }
     world.close().await;
 }

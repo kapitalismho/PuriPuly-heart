@@ -56,6 +56,10 @@ impl Outbox {
         self.0.pop_front();
         effects.extend(self.0.front().copied().flatten().map(Mark::started));
     }
+
+    pub(crate) fn unsaid(&self) -> usize {
+        self.0.len()
+    }
 }
 
 impl Mark {

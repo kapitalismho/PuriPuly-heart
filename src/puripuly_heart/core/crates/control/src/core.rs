@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use puripuly_base::{Channel, Clock, Failure, FailureCategory, TurnId};
+use puripuly_base::{Channel, Failure, FailureCategory, TurnId};
 use puripuly_captions as captions;
 use puripuly_catalog::{Commit, Diagnostic, Event as Happened, EventLog, Outcome, Status};
 use puripuly_conversation::History;
@@ -188,12 +188,10 @@ pub(crate) struct Core<R> {
     pub dictating: Option<SessionId>,
     pub live: LiveSpeech,
     pub history: History,
-    pub times: BTreeMap<TurnId, String>,
     pub moved: BTreeMap<TurnId, Channel>,
     pub redraw: bool,
     pub events: EventLog,
     pub sessions: Vec<(SessionId, Client)>,
-    pub last_session: u64,
     pub placing: HashSet<SessionId>,
     prepared: Option<Hears>,
     pub replies: Vec<(SessionId, Finished)>,
@@ -210,7 +208,6 @@ pub(crate) struct Shared<R> {
     pub attended: bool,
     pub log: Log,
     pub extensions_directory: PathBuf,
-    pub clock: Clock,
     pub secrets: SecretStore,
     pub published: puripuly_host::State,
     pub failures: Failures,
@@ -659,12 +656,10 @@ impl<R: Runtime> Shared<R> {
             dictating: None,
             live: LiveSpeech::default(),
             history: History::default(),
-            times: BTreeMap::new(),
             moved: BTreeMap::new(),
             redraw: false,
             events: EventLog::new(&begin.instance),
             sessions: Vec::new(),
-            last_session: 0,
             placing: HashSet::new(),
             prepared,
             replies: Vec::new(),
@@ -680,7 +675,6 @@ impl<R: Runtime> Shared<R> {
             attended: begin.attended,
             log: begin.log,
             extensions_directory: begin.extensions_directory,
-            clock: Clock::default(),
             secrets: begin.secrets,
             published: begin.published,
             failures: begin.failures,
@@ -1273,9 +1267,8 @@ impl<R: Runtime> Shared<R> {
             Err(service::Unusable::Unreadable(failure)) => (None, Some(failure)),
         };
         if self.look(|core| core.service != service) {
-            let used = self.runtime.use_service(service.clone()).await;
-            self.change(|core| core.service = service.filter(|_| used.is_ok()));
-            used?;
+            self.runtime.use_service(service.clone()).await;
+            self.change(|core| core.service = service);
         }
         failure.map_or(Ok(()), Err)
     }
@@ -1470,14 +1463,9 @@ impl<R: Runtime> Shared<R> {
             self.failures.report(&late("drain"));
         }
         for part in Part::CLOSING_ORDER {
-            match tokio::time::timeout(CLOSED_BY, self.runtime.close(part)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(failure)) => {
-                    self.failures.report(&failure);
-                }
-                Err(_) => {
-                    self.failures.report(&late(part.as_str()));
-                }
+            let closing = tokio::time::timeout(CLOSED_BY, self.runtime.close(part));
+            if closing.await.is_err() {
+                self.failures.report(&late(part.as_str()));
             }
         }
         self.publish();

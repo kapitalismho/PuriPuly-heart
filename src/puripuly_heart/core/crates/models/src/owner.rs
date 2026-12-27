@@ -123,15 +123,6 @@ impl ModelsHandle {
         found.filter(|_| !matches!(status, Status::Invalid | Status::Deleting))
     }
 
-    pub async fn all_installed(&self, packages: &[Package]) -> bool {
-        for package in packages {
-            if self.installed(*package).await.is_none() {
-                return false;
-            }
-        }
-        true
-    }
-
     pub async fn obtain(&self, package: Package) -> Result<Installed, Failure> {
         self.ask("download", package, Event::Obtain(package))
             .await?;

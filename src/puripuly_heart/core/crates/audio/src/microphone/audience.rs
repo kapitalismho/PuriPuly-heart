@@ -1,7 +1,6 @@
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use puripuly_base::speech::{BLOCK, Interruption, Piece, Position, RATE};
+use puripuly_base::speech::{Interruption, Piece, Position, RATE};
 use puripuly_base::{Failure, Time};
 
 use super::Purpose;
@@ -22,7 +21,6 @@ pub struct Hold(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     hall: Mutex<Hall>,
-    level: AtomicU32,
 }
 
 #[derive(Default)]
@@ -32,8 +30,6 @@ struct Hall {
     admitted: Option<u64>,
     next: u64,
     heard: Option<Time>,
-    loudest: f32,
-    measured: usize,
 }
 
 struct Member {
@@ -53,10 +49,6 @@ impl Shared {
 impl Audience {
     fn hall(&self) -> MutexGuard<'_, Hall> {
         self.0.hall()
-    }
-
-    pub fn level(&self) -> f32 {
-        f32::from_bits(self.0.level.load(Ordering::Relaxed))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -111,8 +103,6 @@ impl Audience {
         let mut hall = self.hall();
         hall.admitted = None;
         hall.interrupted(Interruption::Lost { samples: None });
-        (hall.loudest, hall.measured) = (0.0, 0);
-        self.0.level.store(0, Ordering::Relaxed);
     }
 }
 
@@ -141,9 +131,6 @@ impl Entrance {
         };
         hall.next = piece.at.0 + piece.samples.len() as u64;
         hall.heard = Some(piece.heard);
-        if let Some(level) = hall.measure(&piece.samples) {
-            self.shared.level.store(level.to_bits(), Ordering::Relaxed);
-        }
         let held = hall.holds > 0;
         hall.members.retain_mut(|member| {
             if held && member.purpose == Purpose::Talk {
@@ -174,18 +161,5 @@ impl Hall {
                 let _ = member.outlet.interrupted(interruption);
             }
         }
-    }
-
-    fn measure(&mut self, samples: &[f32]) -> Option<f32> {
-        let mut level = None;
-        for sample in samples {
-            self.loudest = self.loudest.max(sample.abs());
-            self.measured += 1;
-            if self.measured == BLOCK {
-                level = Some(self.loudest.min(1.0));
-                (self.loudest, self.measured) = (0.0, 0);
-            }
-        }
-        level
     }
 }

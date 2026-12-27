@@ -25,7 +25,6 @@ abstract final class Icons$ {
   static const hubVoice = IconData(0xf7bd, fontFamily: _family);
   static const room = IconData(0xf8b2, fontFamily: _family);
   static const bolt = IconData(0xf5ca, fontFamily: _family);
-  static const stop = IconData(0xe606, fontFamily: _family);
   static const minus = IconData(0xf00f1, fontFamily: _family);
   static const add = IconData(0xe047, fontFamily: _family);
   static const plus = IconData(0xf537, fontFamily: _family);

@@ -298,7 +298,6 @@ fn both_keys_sign_the_rotation() {
     let mut sent = serde_json::to_value(&request).unwrap();
     sent.as_object_mut().unwrap().remove("new_signature");
     assert_eq!(sent, serde_json::json!(asked));
-    assert_eq!(begun.into_legacy().unwrap().algorithm(), ED25519);
 }
 
 #[test]

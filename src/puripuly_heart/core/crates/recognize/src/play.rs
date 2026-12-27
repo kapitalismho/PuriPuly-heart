@@ -11,7 +11,7 @@ use puripuly_network::HttpClients;
 use puripuly_recognition::{self as recognition, News, Phase, Recognition, Service, Session, Stop};
 use puripuly_settings::Settings;
 use puripuly_speech::{
-    self as speech, Cutting, Mute, Numbers, Presence, Replay, Runtime, Setup, Silero, SmartTurn,
+    self as speech, Cutting, Mute, Numbers, Replay, Runtime, Setup, Silero, SmartTurn,
     SmartTurnModel, Timeline,
 };
 use serde_json::json;
@@ -335,12 +335,9 @@ impl Listener {
                 },
             }
         }
-        let presence = ear.state().borrow().presence.clone();
+        let failure = ear.failure().borrow().clone();
         ear.stop().await;
-        match presence {
-            Presence::Ended(Some(failure)) => Err(failure),
-            _ => Ok(()),
-        }
+        failure.map_or(Ok(()), Err)
     }
 }
 

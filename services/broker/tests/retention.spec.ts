@@ -1,304 +1,94 @@
 import { describe, expect, it } from 'vitest';
 
 import { applyAbuseMonitoringRetention } from '../src/abuse-monitoring';
-import { applyAppActiveDayRetention } from '../src/telemetry';
-import { updateAbuseControls } from './test-support/abuse-controls';
-import {
-  createTestBrokerEnv,
-  seedRequestEvent,
-} from './test-support/sqlite-d1';
+import { deleteExpiredChallengePreflightInstallations } from '../src/preflight-retention';
+import { handleScheduled } from '../src/scheduled';
+import { insertVelocityCapHook, updateAbuseControls } from './test-support/abuse-controls';
+import { createTestBrokerEnv, insertEntitlement, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
 
-describe('broker persistence retention model', () => {
+const now = new Date('2026-04-20T01:00:00.000Z');
+const daysAgo = (days: number, ms = 0) => new Date(now.getTime() - days * 86_400_000 + ms).toISOString();
+const endpoint = 'POST /v1/auth/discord/start';
 
-  it('deletes expired request events, issue-success events, and runtime-audit rows using the configured retention windows', async () => {
+function seedRecords(env: TestBrokerEnv, issuedAt: string, auditedAt: string, activeDate: string) {
+  env.__db.prepare(`INSERT INTO broker_issue_success_events (issue_source, subject_ref, managed_credential_ref, observed_at)
+    VALUES ('qq', 'ph-qq-subject-v1_person', ?, ?)`).run(issuedAt, issuedAt);
+  env.__db.prepare(`INSERT INTO broker_abuse_runtime_audit (event_kind, payload_json, created_at) VALUES ('observation', '{}', ?)`)
+    .run(auditedAt);
+  env.__db.prepare('INSERT INTO app_active_days (subject_ref, active_date_utc) VALUES (?, ?)')
+    .run(`ph-app-subject-v1_${'a'.repeat(64)}`, activeDate);
+}
+
+function remaining(env: TestBrokerEnv) {
+  return Object.fromEntries([
+    ['broker_issue_success_events', 'observed_at'], ['broker_abuse_runtime_audit', 'created_at'], ['app_active_days', 'active_date_utc'],
+  ].map(([table, column]) => [table, env.__db.prepare(`SELECT ${column} AS at FROM ${table} ORDER BY at`).all().map(({ at }) => at)]));
+}
+
+describe('retention', () => {
+  it('deletes records after their configured days, on the hour', async () => {
     const env = createTestBrokerEnv();
     updateAbuseControls(env, (controls) => {
-      controls.retention.requestEventSafetyMarginDays = 7;
+      controls.dailyReport.enabled = false;
       controls.retention.issueSuccessDays = 3;
       controls.retention.runtimeAuditDays = 10;
     });
+    seedRecords(env, daysAgo(3, -1), daysAgo(10, -1), '2026-03-15');
+    seedRecords(env, daysAgo(3), daysAgo(10), '2026-03-16');
+    await seedRequestEvent(env, { endpoint, installationId: 'installation', observedAt: daysAgo(30) });
+    const stored = remaining(env);
 
-    const insertInstallation = env.__db.prepare(
-      `INSERT INTO installations (
-          installation_id,
-          device_public_key,
-          hardware_hash,
-          hardware_hash_salt_version,
-          app_version,
-          challenge,
-          challenge_expires_at,
-          challenge_salt_version,
-          created_at,
-          last_seen_at
-        ) VALUES (?, ?, NULL, NULL, ?, NULL, NULL, NULL, ?, ?)`,
-    );
-    insertInstallation.run(
-      'install-retention-old',
-      'device-public-key-retention-old',
-      '1.2.3',
-      '2026-04-01T00:00:00.000Z',
-      '2026-04-01T00:00:00.000Z',
-    );
-    insertInstallation.run(
-      'install-retention-new',
-      'device-public-key-retention-new',
-      '1.2.3',
-      '2026-04-17T00:00:00.000Z',
-      '2026-04-17T00:00:00.000Z',
-    );
+    await handleScheduled({ scheduledTime: now.getTime() - 60_000 }, env, {});
+    expect(remaining(env)).toEqual(stored);
+    await handleScheduled({ scheduledTime: now.getTime() }, env, {});
 
-    await seedRequestEvent(env, {
-      endpoint: 'POST /v1/trial/challenge',
-      ip: '203.0.113.1',
-      installationId: 'install-retention-old',
-      observedAt: '2026-04-01 00:00:00',
+    expect(remaining(env)).toEqual({
+      broker_issue_success_events: [daysAgo(3)], broker_abuse_runtime_audit: [daysAgo(10)], app_active_days: ['2026-03-16'],
     });
-    await seedRequestEvent(env, {
-      endpoint: 'POST /v1/trial/challenge',
-      ip: '203.0.113.2',
-      installationId: 'install-retention-new',
-      observedAt: '2026-04-17 00:00:00',
-    });
-
-    const insertIssueSuccess = env.__db.prepare(
-      `INSERT INTO broker_issue_success_events (
-          issue_source,
-          installation_id,
-          subject_ref,
-          managed_credential_ref,
-          ip_digest,
-          ip_prefix_digest,
-          ip_key_version,
-          ip_epoch,
-          asn,
-          country,
-          http_protocol,
-          tls_version,
-          tls_cipher,
-          risk_label,
-          observed_at
-        ) VALUES ('discord', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    insertIssueSuccess.run(
-      'install-retention-old',
-      'install-retention-old',
-      'managed-retention-old',
-      'a'.repeat(64),
-      'b'.repeat(64),
-      1,
-      '2026-03-31',
-      64512,
-      'US',
-      'HTTP/2',
-      'TLSv1.3',
-      'TLS_AES_128_GCM_SHA256',
-      'low',
-      '2026-03-31 00:00:00',
-    );
-    insertIssueSuccess.run(
-      'install-retention-new',
-      'install-retention-new',
-      'managed-retention-new',
-      'c'.repeat(64),
-      'd'.repeat(64),
-      1,
-      '2026-04-17',
-      64513,
-      'US',
-      'HTTP/2',
-      'TLSv1.3',
-      'TLS_AES_128_GCM_SHA256',
-      'low',
-      '2026-04-17 00:00:00',
-    );
-
-    const insertRuntimeAudit = env.__db.prepare(
-      `INSERT INTO broker_abuse_runtime_audit (event_kind, reason, payload_json, created_at)
-        VALUES (?, ?, ?, ?)`,
-    );
-    insertRuntimeAudit.run(
-      'brake_transition',
-      'global_threshold',
-      '{"old":true}',
-      '2026-04-01 00:00:00',
-    );
-    insertRuntimeAudit.run(
-      'brake_transition',
-      'global_threshold',
-      '{"new":true}',
-      '2026-04-17 00:00:00',
-    );
-
-    const result = await applyAbuseMonitoringRetention(
-      env.BROKER_DB,
-      new Date('2026-04-18T00:00:00.000Z'),
-    );
-
-    expect(result).toEqual({
-      requestEventsDeleted: 1,
-      issueSuccessDeleted: 1,
-      runtimeAuditDeleted: 1,
-    });
-
-    expect(
-      env.__db.prepare('SELECT COUNT(*) AS count FROM broker_request_events').get() as {
-        count: number;
-      },
-    ).toEqual({ count: 1 });
-    expect(
-      env.__db
-        .prepare('SELECT COUNT(*) AS count FROM broker_issue_success_events')
-        .get() as { count: number },
-    ).toEqual({ count: 1 });
-    expect(
-      env.__db
-        .prepare('SELECT COUNT(*) AS count FROM broker_abuse_runtime_audit')
-        .get() as { count: number },
-    ).toEqual({ count: 1 });
+    expect(env.__db.prepare('SELECT COUNT(*) AS count FROM broker_request_events').get()).toEqual({ count: 0 });
   });
 
-  it('keeps request events for the longest active enforcement window plus the configured safety margin', async () => {
+  it.each(['a velocity cap', 'pending Discord sign-ins', 'a request limit'])('keeps requests for as long as %s counts them', async (longest) => {
     const env = createTestBrokerEnv();
     updateAbuseControls(env, (controls) => {
       controls.retention.requestEventSafetyMarginDays = 1;
+      if (longest === 'pending Discord sign-ins') controls.pendingDiscordOAuthSessions.windowMinutes = 4320;
+      if (longest === 'a request limit') controls.discordAuthStartInstallation.windowMinutes = 4320;
     });
-    env.__db
-      .prepare(
-        `INSERT INTO broker_velocity_cap_hooks (
-            subject_type,
-            subject_value,
-            max_requests,
-            window_minutes,
-            outcome_code,
-            outcome_class,
-            active,
-            created_at
-          ) VALUES ('ip', ?, 2, 4320, 'rate_limited', 'retryable', 1, ?)`,
-      )
-      .run('203.0.113.44', '2026-04-01T00:00:00.000Z');
-    await seedRequestEvent(env, {
-      endpoint: 'POST /v1/trial/challenge',
-      ip: '203.0.113.44',
-      installationId: 'retention-outside-safety',
-      observedAt: '2026-04-15T00:00:00.000Z',
-    });
-    await seedRequestEvent(env, {
-      endpoint: 'POST /v1/trial/challenge',
-      ip: '203.0.113.44',
-      installationId: 'retention-inside-safety',
-      observedAt: '2026-04-16T12:00:00.000Z',
-    });
+    if (longest === 'a velocity cap') {
+      insertVelocityCapHook(env, {
+        subject_type: 'installation_id', subject_value: 'installation', max_requests: 2, window_minutes: 4320,
+        outcome_code: 'rate_limited', outcome_class: 'retryable',
+      });
+    }
+    for (const observedAt of [daysAgo(4, -1), daysAgo(4)]) {
+      await seedRequestEvent(env, { endpoint, installationId: 'installation', observedAt });
+    }
 
-    const result = await applyAbuseMonitoringRetention(
-      env.BROKER_DB,
-      new Date('2026-04-20T00:00:00.000Z'),
-    );
+    await applyAbuseMonitoringRetention(env.BROKER_DB, now);
 
-    expect(result.requestEventsDeleted).toBe(1);
-    expect(
-      env.__db
-        .prepare(
-          `SELECT installation_id
-             FROM broker_request_events
-            ORDER BY installation_id`,
-        )
-        .all(),
-    ).toEqual([{ installation_id: 'retention-inside-safety' }]);
+    expect(env.__db.prepare('SELECT observed_at FROM broker_request_events').all()).toEqual([{ observed_at: daysAgo(4) }]);
   });
 
-  it('includes the pending Discord OAuth IP window in request-event retention', async () => {
+  it('removes only installations that never got further than a challenge for a day', async () => {
     const env = createTestBrokerEnv();
-    updateAbuseControls(env, (controls) => {
-      controls.pendingDiscordOAuthSessions.windowMinutes = 4320;
-      controls.retention.requestEventSafetyMarginDays = 1;
-    });
-    await seedRequestEvent(env, {
-      endpoint: 'POST /v1/auth/discord/start',
-      ip: '203.0.113.45',
-      installationId: 'pending-oauth-outside-window',
-      observedAt: '2026-04-15T23:59:59.000Z',
-    });
-    await seedRequestEvent(env, {
-      endpoint: 'POST /v1/auth/discord/start',
-      ip: '203.0.113.45',
-      installationId: 'pending-oauth-at-cutoff',
-      observedAt: '2026-04-16T00:00:00.000Z',
-    });
+    const insert = env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, challenge,
+      challenge_expires_at, challenge_salt_version, last_seen_at, hardware_hash, hardware_hash_salt_version, puri_bound_at)
+      VALUES (?, ?, '1.2.3', 'challenge', ?, 7, ?, ?, ?, ?)`);
+    const old = daysAgo(1, -1);
+    insert.run('abandoned', 'key-abandoned', old, old, null, null, null);
+    insert.run('seen-recently', 'key-recent', old, daysAgo(1), null, null, null);
+    insert.run('verified', 'key-verified', old, old, 'hardware', 7, null);
+    insert.run('puri', 'key-puri', old, old, null, null, old);
+    insert.run('entitled', 'key-entitled', old, old, null, null, null);
+    insertEntitlement(env, { subject_ref: 'person', installation_id: 'entitled', status: 'active' });
+    const names = () => env.__db.prepare('SELECT installation_id AS id FROM installations ORDER BY id').all().map(({ id }) => id);
 
-    const result = await applyAbuseMonitoringRetention(
-      env.BROKER_DB,
-      new Date('2026-04-20T00:00:00.000Z'),
-    );
-
-    expect(result.requestEventsDeleted).toBe(1);
-    expect(
-      env.__db
-        .prepare(
-          `SELECT installation_id
-             FROM broker_request_events
-            ORDER BY installation_id`,
-        )
-        .all(),
-    ).toEqual([{ installation_id: 'pending-oauth-at-cutoff' }]);
-  });
-
-  it('deletes app active-day rows older than 35 days and keeps rows at the cutoff or newer', async () => {
-    const env = createTestBrokerEnv();
-
-    insertAppActiveDay(env, 'subject-old', '2026-03-13');
-    insertAppActiveDay(env, 'subject-cutoff', '2026-03-14');
-    insertAppActiveDay(env, 'subject-new', '2026-04-18');
-
-    const result = await applyAppActiveDayRetention(
-      env.BROKER_DB,
-      new Date('2026-04-18T22:00:00.000Z'),
-    );
-
-    expect(result).toEqual({
-      deleted: 1,
-      cutoffDateUtc: '2026-03-14',
-    });
-    expect(readAppActiveDays(env)).toEqual([
-      { subject_ref: validAppSubjectRef('subject-cutoff'), active_date_utc: '2026-03-14' },
-      { subject_ref: validAppSubjectRef('subject-new'), active_date_utc: '2026-04-18' },
-    ]);
-    expect(JSON.stringify(result)).not.toContain('subject-old');
+    await deleteExpiredChallengePreflightInstallations(env.BROKER_DB, { installationId: 'puri', devicePublicKey: 'key-puri', now });
+    expect(names()).toHaveLength(5);
+    await deleteExpiredChallengePreflightInstallations(env.BROKER_DB, { installationId: 'new', devicePublicKey: 'key-abandoned', now });
+    expect(names()).toEqual(['entitled', 'puri', 'seen-recently', 'verified']);
+    await deleteExpiredChallengePreflightInstallations(env.BROKER_DB, { now });
+    expect(names()).toEqual(['entitled', 'puri', 'seen-recently', 'verified']);
   });
 });
-
-function insertAppActiveDay(
-  env: ReturnType<typeof createTestBrokerEnv>,
-  subjectRef: string,
-  activeDateUtc: string,
-): void {
-  env.__db
-    .prepare(
-      `INSERT INTO app_active_days (
-          subject_ref,
-          active_date_utc
-        ) VALUES (?, ?)`,
-    )
-    .run(validAppSubjectRef(subjectRef), activeDateUtc);
-}
-
-function readAppActiveDays(env: ReturnType<typeof createTestBrokerEnv>): Array<{
-  subject_ref: string;
-  active_date_utc: string;
-}> {
-  return env.__db
-    .prepare(
-      `SELECT subject_ref, active_date_utc
-         FROM app_active_days
-        ORDER BY active_date_utc ASC, subject_ref ASC`,
-    )
-    .all() as Array<{ subject_ref: string; active_date_utc: string }>;
-}
-
-function validAppSubjectRef(label: string): string {
-  let hash = 0;
-  for (const character of label) {
-    hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
-  }
-
-  return `ph-app-subject-v1_${hash.toString(16).padStart(64, '0')}`;
-}

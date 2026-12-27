@@ -12,8 +12,8 @@ use puripuly_settings::{OscMode, OverlayTarget, Settings, SttProvider};
 use puripuly_translation::extension::Extensions;
 use puripuly_view::{
     CaptionsLifecycle, CaptionsStatus, DashboardStatus, ExtensionsStatus, ListenStatus, ManagedKey,
-    ModelState, ModelStatus, NoticeStatus, Origin, OscAvailability, OscStatus, Passage, Starting,
-    TalkPhase, TalkStatus, TranslationStatus, VoiceStatus,
+    ModelState, ModelStatus, NoticeStatus, Origin, OscAvailability, OscStatus, Passage, TalkPhase,
+    TalkStatus, TranslationStatus, VoiceStatus,
 };
 use puripuly_vrchat as vrchat;
 
@@ -118,11 +118,6 @@ impl<R: Runtime> Shared<R> {
         ));
         let captions = captions_status(&core.captions);
         let dashboard = DashboardStatus {
-            starting: Starting {
-                talk: core.starts(Channel::Own),
-                listen: core.starts(Channel::Peer),
-                translation: core.schedule.starting(Resource::Translation),
-            },
             talk: core.talk(),
             listen: core.listen(),
             translation: core.translation(),
@@ -216,20 +211,11 @@ impl<R: Runtime> Shared<R> {
     fn publish_conversation(&self, core: &mut Core<R>) {
         let moved = std::mem::take(&mut core.moved);
         if std::mem::take(&mut core.redraw) {
-            if core.times.len() != core.history.entries().len() {
-                let kept: std::collections::HashSet<_> = core
-                    .history
-                    .entries()
-                    .iter()
-                    .map(|entry| entry.id)
-                    .collect();
-                core.times.retain(|turn, _| kept.contains(turn));
-            }
             let entries: Vec<_> = core
                 .history
                 .entries()
                 .iter()
-                .map(|entry| Arc::new(self.conversation(core, entry)))
+                .map(|entry| Arc::new(self.conversation(entry)))
                 .collect();
             self.published.replace(entries);
             return;
@@ -243,22 +229,17 @@ impl<R: Runtime> Shared<R> {
                 .find(|entry| entry.id == turn)
             {
                 Some(entry) => {
-                    self.published.put(self.conversation(core, entry));
+                    self.published.put(self.conversation(entry));
                 }
                 None => {
                     let id = puripuly_view::conversation_id(channel, turn);
                     self.published.remove::<ConversationEntry>(&id);
-                    core.times.remove(&turn);
                 }
             }
         }
     }
 
-    fn conversation(
-        &self,
-        core: &Core<R>,
-        entry: &puripuly_conversation::Entry,
-    ) -> ConversationEntry {
+    fn conversation(&self, entry: &puripuly_conversation::Entry) -> ConversationEntry {
         puripuly_view::conversation_entry(puripuly_view::Entry {
             id: entry.id,
             channel: entry.channel,
@@ -267,7 +248,7 @@ impl<R: Runtime> Shared<R> {
                 base::Origin::Copied => Origin::Clipboard,
                 base::Origin::Spoken | base::Origin::Direct => Origin::Microphone,
             },
-            time: core.times.get(&entry.id).map_or("", String::as_str),
+            time: &entry.time,
             active: entry.active,
             source: self.passage(&entry.source, &entry.heard, entry.readable),
             translations: entry
@@ -303,6 +284,7 @@ impl<R: Runtime> Core<R> {
         TalkStatus {
             wanted: state.wanted,
             active: state.phase == Phase::On,
+            starting: self.starts(Channel::Own),
             tried: self.sound.tried_talk,
             failure: state.trouble.as_ref().map(|trouble| trouble.code()),
             phase: match state.phase {
@@ -342,7 +324,6 @@ impl<R: Runtime> Core<R> {
         TranslationStatus {
             on: self.translating,
             starting: self.schedule.starting(Resource::Translation),
-            needs_key: !ready,
             ready,
         }
     }
@@ -415,10 +396,10 @@ fn captions_status(status: &captions::Status) -> CaptionsStatus {
         lifecycle: lifecycle(status.lifecycle),
         failure: status.cause.map(|cause| cause.as_str().to_owned()),
         activation_pending: status.restarting,
-        running: status.running,
-        presented: status.effective.is_some() && status.visible,
+        running: status.running(),
+        presented: status.effective.is_some(),
         target: status.effective.map(overlay_target),
-        desktop_visible: status.effective == Some(captions::Target::Desktop) && status.visible,
+        desktop_visible: status.effective == Some(captions::Target::Desktop),
         locked: status.locked,
     }
 }

@@ -38,7 +38,6 @@ struct World {
     running: Option<(Machine, Effect)>,
     broker: BTreeMap<String, Held>,
     late: Vec<String>,
-    exchanged: bool,
     keys: u8,
     left: Budget,
     story: Option<Rc<Story>>,
@@ -122,7 +121,6 @@ impl World {
             running: None,
             broker: BTreeMap::new(),
             late: Vec::new(),
-            exchanged: false,
             keys: 0,
             left,
             story: None,
@@ -131,8 +129,8 @@ impl World {
 
     fn fingerprint(&self) -> String {
         let mut text = format!(
-            "{:?}{:?}{:?}{:?}{}{}{:?}",
-            self.kept, self.running, self.broker, self.late, self.exchanged, self.keys, self.left
+            "{:?}{:?}{:?}{:?}{}{:?}",
+            self.kept, self.running, self.broker, self.late, self.keys, self.left
         );
         let machine = self.running.as_ref().map(|(machine, _)| &machine.kept);
         for kept in [Some(&self.kept), machine].into_iter().flatten() {
@@ -334,21 +332,6 @@ impl World {
         (world, Acknowledged::Void)
     }
 
-    fn exchanges(&self) -> (Self, Result<Exchanged, ReleaseSpent>) {
-        let mut world = self.clone();
-        if world.exchanged {
-            return (world, Err(ReleaseSpent(true)));
-        }
-        world.exchanged = true;
-        let exchanged = Exchanged {
-            key: Secret::from("released key".to_owned()),
-            reference: Some("released".to_owned()),
-            expires_at: None,
-            user: Some("user".to_owned()),
-        };
-        (world, Ok(exchanged))
-    }
-
     fn lost(&self) -> Option<Self> {
         let mut world = self.clone();
         world.left.losses = world.left.losses.checked_sub(1)?;
@@ -535,14 +518,6 @@ impl World {
                     nexts.extend(world.lost().map(|world| on(world, later)));
                 }
             }
-            Outside::Exchange => {
-                let (world, answer) = self.exchanges();
-                nexts.push(on(world.clone(), Event::Exchanged(answer)));
-                nexts.extend(world.crashes());
-                let unanswered = Event::Exchanged(Err(ReleaseSpent(false)));
-                nexts.push(on(self.clone(), unanswered.clone()));
-                nexts.extend(world.lost().map(|world| on(world, unanswered)));
-            }
             Outside::Pause { ms } => {
                 assert!((1000..=5000).contains(ms));
                 nexts.push(on(self.clone(), Event::Paused));
@@ -658,10 +633,6 @@ impl World {
                 let (world, answer) = self.acknowledges(receipt);
                 world.goes_on(Event::Acknowledged(answer))
             }
-            Outside::Exchange => {
-                let (world, answer) = self.exchanges();
-                world.goes_on(Event::Exchanged(answer))
-            }
             Outside::Pause { .. } => self.goes_on(Event::Paused),
         }
     }
@@ -776,17 +747,13 @@ fn two_accounts_never_meet_and_none_shuts_the_other_out() {
     println!("{worlds} worlds");
 }
 
-fn with_a_release_token() -> Kept {
+#[test]
+fn a_release_token_of_an_old_version_shuts_nobody_out() {
     let mut kept = nothing();
     kept.saved.installation_id = INSTALLATION.to_owned();
     kept.saved.release_token = Some("release".to_owned());
     kept.saved.verified_hardware_hash = Some("hash".to_owned());
     kept.saved.verified_hardware_hash_salt_version = Some(1);
-    kept
-}
-
-#[test]
-fn a_release_token_of_an_old_version_is_exchanged_once() {
     let left = Budget {
         crashes: 1,
         losses: 1,
@@ -797,72 +764,8 @@ fn a_release_token_of_an_old_version_is_exchanged_once() {
         Goal::Prepare(Source::Discord),
         Goal::SignIn(Source::Discord),
     ];
-    let worlds = explore(with_a_release_token(), left, &goals);
+    let worlds = explore(kept, left, &goals);
     println!("{worlds} worlds");
-}
-
-#[test]
-fn an_exchanged_key_is_kept_or_reported_lost() {
-    const PREPARE: Goal = Goal::Prepare(Source::Discord);
-    let mut kept = with_a_release_token();
-    let old = ticket(&new_id(1, Source::Discord));
-    kept.resume_token = Reading::Found(old.token.clone());
-    Edit::Begin(Source::Discord, old).apply(&mut kept.saved);
-    let mut world = World::new(kept, LEFT).begin(PREPARE);
-    while !world.exchanged {
-        let (_, effect) = world.running.clone().expect("a run");
-        assert!(!matches!(effect, Effect::End(_)), "{world:?}");
-        world = world.goes_smoothly(&effect);
-    }
-    loop {
-        let (mut machine, effect) = world.running.clone().expect("a run");
-        let Effect::Write(write) = effect else {
-            assert_eq!(effect, Effect::End(Ok(())));
-            assert_eq!(world.kept.saved.release_token, None);
-            return;
-        };
-        let has_key = world.kept.slot(Source::Discord).key != Reading::Missing;
-        let failed = machine.on_event(Event::Written(false));
-        if !matches!(write, Write::User { .. }) {
-            assert_eq!(failed, end(Trouble::ExchangeUnstored), "{write:?}");
-        }
-        let mut later = World::new(world.kept.clone(), LEFT);
-        later.exchanged = true;
-        later = later.begin(PREPARE);
-        while let Some((_, effect @ (Effect::Write(_) | Effect::Outside(_)))) =
-            later.running.clone()
-        {
-            later = later.goes_smoothly(&effect);
-        }
-        let expected = if has_key {
-            Ok(())
-        } else {
-            Err(Trouble::Exchange)
-        };
-        let (_, effect) = later.running.as_ref().expect("a run");
-        assert_eq!(*effect, Effect::End(expected), "{later:?}");
-        world = world.stores(&write);
-    }
-}
-
-#[test]
-fn an_exchange_never_leaves_the_place_of_the_key_empty() {
-    let mut kept = with_a_release_token();
-    let slot = kept.slot_mut(Source::Discord);
-    slot.key = Reading::Found("older key".to_owned().into());
-    slot.binding = Reading::Found(None);
-    let mut world = World::new(kept, LEFT).begin(Goal::Prepare(Source::Discord));
-    while let Some((_, effect)) = world.running.clone() {
-        assert_ne!(
-            world.kept.slot(Source::Discord).key,
-            Reading::Missing,
-            "{world:?}"
-        );
-        if effect == Effect::End(Ok(())) {
-            return;
-        }
-        world = world.goes_smoothly(&effect);
-    }
 }
 
 fn waits(goal: Goal, answer: impl Fn(u8) -> Standing) -> (Vec<u64>, Trouble) {

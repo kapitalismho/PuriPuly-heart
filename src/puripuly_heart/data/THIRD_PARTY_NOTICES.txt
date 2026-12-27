@@ -452,6 +452,12 @@ License: MIT
 This application bundles the Silero VAD ONNX model file for offline Voice Activity Detection.
 
 Bundled artifact: silero_vad.onnx
+- size: 1,250,044 bytes
+- sha256: ec27d5c98bcd1f7936d0ff3fd6003eb937f8c431b9ab4da5843b40b73e403d82
+
+Modified: only the 16 kHz network is kept. It is the then_branch of the If node of the original
+file, made the main graph with unchanged operators and weights; its results are bit-identical.
+Original artifact: silero_vad.onnx
 - size: 2,204,103 bytes
 - sha256: f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31
 

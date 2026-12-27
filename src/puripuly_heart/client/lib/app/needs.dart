@@ -50,8 +50,9 @@ bool openNeed(
     NeedKind.extension => ExtensionCover(slot: slot),
     NeedKind.setting when need.id == 'translation.http_extension_id' =>
       ExtensionCover(slot: slot),
-    NeedKind.consent when need.id == 'peer_translation' =>
-      ConsentCover.listening(then ?? () {}),
+    NeedKind.consent when need.id == 'peer_translation' => ConsentCover(
+      then ?? () {},
+    ),
     NeedKind.consent when need.id == 'direct_link' => LinkNotice(
       () =>
           unawaited(app.run(const DirectLinkStartCommand(acceptNotice: true))),

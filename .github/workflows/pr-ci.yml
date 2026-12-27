@@ -178,6 +178,7 @@ jobs:
         with:
           node-version: '24.22.1'
           cache: pnpm
+      - uses: ./.github/actions/setup-quint
       - run: python -m scripts.ci.verify --job broker-ci
 
   native-overlay:

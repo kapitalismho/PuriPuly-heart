@@ -46,12 +46,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 400,
@@ -96,12 +91,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 400,
@@ -146,12 +136,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 401,
@@ -196,12 +181,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.restart",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 401,
@@ -246,12 +226,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.restart",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 401,
@@ -296,12 +271,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 401,
@@ -346,12 +316,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.restart",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 403,
@@ -396,12 +361,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 403,
@@ -446,12 +406,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 403,
@@ -496,12 +451,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 403,
@@ -547,12 +497,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 404,
@@ -597,12 +542,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.not_eligible",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -647,12 +587,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.lifetime_used",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -697,12 +632,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.account_too_new",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -747,12 +677,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.email_unverified",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -797,12 +722,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.hardware_duplicate",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -847,12 +767,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -897,12 +812,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -947,12 +857,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -997,12 +902,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -1047,12 +947,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.not_eligible",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -1097,12 +992,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.not_eligible",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -1147,12 +1037,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -1197,12 +1082,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -1247,12 +1127,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry_after_ms",
-    "spent": false,
-    "wait_ms": 9000
-   }
+   "acknowledged": "later"
   },
   {
    "status": 410,
@@ -1297,12 +1172,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.expired",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 410,
@@ -1347,12 +1217,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.restart",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 410,
@@ -1397,12 +1262,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.restart",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 410,
@@ -1447,12 +1307,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.expired",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 410,
@@ -1497,12 +1352,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 429,
@@ -1547,12 +1397,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry_after_ms",
-    "spent": false,
-    "wait_ms": 1500
-   }
+   "acknowledged": "later"
   },
   {
    "status": 429,
@@ -1598,12 +1443,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry_after_ms",
-    "spent": false,
-    "wait_ms": 7000
-   }
+   "acknowledged": "later"
   },
   {
    "status": 429,
@@ -1648,12 +1488,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 429,
@@ -1699,12 +1534,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry_after_ms",
-    "spent": false,
-    "wait_ms": 86400000
-   }
+   "acknowledged": "later"
   },
   {
    "status": 500,
@@ -1749,12 +1579,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 500,
@@ -1799,12 +1624,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 503,
@@ -1849,12 +1669,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry_after_ms",
-    "spent": false,
-    "wait_ms": 86400000
-   }
+   "acknowledged": "later"
   },
   {
    "status": 503,
@@ -1899,12 +1714,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 503,
@@ -1949,12 +1759,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.daily_cap",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 503,
@@ -1999,12 +1804,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.brake",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 503,
@@ -2049,12 +1849,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 503,
@@ -2099,12 +1894,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 503,
@@ -2149,12 +1939,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 503,
@@ -2199,12 +1984,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 502,
@@ -2249,12 +2029,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 500,
@@ -2299,12 +2074,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 403,
@@ -2349,12 +2119,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -2399,12 +2164,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.revoked_contact",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2449,12 +2209,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2499,12 +2254,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2549,12 +2299,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2599,12 +2344,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2649,12 +2389,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2699,12 +2434,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2749,12 +2479,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2799,12 +2524,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2849,12 +2569,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2899,12 +2614,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2949,12 +2659,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -2999,12 +2704,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3049,12 +2749,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3099,12 +2794,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3149,12 +2839,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3199,12 +2884,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3249,12 +2929,7 @@
     "delivery_id": "delivery-1",
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3299,12 +2974,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3342,12 +3012,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3385,11 +3050,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "key": "sk-or-v1-synthetic",
-    "reference": "reference-1"
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3434,12 +3095,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3477,11 +3133,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "key": "sk-or-v1-synthetic",
-    "reference": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3526,12 +3178,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3576,12 +3223,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3626,12 +3268,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3676,12 +3313,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3726,12 +3358,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3776,12 +3403,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3826,12 +3448,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3876,12 +3493,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3926,12 +3538,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -3976,12 +3583,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -4026,12 +3628,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 404,
@@ -4076,12 +3673,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 404,
@@ -4126,12 +3718,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -4176,12 +3763,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -4226,12 +3808,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 410,
@@ -4276,12 +3853,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.expired",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -4326,12 +3898,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 409,
@@ -4376,12 +3943,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -4426,12 +3988,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "yes",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "yes"
   },
   {
    "status": 200,
@@ -4476,12 +4033,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "yes",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "yes"
   },
   {
    "status": 200,
@@ -4526,12 +4078,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -4576,12 +4123,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 410,
@@ -4626,12 +4168,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "void",
-   "exchanged": {
-    "text": "managed_release.not_eligible",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "void"
   },
   {
    "status": 400,
@@ -4676,12 +4213,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "void",
-   "exchanged": {
-    "text": "managed_release.stop",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "void"
   },
   {
    "status": 409,
@@ -4726,12 +4258,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "void",
-   "exchanged": {
-    "text": "managed_release.not_eligible",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "void"
   },
   {
    "status": 409,
@@ -4776,12 +4303,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 503,
@@ -4826,12 +4348,7 @@
     "delivery_id": null,
     "before_a_key": true
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -4866,12 +4383,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -4906,12 +4418,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -4949,12 +4456,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -4999,12 +4501,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -5049,12 +4546,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "managed_release.retry",
-    "spent": false,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -5092,11 +4584,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "key": "sk-or-v1-synthetic",
-    "reference": null
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -5134,11 +4622,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "key": "sk-or-v1-synthetic",
-    "reference": "reference-1"
-   }
+   "acknowledged": "later"
   },
   {
    "status": 200,
@@ -5176,12 +4660,7 @@
     "delivery_id": null,
     "before_a_key": false
    },
-   "acknowledged": "later",
-   "exchanged": {
-    "text": "discord_auth.error.action_required",
-    "spent": true,
-    "wait_ms": null
-   }
+   "acknowledged": "later"
   }
  ]
 }

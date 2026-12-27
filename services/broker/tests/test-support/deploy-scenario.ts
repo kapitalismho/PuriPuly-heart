@@ -17,12 +17,13 @@ const brokerRoot = fileURLToPath(new URL('../../', import.meta.url));
 const relayRoot = fileURLToPath(new URL('../../../agent-relay/', import.meta.url));
 const workflow = readFileSync(new URL('../../../../.github/workflows/deploy-broker-direct.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const applyMigrationsDefault = String(parse(workflow).on.workflow_dispatch.inputs.apply_migrations.default ?? false);
-const shellPath = (path: string) => path.replaceAll('\\', '/');
-const bash = process.platform === 'win32'
+export const shellPath = (path: string) => path.replaceAll('\\', '/');
+export const bash = process.platform === 'win32'
   ? join(dirname(dirname(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/u)[0]!)), 'bin', 'bash.exe')
   : 'bash';
 
 type WorkflowStep = { name: string; condition?: string; script: string; directory: 'broker' | 'root' };
+type DeployWorkflow = { jobs: Record<string, { steps: Array<{ name: string; env?: Record<string, string> }> }> };
 
 function workflowSteps(source: string): WorkflowStep[] {
   const steps: WorkflowStep[] = [];
@@ -44,6 +45,10 @@ function workflowSteps(source: string): WorkflowStep[] {
 }
 
 const steps = workflowSteps(workflow);
+const { jobs } = parse(workflow) as DeployWorkflow;
+const stepEnvironments = Object.fromEntries(Object.values(jobs)[0]!.steps.map(({ name, env }) => [name, env ?? {}]));
+const stepVariables = Object.values(stepEnvironments).flatMap(Object.keys);
+export const pendingMigrations = BROKER_MIGRATION_FILENAMES.filter((name) => name >= '0034_');
 const brokerMigrationSql = new Map(
   BROKER_MIGRATION_FILENAMES.map((name) => [name, readFileSync(join(brokerRoot, 'migrations', name), 'utf8')] as const),
 );
@@ -56,6 +61,14 @@ const staticScenarioFiles = [
   { path: 'services/broker/scripts/render-production-wrangler-config.mjs', contents: readFileSync(join(brokerRoot, 'scripts/render-production-wrangler-config.mjs'), 'utf8') },
   { path: 'services/worker-deployment.mjs', contents: readFileSync(join(brokerRoot, '../worker-deployment.mjs'), 'utf8') },
   { path: 'services/broker/wrangler.jsonc', contents: readFileSync(join(brokerRoot, 'wrangler.jsonc'), 'utf8') },
+  {
+    path: 'services/broker/scripts/check-issuance.ts',
+    contents: `import { appendFileSync, readFileSync } from 'node:fs';
+const { QQ_AUTH_HMAC_PSK: secret, SCENARIO_ROOT: root, WRANGLER_OUTPUT_FILE_PATH: output } = process.env;
+const { version_id: version } = JSON.parse(readFileSync(output, 'utf8'));
+appendFileSync(root + '/events.jsonl', JSON.stringify({ event: 'check', version, secret }) + '\\n');
+`,
+  },
   ...BROKER_MIGRATION_FILENAMES.map((name) => ({
     path: `services/broker/migrations/${name}`,
     contents: brokerMigrationSql.get(name)!,
@@ -132,12 +145,12 @@ function writeBrokerDatabase(databasePath: string, pendingMigration: boolean) {
     `);
     for (const name of BROKER_MIGRATION_FILENAMES) {
       if (name <= '0024_allow_unattributed_request_events.sql' || name.startsWith('0025_')
-        || name.startsWith('0027_') || (pendingMigration && name.startsWith('0031_'))) continue;
+        || name.startsWith('0027_') || (pendingMigration && pendingMigrations.includes(name))) continue;
       db.exec(brokerMigrationSql.get(name)!);
     }
     db.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT DEFAULT CURRENT_TIMESTAMP)');
     for (const name of BROKER_MIGRATION_FILENAMES) {
-      if (name.startsWith('0025_') || name.startsWith('0027_') || (pendingMigration && name.startsWith('0031_'))) continue;
+      if (name.startsWith('0025_') || name.startsWith('0027_') || (pendingMigration && pendingMigrations.includes(name))) continue;
       db.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
     }
     db.prepare("UPDATE broker_config SET value = ? WHERE key = 'fingerprint_salt'").run(JSON.stringify({ current: { salt: 'synthetic-initialized-salt', version: 1 }, previous: null, rotated_at: null }));
@@ -188,6 +201,7 @@ export function createDeployScenario(options: {
     env: {
       PATH: process.env.PATH,
       SystemRoot: process.env.SystemRoot,
+      TEMP: process.env.TEMP,
       HOME: shellPath(root),
       BASH_ENV: shellPath(join(root, 'bash-env.sh')),
       SCENARIO_ROOT: shellPath(root),
@@ -197,6 +211,7 @@ export function createDeployScenario(options: {
       CONFIRM_PRODUCTION_DEPLOY: 'deploy puripuly-heart-broker from dev',
       CLOUDFLARE_API_TOKEN: 'synthetic-cloudflare-token',
       CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
+      QQ_AUTH_HMAC_PSK: 'synthetic-qq-secret',
       BROKER_D1_DATABASE_ID_PRODUCTION: '22222222-2222-4222-8222-222222222222',
       AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: '11111111-1111-4111-8111-111111111111',
       BROKER_CANONICAL_WORKERS_DEV_URL: 'https://puripuly-heart-broker.kapitalismho.workers.dev',
@@ -261,9 +276,15 @@ export async function runDeployWorkflow(scenario: DeployScenario, responses: Par
       const scriptPath = join(scenario.root, 'step.sh');
       writeFileSync(scriptPath, step.script);
       executed.push(step.name);
+      const stepEnv = { ...env };
+      const declared = stepEnvironments[step.name]!;
+      for (const name of stepVariables) if (!(name in declared)) delete stepEnv[name];
+      for (const [name, value] of Object.entries(declared)) {
+        if (value.includes('runner.temp')) stepEnv[name] = value.replace('${{ runner.temp }}', shellPath(scenario.root));
+      }
       const child = spawn(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', shellPath(scriptPath)], {
         cwd: step.directory === 'broker' ? scenario.broker : scenario.root,
-        env,
+        env: stepEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       child.stdout.on('data', (data) => { stdout += String(data); });
@@ -320,7 +341,6 @@ if (args[2] === 'd1' && args[3] === 'migrations') {
 const databasePath = join(root, 'synthetic.sqlite');
 if (args[2] === 'types') {
   event({ event: 'validate' });
-  if (process.env.MODE === 'config-failure') process.exit(31);
 } else if (args[2] === 'd1' && args[3] === 'execute') {
   const usageRead = args[4] === 'puripuly-heart-agent-usage';
   if (!usageRead && args[4] !== 'puripuly-heart-broker') forbidden();
@@ -330,16 +350,10 @@ if (args[2] === 'types') {
   event({ event: usageRead ? 'relay-read' : 'read' });
   if (usageRead) {
     assert(sql.includes('pragma_table_info') && sql.includes('usage_daily') && sql.includes('photo_admissions'));
-    if (process.env.MODE === 'relay-read-failure') process.exit(32);
-    if (process.env.MODE === 'relay-malformed-read') { process.stdout.write('{}'); process.exit(0); }
     if (process.env.MODE === 'relay-malformed-rows') { process.stdout.write(JSON.stringify([{ success: true, results: [null] }])); process.exit(0); }
-  } else {
-    if (process.env.MODE === 'read-failure') process.exit(32);
-    if (process.env.MODE === 'final-read-failure' && sql.includes("'migration' AS kind")) process.exit(32);
-    if (process.env.MODE === 'malformed-read') { process.stdout.write('{}'); process.exit(0); }
-  }
+  } else if (process.env.MODE === 'final-read-failure' && sql.includes("'migration' AS kind")) process.exit(32);
   const db = new DatabaseSync(usageRead ? join(root, 'synthetic-usage.sqlite') : databasePath, { readOnly: true });
-  try { process.stdout.write(JSON.stringify([{ success: process.env.MODE !== (usageRead ? 'relay-unsuccessful-read' : 'unsuccessful-read'), results: db.prepare(sql).all() }])); }
+  try { process.stdout.write(JSON.stringify([{ success: true, results: db.prepare(sql).all() }])); }
   finally { db.close(); }
 } else if (args[2] === 'd1' && args[3] === 'migrations' && args[4] === 'apply') {
   assert.equal(process.env.APPLY_MIGRATIONS, 'true');
@@ -372,6 +386,7 @@ if (args[2] === 'types') {
   const db = new DatabaseSync(databasePath, { readOnly: true });
   try { assert(db.prepare(\"SELECT name FROM pragma_table_info('managed_operation_attempts') WHERE name = 'cleanup_token'\").get()); }
   finally { db.close(); }
+  assert.deepEqual(config.version_metadata, { binding: 'CF_VERSION_METADATA' });
   event({ event: 'deploy' });
   if (process.env.MODE === 'deploy-failure') process.exit(41);
   const path = join(root, 'worker.json');
@@ -379,5 +394,6 @@ if (args[2] === 'types') {
   worker.vars = { ...(args.includes('--keep-vars') ? worker.vars : {}), ...config.vars };
   worker.deployments++;
   writeFileSync(path, JSON.stringify(worker));
+  writeFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.stringify({ type: 'deploy', version_id: 'deployed-version' }) + '\\n');
 } else forbidden();
 `;

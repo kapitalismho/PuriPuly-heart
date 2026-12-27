@@ -1,836 +1,312 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildManagedOperationId, buildManagedOperationResumeToken } from './test-support/managed-operation';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { app } from '../src/app';
 import {
-  authorizeManagedOperationRequest,
-  bindOperationForIssue,
-  createManagedOperation,
-  getManagedOperation,
-  hashManagedOperationResumeToken,
-  listManagedOperationAttempts,
-  markAttemptUnknown,
-  providerKeyNameForOperationAttempt,
-  reconcileUnknownAttempt,
-  recordAttemptCredential,
-  startManagedOperationAttempt,
-  sweepStaleManagedOperations,
-  transitionManagedOperation,
-  transitionOperationToPostCreateState,
-  findConflictingOperationDelivery,
-  markOperationActiveOnAck,
+  bindOperationForIssue, createManagedOperation, hashManagedOperationResumeToken, listManagedOperationAttempts,
+  providerKeyNameForOperationAttempt, sweepStaleManagedOperations,
 } from '../src/managed-operation';
-import {
-  createTestBrokerEnv,
-  type TestBrokerEnv,
-} from './test-support/sqlite-d1';
+import { insertSubjectHook, insertVelocityCapHook, updateAbuseControls, updateAbuseRuntimeState } from './test-support/abuse-controls';
+import { createDeviceKeyPair, signCanonicalDiscordIssueRequest } from './test-support/installation-proof';
+import { buildManagedOperationId, buildManagedOperationResumeToken } from './test-support/managed-operation';
+import { ACK_PATH, RESUME_PATH, STATUS_PATH, controlledProvider, seedRecoverableOperation, workerPost } from './test-support/managed-recovery';
 import { readBrokerMigrationSql } from './test-support/migrations';
-import { reconcileStaleManagedKeyDeliveries } from '../src/scheduled';
+import { createTestBrokerEnv, insertEntitlement, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
+import { postDiscordIssue, postDiscordStart } from './test-support/trial-api';
 
 const NOW = new Date('2026-09-01T10:00:00.000Z');
-const SUBJECT = 'ph-discord-user-v1_operation_subject_test';
-const INSTALLATION = 'install-managed-operation-test';
-const DEVICE_KEY = 'device-public-key-operation-test';
 
-async function createBoundOperation(env: TestBrokerEnv, now: Date = NOW) {
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+function provide() {
+  const provider = controlledProvider();
+  vi.stubGlobal('fetch', provider.fetchImpl);
+  return provider;
+}
+
+const readsState = (env: TestBrokerEnv) =>
+  env.__db.prepare('SELECT state, client_action, attempt_count FROM managed_operations').get();
+
+describe('operation requests', () => {
+  const owner = {
+    issueSource: 'discord', subjectRef: 'ph-discord-user-v1_owner', installationId: 'installation', devicePublicKey: 'device',
+  } as const;
+
+  async function createOperation(env: TestBrokerEnv) {
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    await createManagedOperation(env.BROKER_DB, {
+      ...owner, operationId, resumeTokenHash: await hashManagedOperationResumeToken(resumeToken), now: NOW,
+    });
+    return { operation_id: operationId, resume_token: resumeToken, installation_id: owner.installationId };
+  }
+
+  it('answers only the holder of the token on the same installation, account and device', async () => {
+    const env = createTestBrokerEnv();
+    env.__db.exec(`INSERT INTO installations (installation_id, device_public_key, app_version) VALUES ('installation', 'device', '1.2.3')`);
+    const authority = await createOperation(env);
+
+    for (const path of [STATUS_PATH, RESUME_PATH]) {
+      expect((await workerPost(env, path, { ...authority, resume_token: 'wrong-token' })).status).toBe(404);
+      expect((await workerPost(env, path, { ...authority, installation_id: 'other' })).status).toBe(404);
+    }
+    const issue = { ...owner, operationId: authority.operation_id, resumeToken: authority.resume_token, now: NOW };
+    for (const other of [
+      { resumeToken: 'wrong-token' }, { issueSource: 'qq' }, { subjectRef: 'ph-discord-user-v1_other' }, { installationId: 'other' },
+      { devicePublicKey: 'other' },
+    ] as const) {
+      expect(await bindOperationForIssue(env.BROKER_DB, { ...issue, ...other })).toMatchObject({ status: 'invalid' });
+    }
+    expect(await bindOperationForIssue(env.BROKER_DB, issue)).toMatchObject({ status: 'proceed' });
+  });
+
+  it('stores the resume token and a post-quantum device key as the hashes earlier Workers stored', async () => {
+    const env = createTestBrokerEnv();
+
+    const { operation } = await createManagedOperation(env.BROKER_DB, {
+      ...owner, devicePublicKey: 'ml-dsa-44:device', operationId: buildManagedOperationId(),
+      resumeTokenHash: await hashManagedOperationResumeToken('resume-token'), now: NOW,
+    });
+
+    expect(operation).toMatchObject({
+      device_public_key: 'ph-mop-key-v1:18kSgL-2dlfrpO7qNK4Rc9rh057KPmeG3TgoM0Kirvo',
+      resume_token_hash: 'ph-mop-resume-v1_32ce59eedd0e907fce82326a11e42a4d64ccafd7b9127c8abc5eda9217833cef',
+    });
+  });
+
+  it('describes an operation and ends one that has nothing to resume', async () => {
+    const env = createTestBrokerEnv();
+    const authority = await createOperation(env);
+
+    const status = await workerPost(env, STATUS_PATH, authority);
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({
+      ok: true, operation_id: authority.operation_id, issue_source: 'discord', state: 'AUTHENTICATED', client_action: 'wait',
+      failure_reason: null, attempt_count: 0, attempts: [], delivery: null,
+    });
+    const resume = await workerPost(env, RESUME_PATH, authority);
+    expect(resume.status).toBe(200);
+    expect(await resume.json()).toMatchObject({
+      ok: true, code: 'resume_issuance_unavailable', state: 'FAILED', client_action: 'action_required',
+      failure_reason: 'terminal_provider_failure',
+    });
+  });
+
+  it.each([
+    ['resume', RESUME_PATH, 'managedOperationResumeInstallation', 'secret'],
+    ['status', STATUS_PATH, 'managedOperationStatusInstallation', 'secret'],
+    ['status without a network secret', STATUS_PATH, 'managedOperationStatusIp', ''],
+  ] as const)('limits %s requests', async (_name, path, limit, secret) => {
+    const env = createTestBrokerEnv();
+    env.NETWORK_IDENTITY_HMAC_SECRET = secret;
+    updateAbuseControls(env, (controls) => { controls[limit].maxRequests = 1; });
+    const authority = await createOperation(env);
+
+    expect((await workerPost(env, path, authority)).status).toBe(200);
+    const limited = await workerPost(env, path, authority);
+
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toMatchObject({ ok: false, code: 'rate_limited', retry_after_ms: expect.any(Number) });
+  });
+});
+
+it('records how long each stage of an issue took', async () => {
+  const env = createTestBrokerEnv();
+  const provider = controlledProvider();
+  vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
+    const { hostname, pathname } = new URL(String(input));
+    const elapse = (milliseconds: number) => vi.setSystemTime(Date.now() + milliseconds);
+    if (hostname === 'discord.com' && pathname.endsWith('/token')) {
+      elapse(1_000);
+      return Response.json({ access_token: 'discord-token', token_type: 'Bearer' });
+    }
+    if (hostname === 'discord.com') {
+      elapse(200);
+      return Response.json({ id: '175928847299117063', verified: true });
+    }
+    elapse(pathname.includes('/guardrails/') ? 5_000 : 3_000);
+    return provider.fetchImpl(input, init);
+  });
+  const { devicePublicKey, privateKey } = await createDeviceKeyPair();
+  const installation = { installation_id: 'installation', device_public_key: devicePublicKey, app_version: '1.2.3' };
+  const redirect_uri = 'http://127.0.0.1:62187/discord/callback';
+  const started = await (await postDiscordStart(env, { ...installation, redirect_uri })).json() as
+    { authorization_url: string; issue_nonce: string; fingerprint_salt_version: number };
+  const signed = await signCanonicalDiscordIssueRequest(privateKey, {
+    ...installation, redirect_uri, state: new URL(started.authorization_url).searchParams.get('state')!, code: 'discord-code',
+    hardware_hash: 'hardware', hardware_hash_salt_version: started.fingerprint_salt_version, reason: 'llm_start', budget_usd: 0.07,
+    model: 'google/gemma-4-26b-a4b-it', issue_nonce: started.issue_nonce, signed_at: NOW.toISOString(),
+  });
   const operationId = buildManagedOperationId();
-  const resumeToken = buildManagedOperationResumeToken();
-  const resumeTokenHash = await hashManagedOperationResumeToken(resumeToken);
-  const created = await createManagedOperation(env.BROKER_DB, {
-    operationId,
-    resumeTokenHash,
-    issueSource: 'discord',
-    subjectRef: SUBJECT,
-    installationId: INSTALLATION,
-    devicePublicKey: DEVICE_KEY,
-    now,
-  });
-  return { operationId, resumeToken, operation: created.operation };
-}
+  const background: Promise<unknown>[] = [];
 
-function mockProviderList(initialKeysByName: Record<string, string>) {
-  const calls: Array<{ url: string; method: string }> = [];
-  const liveKeys = new Map(Object.entries(initialKeysByName));
-  const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? 'GET';
-    calls.push({ url, method });
-    if (url.includes('/keys?limit=') && method === 'GET') {
-      return Response.json({
-        data: [...liveKeys.entries()].map(([name, hash]) => ({
-          name,
-          hash,
-          limit: 0.07,
-        })),
-      });
-    }
-    if (method === 'GET' && /\/keys\/[^/?]+$/u.test(url)) {
-      const hash = url.split('/').pop() ?? '';
-      return [...liveKeys.values()].includes(hash)
-        ? Response.json({ data: { hash } })
-        : Response.json({ error: { message: 'not found' } }, { status: 404 });
-    }
-    if (method === 'PATCH') {
-      return Response.json({ data: { disabled: true } });
-    }
-    if (method === 'DELETE') {
-      const hash = url.split('/').pop() ?? '';
-      for (const [name, keyHash] of liveKeys) {
-        if (keyHash === hash) {
-          liveKeys.delete(name);
-        }
-      }
-      return new Response(null, { status: 204 });
-    }
-    throw new Error(`unexpected provider request: ${method} ${url}`);
-  });
-  vi.stubGlobal('fetch', fetchMock as typeof fetch);
-  return { calls, fetchMock };
-}
+  const issued = await postDiscordIssue(
+    env, { ...signed, delivery_ack_supported: true, operation_id: operationId, resume_token: buildManagedOperationResumeToken() },
+    { executionCtx: { props: {}, passThroughOnException() {}, waitUntil: (promise) => { background.push(promise); } } },
+  );
+  await Promise.all(background);
 
-describe('managed operation lifecycle', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
+  expect(issued.status).toBe(200);
+  const records = env.__db.prepare(`SELECT payload_json FROM broker_abuse_runtime_audit
+    WHERE event_kind = 'managed_issue_timing' AND reason = 'discord_issue'`).all();
+  expect(records.map(({ payload_json }) => JSON.parse(String(payload_json)))).toEqual([{
+    operation_id: operationId, status: 200, total_ms: 9_200,
+    stages: {
+      preflight: 0, discord_token: 1_000, discord_user: 200, reserve: 0, create_key: 3_000, record_key: 0, assign_guardrail: 5_000, delivery: 0,
+    },
+  }]);
+});
 
-  it('creates an operation identity with hashed resume token and deterministic attempt names', async () => {
+describe('resume rules', () => {
+  it.each(['discord', 'qq'] as const)('returns the attempt of a %s resume that the brake or a storage error stops', async (source) => {
     const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
+    const provider = provide();
+    const { authority } = await seedRecoverableOperation(env, source, NOW);
+    const ready = { state: 'RETRY_READY', client_action: 'retry_authorized', attempt_count: 1 };
+    updateAbuseRuntimeState(env, (state) => { state.brake.active = true; state.brake.reason = 'manual'; });
 
-    expect(operationId.startsWith('ph-mop-v1_')).toBe(true);
-    expect(operation.resume_token_hash.startsWith('ph-mop-resume-v1_')).toBe(true);
-    expect(operation.state).toBe('AUTHENTICATED');
-    expect(operation.client_action).toBe('wait');
-    expect(operation.auth_expires_at).toBe(
-      new Date(NOW.getTime() + 60 * 60_000).toISOString(),
-    );
+    const braked = await workerPost(env, RESUME_PATH, authority);
+    expect(braked.status).toBe(503);
+    expect(await braked.json()).toMatchObject({ error: { code: 'issuance_suspended', class: 'retryable' } });
+    expect(readsState(env)).toEqual(ready);
 
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    expect(started.attempt.attempt_index).toBe(1);
-    expect(started.attempt.provider_key_name).toBe(
-      providerKeyNameForOperationAttempt(operationId, 'discord', 1),
-    );
-    expect(started.attempt.outcome).toBe('unknown');
+    updateAbuseRuntimeState(env, (state) => { state.brake.active = false; });
+    env.__db.exec(`CREATE TRIGGER fails BEFORE INSERT ON managed_entitlements BEGIN SELECT RAISE(ABORT, 'storage is unavailable'); END`);
+    expect(await (await workerPost(env, RESUME_PATH, authority)).json()).not.toHaveProperty('openrouter_api_key');
+    expect(readsState(env)).toEqual(ready);
+    expect(provider.creates).toBe(0);
 
-    const refreshed = await getManagedOperation(env.BROKER_DB, operationId);
-    expect(refreshed?.state).toBe('CREATING');
-    expect(refreshed?.attempt_count).toBe(1);
+    env.__db.exec('DROP TRIGGER fails');
+    expect(await (await workerPost(env, RESUME_PATH, authority)).json()).toHaveProperty('openrouter_api_key');
+    expect(readsState(env)).toMatchObject({ state: 'DELIVERY_PENDING', attempt_count: 2 });
   });
 
-  it('recovers an unknown attempt with no provider resource to retry-ready without creating a key', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    await markAttemptUnknown(env.BROKER_DB, operationId, 1, NOW);
-
-    const { calls } = mockProviderList({});
-    const { reconcileUnknownAttempt } = await import('../src/managed-operation');
-    const reconciled = await reconcileUnknownAttempt(
-      env.BROKER_DB,
-      env.OPENROUTER_MANAGEMENT_API_KEY,
-      (await getManagedOperation(env.BROKER_DB, operationId))!,
-      NOW,
-    );
-    expect(reconciled?.state).toBe('RETRY_READY');
-    expect(calls.some((call) => call.method === 'POST')).toBe(false);
-
-    const attempts = await listManagedOperationAttempts(env.BROKER_DB, operationId);
-    expect(attempts).toHaveLength(1);
-    expect(attempts[0]?.outcome).toBe('cleaned');
-  });
-
-  it('reconciles an orphan provider key by name, verifies cleanup, then allows attempt two', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    const keyName = providerKeyNameForOperationAttempt(operationId, 'discord', 1);
-    await recordAttemptCredential(env.BROKER_DB, operationId, 1, 'hash_orphan_attempt_1', NOW);
-    await markAttemptUnknown(env.BROKER_DB, operationId, 1, NOW);
-
-    const listed = { [keyName]: 'hash_orphan_attempt_1' };
-    const { calls } = mockProviderList(listed);
-    const module = await import('../src/managed-operation');
-    const reconciled = await module.reconcileUnknownAttempt(
-      env.BROKER_DB,
-      env.OPENROUTER_MANAGEMENT_API_KEY,
-      (await getManagedOperation(env.BROKER_DB, operationId))!,
-      NOW,
-    );
-    expect(calls.some((call) => call.method === 'POST')).toBe(false);
-    expect(calls.some((call) => call.method === 'PATCH')).toBe(true);
-    expect(calls.some((call) => call.method === 'DELETE')).toBe(true);
-    expect(reconciled?.state).toBe('RETRY_READY');
-
-    const second = await startManagedOperationAttempt(
-      env.BROKER_DB,
-      (await getManagedOperation(env.BROKER_DB, operationId))!,
-      NOW,
-    );
-    expect(second.ok).toBe(true);
-    if (second.ok) {
-      expect(second.attempt.attempt_index).toBe(2);
-      expect(second.attempt.provider_key_name).not.toBe(keyName);
-    }
-  });
-
-  it('blocks fresh issuance until cleanup is verified', async () => {
-    const env = createTestBrokerEnv();
-    const { operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-
-    const again = await startManagedOperationAttempt(
-      env.BROKER_DB,
-      (await getManagedOperation(env.BROKER_DB, operation.operation_id))!,
-      NOW,
-    );
-    expect(again).toEqual({ ok: false, reason: 'not_retry_ready' });
-
-    await transitionManagedOperation(env.BROKER_DB, operation.operation_id, 'CREATE_UNKNOWN', NOW, {
-      from: ['CREATING'],
-    });
-    const blocked = await startManagedOperationAttempt(
-      env.BROKER_DB,
-      (await getManagedOperation(env.BROKER_DB, operation.operation_id))!,
-      NOW,
-    );
-    expect(blocked).toEqual({ ok: false, reason: 'not_retry_ready' });
-  });
-
-  it('returns wait for nonterminal re-POST without side effects', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, resumeToken, operation } = await createBoundOperation(env);
-    await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-
-    const binding = await bindOperationForIssue(env.BROKER_DB, {
-      operationId,
-      resumeToken,
-      issueSource: 'discord',
-      subjectRef: SUBJECT,
-      installationId: INSTALLATION,
-      devicePublicKey: DEVICE_KEY,
-      now: NOW,
-    });
-    expect(binding.status).toBe('wait');
-    if (binding.status === 'wait') {
-      expect(binding.operation.client_action).toBe('wait');
-    }
-    const attempts = await listManagedOperationAttempts(env.BROKER_DB, operationId);
-    expect(attempts).toHaveLength(1);
-  });
-
-  it('rejects binding mismatches and unknown tokens', async () => {
-    const env = createTestBrokerEnv();
-    env.__db.prepare('INSERT INTO installations (installation_id, device_public_key, app_version) VALUES (?, ?, ?)')
-      .run(INSTALLATION, DEVICE_KEY, '1.2.3');
-    const { operationId } = await createBoundOperation(env);
-
-    await expect(
-      bindOperationForIssue(env.BROKER_DB, {
-        operationId,
-        resumeToken: 'wrong-token',
-        issueSource: 'discord',
-        subjectRef: SUBJECT,
-        installationId: INSTALLATION,
-        devicePublicKey: DEVICE_KEY,
-        now: NOW,
-      }),
-    ).resolves.toMatchObject({ status: 'invalid' });
-
-    await expect(
-      bindOperationForIssue(env.BROKER_DB, {
-        operationId,
-        resumeToken: buildManagedOperationResumeToken(),
-        issueSource: 'qq',
-        subjectRef: SUBJECT,
-        installationId: INSTALLATION,
-        devicePublicKey: DEVICE_KEY,
-        now: NOW,
-      }),
-    ).resolves.toMatchObject({ status: 'invalid', reason: 'binding_mismatch' });
-
-    await expect(
-      bindOperationForIssue(env.BROKER_DB, {
-        operationId: buildManagedOperationId(),
-        resumeToken: buildManagedOperationResumeToken(),
-        issueSource: 'discord',
-        subjectRef: SUBJECT,
-        installationId: INSTALLATION,
-        devicePublicKey: DEVICE_KEY,
-        now: NOW,
-      }),
-    ).resolves.toMatchObject({ status: 'proceed', created: true });
-  });
-
-  it('expires recovery authorization after 60 minutes and reports action required', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, resumeToken } = await createBoundOperation(env);
-
-    const late = new Date(NOW.getTime() + 61 * 60_000);
-    const auth = await authorizeManagedOperationRequest(env.BROKER_DB, {
-      operationId,
-      resumeToken,
-      installationId: INSTALLATION,
-      now: late,
-    });
-    expect(auth).toEqual({ ok: false, reason: 'expired' });
-
-    const terminal = await getManagedOperation(env.BROKER_DB, operationId);
-    expect(terminal?.state).toBe('FAILED');
-    expect(terminal?.failure_reason).toBe('authorization_expired');
-    expect(terminal?.client_action).toBe('action_required');
-  });
-
-  it('fails terminally on definitive provider rejection', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const { failManagedOperationTerminal } = await import('../src/managed-operation');
-    const terminal = await failManagedOperationTerminal(env.BROKER_DB, operation, NOW, 'terminal_provider_failure');
-    expect(terminal?.state).toBe('FAILED');
-    expect(terminal?.failure_reason).toBe('terminal_provider_failure');
-    expect(terminal?.client_action).toBe('action_required');
-    expect((await getManagedOperation(env.BROKER_DB, operationId))?.state).toBe('FAILED');
-  });
-
-  it('serves status and resume routes with the frozen request contract', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, resumeToken } = await createBoundOperation(env, new Date());
-
-    const statusResponse = await app.request(
-      'http://broker.test/v1/providers/openrouter/managed-operation/status',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          operation_id: operationId,
-          resume_token: resumeToken,
-          installation_id: INSTALLATION,
-        }),
+  it('frees the QQ account when a resume loses the reply that its creation started', async () => {
+    let lost = false;
+    const env = createTestBrokerEnv({
+      afterAll: ({ sql }) => {
+        if (lost || !/UPDATE managed_entitlements\s+SET creation_started_at = \?/u.test(sql)) return;
+        lost = true;
+        throw new Error('the reply was lost');
       },
-      env,
-    );
-    expect(statusResponse.status).toBe(200);
-    const statusBody = (await statusResponse.json()) as Record<string, unknown>;
-    expect(statusBody).toMatchObject({
-      ok: true,
-      operation_id: operationId,
-      issue_source: 'discord',
-      state: 'AUTHENTICATED',
-      client_action: 'wait',
-      failure_reason: null,
-      attempt_count: 0,
-      attempts: [],
-      delivery: null,
     });
+    const provider = provide();
+    const { authority } = await seedRecoverableOperation(env, 'qq', NOW);
 
-    const badResponse = await app.request(
-      'http://broker.test/v1/providers/openrouter/managed-operation/resume',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          operation_id: operationId,
-          resume_token: 'wrong',
-          installation_id: INSTALLATION,
-        }),
-      },
-      env,
-    );
-    expect(badResponse.status).toBe(404);
+    expect(await (await workerPost(env, RESUME_PATH, authority)).json()).toMatchObject({ state: 'RETRY_READY' });
 
-    const resumeResponse = await app.request(
-      'http://broker.test/v1/providers/openrouter/managed-operation/resume',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          operation_id: operationId,
-          resume_token: resumeToken,
-          installation_id: INSTALLATION,
-        }),
-      },
-      env,
-    );
-    expect(resumeResponse.status).toBe(200);
-    await expect(resumeResponse.json()).resolves.toMatchObject({
-      ok: true,
-      code: 'resume_issuance_unavailable',
-      state: 'FAILED',
-      client_action: 'action_required',
-      failure_reason: 'terminal_provider_failure',
-    });
+    expect(lost).toBe(true);
+    expect(provider.creates).toBe(0);
+    expect(env.__db.prepare('SELECT 1 FROM managed_entitlements').get()).toBeUndefined();
+    expect(await (await workerPost(env, RESUME_PATH, authority)).json()).toHaveProperty('openrouter_api_key');
   });
 
-  it('keeps terminal failures visible instead of reporting unknown operation', async () => {
+  it('applies current hooks to a Discord resume without counting recovery requests', async () => {
     const env = createTestBrokerEnv();
-    const { operationId, resumeToken, operation } = await createBoundOperation(env, new Date());
-    const { failManagedOperationTerminal } = await import('../src/managed-operation');
-    await failManagedOperationTerminal(env.BROKER_DB, operation, new Date(), 'terminal_provider_failure');
+    const provider = provide();
+    const { authority, installationId } = await seedRecoverableOperation(env, 'discord', NOW);
+    const subject = { subject_type: 'installation_id', subject_value: installationId! } as const;
+    insertSubjectHook(env, { ...subject, hook_kind: 'denylist', outcome_code: 'trial_not_eligible', outcome_class: 'terminal' });
 
-    const statusResponse = await app.request(
-      'http://broker.test/v1/providers/openrouter/managed-operation/status',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          operation_id: operationId,
-          resume_token: resumeToken,
-          installation_id: INSTALLATION,
-        }),
-      },
-      env,
-    );
-    expect(statusResponse.status).toBe(200);
-    await expect(statusResponse.json()).resolves.toMatchObject({
-      ok: true,
-      state: 'FAILED',
-      failure_reason: 'terminal_provider_failure',
-      client_action: 'action_required',
-    });
-  });
+    const denied = await workerPost(env, RESUME_PATH, authority);
+    expect(denied.status).toBe(409);
+    expect(await denied.json()).toMatchObject({ error: { code: 'trial_not_eligible' } });
 
-  it('reports expired authorization with the terminal body', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, resumeToken } = await createBoundOperation(env, new Date(Date.now() - 61 * 60_000));
-
-    const statusResponse = await app.request(
-      'http://broker.test/v1/providers/openrouter/managed-operation/status',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          operation_id: operationId,
-          resume_token: resumeToken,
-          installation_id: INSTALLATION,
-        }),
-      },
-      env,
-    );
-    expect(statusResponse.status).toBe(410);
-    await expect(statusResponse.json()).resolves.toMatchObject({
-      ok: true,
-      state: 'FAILED',
-      failure_reason: 'authorization_expired',
-    });
-  });
-
-  it('mirrors ACK activation onto the operation', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId } = await createBoundOperation(env);
-    const { transitionManagedOperation, markOperationActiveOnAck } =
-      await import('../src/managed-operation');
-    env.__db.prepare(`UPDATE managed_operations SET attempt_count = 1, current_attempt_index = 1 WHERE operation_id = ?`).run(operationId);
-    await transitionManagedOperation(env.BROKER_DB, operationId, 'DELIVERY_PENDING', NOW);
-    env.__db
-      .prepare(
-        `INSERT INTO managed_key_deliveries (
-          delivery_id, issue_source, subject_ref, installation_id, managed_credential_ref,
-          ack_token_hash, status, created_at, expires_at, acknowledged_at, operation_id, attempt_index
-        ) VALUES (?, 'discord', ?, ?, ?, ?, 'acknowledged', ?, ?, ?, ?, 1)`,
-      )
-      .run(
-        'ph-delivery-v1_mirror_test',
-        SUBJECT,
-        INSTALLATION,
-        'hash_mirror_test',
-        'ph-delivery-ack-token-v1_' + 'b'.repeat(64),
-        NOW.toISOString(),
-        new Date(NOW.getTime() + 15 * 60_000).toISOString(),
-        NOW.toISOString(),
-        operationId,
-      );
-    await markOperationActiveOnAck(env.BROKER_DB, 'ph-delivery-v1_mirror_test', NOW);
-    expect((await getManagedOperation(env.BROKER_DB, operationId))?.state).toBe('ACTIVE');
-
-  });
-
-  it('does not target a newer attempt from an older caller snapshot', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
+    env.__db.exec('DELETE FROM broker_abuse_subject_hooks');
+    insertVelocityCapHook(env, { ...subject, max_requests: 1, window_minutes: 60, outcome_code: 'rate_limited', outcome_class: 'retryable' });
+    for (const minute of [1, 2]) {
+      await seedRequestEvent(env, { endpoint: 'POST /v1/auth/discord/start', installationId, observedAt: new Date(NOW.getTime() - minute * 60_000).toISOString() });
     }
-    const keyName = providerKeyNameForOperationAttempt(operationId, 'discord', 1);
-    await recordAttemptCredential(env.BROKER_DB, operationId, 1, 'hash_stale_snapshot_1', NOW);
-    await markAttemptUnknown(env.BROKER_DB, operationId, 1, NOW);
+    const limited = await workerPost(env, RESUME_PATH, authority);
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toMatchObject({ error: { code: 'rate_limited' } });
+    expect(provider.creates).toBe(0);
+    expect(readsState(env)).toMatchObject({ state: 'RETRY_READY', attempt_count: 1 });
 
-    const { calls } = mockProviderList({ [keyName]: 'hash_stale_snapshot_1' });
-    const reconciled = await reconcileUnknownAttempt(
-      env.BROKER_DB,
-      env.OPENROUTER_MANAGEMENT_API_KEY,
-      operation,
-      NOW,
-    );
-    expect(reconciled?.state).toBe('CREATE_UNKNOWN');
-    expect(calls).toEqual([]);
-    const attempts = await listManagedOperationAttempts(env.BROKER_DB, operationId);
-    expect(attempts).toHaveLength(1);
-    expect(attempts[0]).toEqual(
-      expect.objectContaining({ attempt_index: 1, outcome: 'unknown' }),
-    );
+    env.__db.exec(`DELETE FROM broker_request_events WHERE endpoint = 'POST /v1/auth/discord/start'`);
+    expect(await (await workerPost(env, RESUME_PATH, authority)).json()).toHaveProperty('openrouter_api_key');
   });
 
-  it('fences concurrent attempt claims so only one attempt row exists', async () => {
+  it('resumes a Discord operation only while its installation keeps the same device key', async () => {
     const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const [first, second] = await Promise.all([
-      startManagedOperationAttempt(env.BROKER_DB, operation, NOW),
-      startManagedOperationAttempt(env.BROKER_DB, operation, NOW),
-    ]);
-    const winners = [first, second].filter((result) => result.ok);
-    expect(winners).toHaveLength(1);
-    expect([first, second]).toContainEqual({ ok: false, reason: 'not_retry_ready' });
-    expect(await listManagedOperationAttempts(env.BROKER_DB, operationId)).toHaveLength(1);
+    const provider = provide();
+    const { authority, operation } = await seedRecoverableOperation(env, 'discord', NOW);
+    const bind = env.__db.prepare('UPDATE installations SET device_public_key = ?');
+    bind.run((await createDeviceKeyPair('ed25519')).devicePublicKey);
+
+    const blocked = await workerPost(env, RESUME_PATH, authority);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ ok: false, code: 'invalid_request', message: 'operation installation binding changed' });
+    expect(provider.creates).toBe(0);
+
+    bind.run(operation.device_public_key);
+    expect(await (await workerPost(env, RESUME_PATH, authority)).json()).toHaveProperty('openrouter_api_key');
   });
 
-  it('activates a delivery-pending operation from an acknowledged delivery and stays converged on retry', async () => {
+  it('ends a Discord operation whose computer another account took', async () => {
     const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
+    const provider = provide();
+    const { authority, installationId } = await seedRecoverableOperation(env, 'discord', NOW);
+    insertEntitlement(env, { subject_ref: 'ph-discord-user-v1_other', installation_id: installationId, status: 'issuing' });
+
+    const refused = await workerPost(env, RESUME_PATH, authority);
+
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { subcode: 'installation_binding_mismatch' } });
+    expect(readsState(env)).toMatchObject({ state: 'FAILED', client_action: 'action_required' });
+    expect(provider.creates).toBe(0);
+  });
+
+  it('activates a key acknowledged in time after its authorization expired', async () => {
+    const env = createTestBrokerEnv();
+    provide();
+    const { authority } = await seedRecoverableOperation(env, 'qq', NOW);
+    vi.setSystemTime(new Date(NOW.getTime() + 50 * 60_000));
+    const { delivery_id, managed_credential_ref, delivery_ack_token } =
+      await (await workerPost(env, RESUME_PATH, authority)).json() as Record<string, string>;
+    vi.setSystemTime(new Date(NOW.getTime() + 61 * 60_000));
+    await sweepStaleManagedOperations(env, new Date());
+    expect(readsState(env)).toMatchObject({ state: 'FAILED' });
+
+    expect((await workerPost(env, ACK_PATH, { delivery_id, managed_credential_ref, delivery_ack_token })).status).toBe(200);
+
+    expect(readsState(env)).toMatchObject({ state: 'ACTIVE', client_action: 'wait' });
+  });
+
+  it('ends a QQ operation of a revoked account', async () => {
+    const env = createTestBrokerEnv();
+    const provider = provide();
+    const { authority, subjectRef } = await seedRecoverableOperation(env, 'qq', NOW);
+    insertEntitlement(env, { source: 'qq', subject_ref: subjectRef, status: 'issuing', revoked: 1, issue_ref: 'revoked' });
+
+    for (const _request of [1, 2]) {
+      expect(await (await workerPost(env, RESUME_PATH, authority)).json())
+        .toMatchObject({ state: 'FAILED', client_action: 'action_required', failure_reason: 'terminal_provider_failure' });
     }
-    await recordAttemptCredential(env.BROKER_DB, operationId, 1, 'hash_ack_converge_1', NOW);
-    const { createManagedKeyDelivery, markManagedKeyDeliveryAcknowledged } = await import(
-      '../src/managed-key-delivery'
-    );
-    const delivery = await createManagedKeyDelivery(env.BROKER_DB, {
-      issueSource: 'discord',
-      subjectRef: SUBJECT,
-      installationId: INSTALLATION,
-      managedCredentialRef: 'hash_ack_converge_1',
-      createdAt: NOW,
-      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
-      operationId,
-      attemptIndex: 1,
-    });
-    await transitionManagedOperation(env.BROKER_DB, operationId, 'DELIVERY_PENDING', NOW);
-    await markManagedKeyDeliveryAcknowledged(env.BROKER_DB, {
-      deliveryId: delivery.deliveryId,
-      acknowledgedAt: NOW,
-    });
-
-    const { markOperationActiveOnAck, buildManagedOperationStatusBodyWithDelivery } = await import(
-      '../src/managed-operation'
-    );
-    expect(await markOperationActiveOnAck(env.BROKER_DB, delivery.deliveryId, NOW)).toBe(true);
-    expect(await markOperationActiveOnAck(env.BROKER_DB, delivery.deliveryId, NOW)).toBe(true);
-    const active = (await getManagedOperation(env.BROKER_DB, operationId))!;
-    expect(active.state).toBe('ACTIVE');
-    const body = await buildManagedOperationStatusBodyWithDelivery(
-      env.BROKER_DB,
-      active,
-      await listManagedOperationAttempts(env.BROKER_DB, operationId),
-    );
-    expect(body).toEqual(expect.objectContaining({ state: 'ACTIVE', client_action: 'wait' }));
+    expect(provider.creates).toBe(0);
   });
 
-  it('reconciles a stale delivery-pending operation to active when its delivery was acknowledged', async () => {
+  it('keeps a revoked Discord account locked while cleaning its key', async () => {
     const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    await recordAttemptCredential(env.BROKER_DB, operationId, 1, 'hash_sweep_ack_1', NOW);
-    const { markManagedKeyDeliveryAcknowledged } = await import('../src/managed-key-delivery');
-    const { createManagedKeyDelivery } = await import('../src/managed-key-delivery');
-    const delivery = await createManagedKeyDelivery(env.BROKER_DB, {
-      issueSource: 'discord',
-      subjectRef: SUBJECT,
-      installationId: INSTALLATION,
-      managedCredentialRef: 'hash_sweep_ack_1',
-      createdAt: NOW,
-      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
-      operationId,
-      attemptIndex: 1,
+    const provider = provide();
+    const { authority, subjectRef, installationId, hash, keyName } = await seedRecoverableOperation(env, 'discord', NOW);
+    insertEntitlement(env, {
+      subject_ref: subjectRef, installation_id: installationId, status: 'delivery_pending', revoked: 1, managed_credential_ref: hash,
     });
-    await transitionManagedOperation(env.BROKER_DB, operationId, 'DELIVERY_PENDING', NOW);
-    await markManagedKeyDeliveryAcknowledged(env.BROKER_DB, {
-      deliveryId: delivery.deliveryId,
-      acknowledgedAt: NOW,
-    });
+    provider.keys.set(hash, { hash, name: keyName, limit: 0.07, disabled: false });
 
-    mockProviderList({});
-    await reconcileStaleManagedKeyDeliveries(env, new Date(NOW.getTime() + 16 * 60_000));
-    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
-    const swept = (await getManagedOperation(env.BROKER_DB, operationId))!;
-    expect(swept.state).toBe('ACTIVE');
-    expect(swept.client_action).toBe('wait');
+    const refused = await workerPost(env, RESUME_PATH, authority);
+
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: 'trial_not_eligible', class: 'terminal', subcode: 'discord_lifetime_used' } });
+    expect(readsState(env)).toMatchObject({ state: 'FAILED', client_action: 'action_required' });
+    expect(provider.keys.size).toBe(0);
+    expect(provider.creates).toBe(0);
+    expect(env.__db.prepare('SELECT revoked, managed_credential_ref FROM managed_entitlements').get()).toEqual({ revoked: 1, managed_credential_ref: hash });
   });
+});
 
-  it('sweeps a stale delivery-pending operation with no acknowledgement back to retry-ready', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    await recordAttemptCredential(env.BROKER_DB, operationId, 1, 'hash_sweep_retry_1', NOW);
-    const { createManagedKeyDelivery } = await import('../src/managed-key-delivery');
-    await createManagedKeyDelivery(env.BROKER_DB, {
-      issueSource: 'discord',
-      subjectRef: SUBJECT,
-      installationId: INSTALLATION,
-      managedCredentialRef: 'hash_sweep_retry_1',
-      createdAt: NOW,
-      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
-      operationId,
-      attemptIndex: 1,
-    });
-    await transitionManagedOperation(env.BROKER_DB, operationId, 'DELIVERY_PENDING', NOW);
-
-    const { calls } = mockProviderList({});
-    const result = await sweepStaleManagedOperations(env, new Date(NOW.getTime() + 16 * 60_000));
-    expect(result.retryReady).toBe(1);
-    expect(calls.some((call) => call.method === 'POST')).toBe(false);
-    expect((await getManagedOperation(env.BROKER_DB, operationId))?.state).toBe('RETRY_READY');
-    const second = await startManagedOperationAttempt(
-      env.BROKER_DB,
-      (await getManagedOperation(env.BROKER_DB, operationId))!,
-      new Date(NOW.getTime() + 16 * 60_000),
-    );
-    expect(second.ok).toBe(true);
-  });
-  it('holds a stale delivery-pending operation in cleanup-required when the key survives cleanup', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    await recordAttemptCredential(env.BROKER_DB, operationId, 1, 'hash_sweep_sticky_1', NOW);
-    const { createManagedKeyDelivery } = await import('../src/managed-key-delivery');
-    await createManagedKeyDelivery(env.BROKER_DB, {
-      issueSource: 'discord',
-      subjectRef: SUBJECT,
-      installationId: INSTALLATION,
-      managedCredentialRef: 'hash_sweep_sticky_1',
-      createdAt: NOW,
-      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
-      operationId,
-      attemptIndex: 1,
-    });
-    await transitionManagedOperation(env.BROKER_DB, operationId, 'DELIVERY_PENDING', NOW);
-
-    const keyName = providerKeyNameForOperationAttempt(operationId, 'discord', 1);
-    const stickyKeys = new Map([[keyName, 'hash_sweep_sticky_1']]);
-    const stickyFetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? 'GET';
-      if (url.includes('/keys?limit=') && method === 'GET') {
-        return Response.json({
-          data: [...stickyKeys.entries()].map(([name, hash]) => ({ name, hash, limit: 0.07 })),
-        });
-      }
-      if (method === 'PATCH') {
-        return Response.json({ data: { disabled: true } });
-      }
-      if (method === 'DELETE') {
-        return new Response(null, { status: 204 });
-      }
-      throw new Error(`unexpected provider request: ${method} ${url}`);
-    });
-    vi.stubGlobal('fetch', stickyFetch as typeof fetch);
-    const result = await sweepStaleManagedOperations(env, new Date(NOW.getTime() + 16 * 60_000));
-    expect(result.retryReady).toBe(0);
-    expect((await getManagedOperation(env.BROKER_DB, operationId))?.state).toBe('CLEANUP_REQUIRED');
-    const attempts = await listManagedOperationAttempts(env.BROKER_DB, operationId);
-    expect(attempts).toHaveLength(1);
-    expect(attempts[0]?.outcome).not.toBe('cleaned');
-    const retry = await startManagedOperationAttempt(
-      env.BROKER_DB,
-      (await getManagedOperation(env.BROKER_DB, operationId))!,
-      new Date(NOW.getTime() + 16 * 60_000),
-    );
-    expect(retry).toEqual({ ok: false, reason: 'not_retry_ready' });
-  });
-
-  it('recovers a lost post-create transition with verified provider cleanup and no false success', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    const keyName = providerKeyNameForOperationAttempt(operationId, 'discord', 1);
-    await recordAttemptCredential(env.BROKER_DB, operationId, 1, 'hash_lost_transition_1', NOW);
-    await markAttemptUnknown(env.BROKER_DB, operationId, 1, NOW);
-    await transitionManagedOperation(env.BROKER_DB, operationId, 'FAILED', NOW, {
-      failureReason: 'terminal_provider_failure',
-    });
-
-    const { calls } = mockProviderList({ [keyName]: 'hash_lost_transition_1' });
-    const settled = await transitionOperationToPostCreateState(
-      env.BROKER_DB,
-      env.OPENROUTER_MANAGEMENT_API_KEY,
-      operationId,
-      1,
-      'DELIVERY_PENDING',
-      NOW,
-    );
-    expect(settled?.state).not.toBe('DELIVERY_PENDING');
-    expect(calls.some((call) => call.method === 'POST')).toBe(false);
-    expect(calls.some((call) => call.method === 'DELETE')).toBe(true);
-    const attempts = await listManagedOperationAttempts(env.BROKER_DB, operationId);
-    expect(attempts).toHaveLength(1);
-    expect(attempts[0]).toEqual(
-      expect.objectContaining({ attempt_index: 1, outcome: 'cleaned' }),
-    );
-  });
-
-  it('repairs a missing attempt row during reconciliation without gaps', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    env.__db
-      .prepare(`DELETE FROM managed_operation_attempts WHERE operation_id = ?`)
-      .run(operationId);
-    expect(await listManagedOperationAttempts(env.BROKER_DB, operationId)).toHaveLength(0);
-    await markAttemptUnknown(env.BROKER_DB, operationId, 1, NOW);
-
-    mockProviderList({});
-    const reconciled = await reconcileUnknownAttempt(
-      env.BROKER_DB,
-      env.OPENROUTER_MANAGEMENT_API_KEY,
-      (await getManagedOperation(env.BROKER_DB, operationId))!,
-      NOW,
-    );
-    expect(reconciled?.state).toBe('CLEANUP_REQUIRED');
-    expect((await listManagedOperationAttempts(env.BROKER_DB, operationId))[0]).toMatchObject({ outcome: 'unknown', create_in_flight: 1 });
-    const keyName = providerKeyNameForOperationAttempt(operationId, 'discord', 1);
-    const provider = mockProviderList({ [keyName]: 'hash_missing_attempt_1' });
-    const resolved = await reconcileUnknownAttempt(env.BROKER_DB, env.OPENROUTER_MANAGEMENT_API_KEY, (await getManagedOperation(env.BROKER_DB, operationId))!, NOW);
-    expect(resolved?.state).toBe('RETRY_READY');
-    expect(provider.calls.some(call => call.method === 'DELETE' && call.url.endsWith('/hash_missing_attempt_1'))).toBe(true);
-    const attempts = await listManagedOperationAttempts(env.BROKER_DB, operationId);
-    expect(attempts).toHaveLength(1);
-    expect(attempts[0]).toEqual(
-      expect.objectContaining({
-        attempt_index: 1,
-        provider_key_name: providerKeyNameForOperationAttempt(operationId, 'discord', 1),
-        outcome: 'cleaned',
-      }),
-    );
-  });
-
-  it('activates from FAILED when the delivery was acknowledged', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId, operation } = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    await recordAttemptCredential(env.BROKER_DB, operationId, 1, 'hash_failed_ack_1', NOW);
-    const { createManagedKeyDelivery, markManagedKeyDeliveryAcknowledged } = await import(
-      '../src/managed-key-delivery'
-    );
-    const delivery = await createManagedKeyDelivery(env.BROKER_DB, {
-      issueSource: 'discord',
-      subjectRef: SUBJECT,
-      installationId: INSTALLATION,
-      managedCredentialRef: 'hash_failed_ack_1',
-      createdAt: NOW,
-      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
-      operationId,
-      attemptIndex: 1,
-    });
-    await transitionManagedOperation(env.BROKER_DB, operationId, 'DELIVERY_PENDING', NOW);
-    await markManagedKeyDeliveryAcknowledged(env.BROKER_DB, {
-      deliveryId: delivery.deliveryId,
-      acknowledgedAt: NOW,
-    });
-    await transitionManagedOperation(env.BROKER_DB, operationId, 'FAILED', NOW, {
-      failureReason: 'terminal_provider_failure',
-    });
-
-    expect(await markOperationActiveOnAck(env.BROKER_DB, delivery.deliveryId, NOW)).toBe(true);
-    const active = (await getManagedOperation(env.BROKER_DB, operationId))!;
-    expect(active.state).toBe('ACTIVE');
-    expect(active.client_action).toBe('wait');
-  });
-
-  it('finds another operation owning a live delivery for the same subject and installation', async () => {
-    const env = createTestBrokerEnv();
-    const first = await createBoundOperation(env);
-    const started = await startManagedOperationAttempt(env.BROKER_DB, first.operation, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) {
-      return;
-    }
-    await recordAttemptCredential(env.BROKER_DB, first.operationId, 1, 'hash_conflict_live_1', NOW);
-    const { createManagedKeyDelivery } = await import('../src/managed-key-delivery');
-    await createManagedKeyDelivery(env.BROKER_DB, {
-      issueSource: 'discord',
-      subjectRef: SUBJECT,
-      installationId: INSTALLATION,
-      managedCredentialRef: 'hash_conflict_live_1',
-      createdAt: NOW,
-      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
-      operationId: first.operationId,
-      attemptIndex: 1,
-    });
-    await transitionManagedOperation(env.BROKER_DB, first.operationId, 'DELIVERY_PENDING', NOW);
-
-    const second = await createBoundOperation(env);
-    const conflict = await findConflictingOperationDelivery(env.BROKER_DB, {
-      issueSource: 'discord',
-      subjectRef: SUBJECT,
-      installationId: INSTALLATION,
-      excludeOperationId: second.operationId,
-    });
-    expect(conflict).toMatchObject({
-      operationId: first.operationId,
-      deliveryStatus: 'pending',
-    });
-    const self = await findConflictingOperationDelivery(env.BROKER_DB, {
-      issueSource: 'discord',
-      subjectRef: SUBJECT,
-      installationId: INSTALLATION,
-      excludeOperationId: first.operationId,
-    });
-    expect(self).toBeNull();
-  });
-
-  it('sweeps expired operations without touching active ones', async () => {
-    const env = createTestBrokerEnv();
-    const { operationId } = await createBoundOperation(env);
-    await transitionManagedOperation(env.BROKER_DB, operationId, 'ACTIVE', NOW);
-
-    const other = await createBoundOperation(env);
-    mockProviderList({});
-    const result = await sweepStaleManagedOperations(env, new Date(NOW.getTime() + 61 * 60_000));
-    expect(result.expired).toBe(1);
-    expect((await getManagedOperation(env.BROKER_DB, operationId))?.state).toBe('ACTIVE');
-    expect((await getManagedOperation(env.BROKER_DB, other.operationId))?.state).toBe('FAILED');
-  });
-
-  it('sweeps without scanning settled operations or attempts', async () => {
+describe('sweep of stored operations', () => {
+  it('reads neither settled operations nor settled attempts', async () => {
     const statements: Array<{ sql: string; params: (string | number | bigint | null)[] }> = [];
     const env = createTestBrokerEnv({
       beforeRun: ({ sql, params }) => { statements.push({ sql, params }); },
@@ -880,14 +356,46 @@ describe('managed operation lifecycle', () => {
     seed('superseded-only', { outcome: 'cleaned' }, 2);
     seed('acknowledged', { outcome: 'cleaned' }, 1, true);
 
-    if (via === 'migration') {
-      env.__db.exec(readBrokerMigrationSql('0033_bound_scheduled_cleanup_scans.sql'));
-    } else {
-      mockProviderList({});
+    if (via === 'migration') env.__db.exec(readBrokerMigrationSql('0033_bound_scheduled_cleanup_scans.sql'));
+    else {
+      provide();
       await sweepStaleManagedOperations(env, NOW);
     }
-    expect(
-      env.__db.prepare('SELECT operation_id FROM managed_operations WHERE cleanup_settled = 1 ORDER BY operation_id').all(),
-    ).toEqual([{ operation_id: 'ph-mop-v1_cleaned' }, { operation_id: 'ph-mop-v1_never-attempted' }]);
+
+    expect(env.__db.prepare('SELECT operation_id FROM managed_operations WHERE cleanup_settled = 1 ORDER BY operation_id').all())
+      .toEqual([{ operation_id: 'ph-mop-v1_cleaned' }, { operation_id: 'ph-mop-v1_never-attempted' }]);
+  });
+
+  it('waits for the key of an attempt whose row is missing', async () => {
+    const env = createTestBrokerEnv();
+    const provider = provide();
+    const { operationId, authority } = await seedRecoverableOperation(env, 'qq', NOW);
+    env.__db.exec('DELETE FROM managed_operation_attempts');
+
+    expect(await (await workerPost(env, RESUME_PATH, authority)).json()).toMatchObject({ state: 'CLEANUP_REQUIRED' });
+
+    const name = providerKeyNameForOperationAttempt(operationId, 'qq', 1);
+    provider.keys.set('found', { hash: 'found', name, limit: 0.07, disabled: false });
+    expect(await (await workerPost(env, RESUME_PATH, authority)).json()).toHaveProperty('openrouter_api_key');
+    expect(provider.keys.has('found')).toBe(false);
+    expect(await listManagedOperationAttempts(env.BROKER_DB, operationId)).toMatchObject([
+      { attempt_index: 1, provider_key_name: name, outcome: 'cleaned' }, { attempt_index: 2, outcome: 'created' },
+    ]);
+  });
+
+  it('cleans the key of an unbound QQ operation without letting anyone resume it', async () => {
+    const env = createTestBrokerEnv();
+    const provider = provide();
+    const { authority, hash, keyName } = await seedRecoverableOperation(env, 'qq', NOW, null);
+    provider.keys.set(hash, { hash, name: keyName, limit: 0.07, disabled: false });
+
+    for (const path of [STATUS_PATH, RESUME_PATH]) {
+      expect(await (await workerPost(env, path, { ...authority, installation_id: 'other' })).json())
+        .toMatchObject({ state: 'FAILED', client_action: 'action_required' });
+    }
+    expect(provider.creates).toBe(0);
+
+    await sweepStaleManagedOperations(env, NOW);
+    expect(provider.keys.size).toBe(0);
   });
 });

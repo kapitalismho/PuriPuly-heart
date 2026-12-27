@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import app from '../src/app';
 import { createTestBrokerEnv, type TestBrokerEnv } from './test-support/sqlite-d1';
 import { signToken, tokenSecret } from '../../agent-relay/tests/fixtures';
-import { readBrokerMigrationSql } from './test-support/migrations';
 
 type PhotoCredential = {
   operation_id: string; managed_credential_ref: string; delivery_id: string;
@@ -96,7 +95,7 @@ it('delivers only a disabled, verified photo key; lost acknowledgement retries t
   expect((await post(env, ack, signToken())).status).toBe(200);
   expect((await post(env, { action: 'get' })).status).toBe(409);
   expect(upstream.creates()).toBe(1);
-  expect(env.__db.prepare('SELECT COUNT(*) AS count FROM openrouter_entitlements').get()?.count).toBe(0);
+  expect(env.__db.prepare('SELECT COUNT(*) AS count FROM managed_entitlements').get()?.count).toBe(0);
   const revoked = await post(env, { action: 'revoke', operation_id: credential.operation_id });
   expect(await revoked.json()).toMatchObject({ revoked: true });
   expect(upstream.keys.has(credential.managed_credential_ref)).toBe(false);
@@ -179,33 +178,4 @@ it('serializes concurrent provisioning before creating a provider key', async ()
   expect(delivered.status).toBe(200);
   expect(upstream.creates()).toBe(1);
   expect(env.__db.prepare("SELECT COUNT(*) AS n FROM managed_operations WHERE issue_source = 'photo'").get()?.n).toBe(1);
-});
-
-it('migrates pending personal managed deliveries without losing ownership, references or sequence history', () => {
-  const env = createTestBrokerEnv({ throughMigration: '0030_puri_first_enrollment_limits.sql' });
-  databases.push(env);
-  const db = env.__db;
-  db.exec('PRAGMA foreign_keys = ON');
-  db.prepare(`INSERT INTO managed_operations (operation_id, issue_source, subject_ref, installation_id,
-    state, attempt_count, current_attempt_index, resume_token_hash, auth_expires_at, client_action)
-    VALUES ('ph-mop-v1_existing', 'discord', 'existing-subject', 'existing-installation',
-      'DELIVERY_PENDING', 1, 1, ?, '2026-11-10T00:00:00Z', 'acknowledge_delivery')`)
-    .run(`ph-mop-resume-v1_${'a'.repeat(64)}`);
-  db.exec(`INSERT INTO managed_operation_attempts (id, operation_id, attempt_index, provider_key_name,
-    managed_credential_ref, outcome, legacy_cleanup_state)
-    VALUES (41, 'ph-mop-v1_existing', 1, 'existing-provider-key', 'existing-key-hash', 'created', 'resolved');
-    UPDATE sqlite_sequence SET seq = 400 WHERE name = 'managed_operation_attempts'`);
-  db.prepare(`INSERT INTO managed_key_deliveries (delivery_id, issue_source, installation_id,
-    managed_credential_ref, ack_token_hash, status, created_at, expires_at, operation_id, attempt_index)
-    VALUES ('existing-delivery', 'discord', 'existing-installation', 'existing-key-hash', ?, 'pending',
-      '2026-11-09T12:00:00Z', '2026-11-09T12:05:00Z', 'ph-mop-v1_existing', 1)`)
-    .run(`ph-delivery-ack-token-v1_${'b'.repeat(64)}`);
-  db.exec(readBrokerMigrationSql('0031_photo_managed_access.sql'));
-  expect(db.prepare('SELECT state, current_attempt_index, photo_activated_at FROM managed_operations').get())
-    .toMatchObject({ state: 'DELIVERY_PENDING', current_attempt_index: 1, photo_activated_at: null });
-  expect(db.prepare('SELECT operation_id, managed_credential_ref, status FROM managed_key_deliveries').get())
-    .toMatchObject({ operation_id: 'ph-mop-v1_existing', managed_credential_ref: 'existing-key-hash', status: 'pending' });
-  expect(db.prepare('SELECT id, outcome FROM managed_operation_attempts').get()).toMatchObject({ id: 41, outcome: 'created' });
-  expect(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'managed_operation_attempts'").get()?.seq).toBe(400);
-  expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
 });

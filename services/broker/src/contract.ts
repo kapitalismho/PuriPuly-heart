@@ -11,7 +11,6 @@ export {
   MANAGED_KEY_DELIVERY_STATUS_VALUES,
   OPENROUTER_ENTITLEMENT_STATUS_VALUES,
   QQ_MANAGED_ENTITLEMENT_STALE_ISSUING_POLICY,
-  QQ_MANAGED_ENTITLEMENT_STATUS_VALUES,
 } from './persistence';
 export {
   MANAGED_TRIAL_BUDGET_POLICY,
@@ -39,8 +38,6 @@ export type {
   OpenRouterEntitlementStatus,
   ManagedKeyDeliveryRecord,
   ManagedKeyDeliveryStatus,
-  QqManagedEntitlementRecord,
-  QqManagedEntitlementStatus,
 } from './persistence';
 export type { ManagedTrialLifecycle } from './trial-policy';
 
@@ -101,6 +98,8 @@ export interface BrokerBindings {
   PHOTO_OPENROUTER_LIMIT_USD?: string;
   OPENROUTER_PHOTO_GUARDRAIL_ID?: string;
   US_EGRESS?: DurableObjectNamespace;
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
+  DISCORD_FETCH?: typeof fetch;
 }
 
 export type BrokerEnv = {

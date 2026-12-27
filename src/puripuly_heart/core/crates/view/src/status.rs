@@ -3,17 +3,11 @@ use puripuly_messages::{
 };
 use puripuly_settings::{OscMode, OverlayTarget};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Starting {
-    pub talk: bool,
-    pub listen: bool,
-    pub translation: bool,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TalkStatus {
     pub wanted: bool,
     pub active: bool,
+    pub starting: bool,
     pub tried: bool,
     pub failure: Option<String>,
     pub phase: TalkPhase,
@@ -41,7 +35,6 @@ pub struct ListenStatus {
 pub struct TranslationStatus {
     pub on: bool,
     pub starting: bool,
-    pub needs_key: bool,
     pub ready: bool,
 }
 
@@ -71,7 +64,6 @@ pub struct CaptionsStatus {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DashboardStatus {
-    pub starting: Starting,
     pub talk: TalkStatus,
     pub listen: ListenStatus,
     pub translation: TranslationStatus,

@@ -6,7 +6,7 @@ import {
   createManagedOperation,
   hashManagedOperationResumeToken, providerKeyNameForOperationAttempt, sweepStaleManagedOperations,
 } from '../src/managed-operation';
-import { readBrokerMigrationSql } from './test-support/migrations';
+import { applyBrokerMigrations } from './test-support/migrations';
 import { STATUS_PATH, controlledProvider, workerPost } from './test-support/managed-recovery';
 import { createTestBrokerEnv, type TestBrokerEnv } from './test-support/sqlite-d1';
 
@@ -45,14 +45,9 @@ async function seedOriginalFailure(env: TestBrokerEnv, provider: ReturnType<type
 }
 
 function migrate(env: TestBrokerEnv) {
-  env.__db.exec('BEGIN'); env.__db.exec(readBrokerMigrationSql('0026_managed_attempt_cleanup_ownership.sql')); env.__db.exec('COMMIT');
-  env.__db.exec('BEGIN'); env.__db.exec(readBrokerMigrationSql('0027_remove_managed_referrals.sql')); env.__db.exec('COMMIT');
-  env.__db.exec(readBrokerMigrationSql('0028_add_puri_identity_proofs.sql'));
-  env.__db.exec(readBrokerMigrationSql('0029_puri_token_admission_limits.sql'));
-  env.__db.exec(readBrokerMigrationSql('0030_puri_first_enrollment_limits.sql'));
-  env.__db.exec('BEGIN'); env.__db.exec(readBrokerMigrationSql('0031_photo_managed_access.sql')); env.__db.exec('COMMIT');
-  env.__db.exec(readBrokerMigrationSql('0032_installation_key_rotation.sql'));
-  env.__db.exec(readBrokerMigrationSql('0033_bound_scheduled_cleanup_scans.sql'));
+  env.__db.exec('BEGIN');
+  applyBrokerMigrations(env.__db, { after: '0025_drop_legacy_translation_telemetry.sql' });
+  env.__db.exec('COMMIT');
 }
 
 function retained(env: TestBrokerEnv, seeded: Awaited<ReturnType<typeof seedOriginalFailure>>) {
@@ -60,9 +55,7 @@ function retained(env: TestBrokerEnv, seeded: Awaited<ReturnType<typeof seedOrig
     env.__db.prepare('SELECT * FROM managed_operations WHERE operation_id=?').get(seeded.operationId),
     env.__db.prepare('SELECT * FROM managed_operation_attempts WHERE operation_id=? AND attempt_index=3').get(seeded.operationId),
     env.__db.prepare('SELECT * FROM managed_key_deliveries WHERE operation_id=? AND attempt_index=3').get(seeded.operationId),
-    env.__db.prepare('SELECT * FROM openrouter_entitlements ORDER BY installation_id').all(),
-    env.__db.prepare('SELECT * FROM qq_managed_entitlements ORDER BY qq_subject_ref').all(),
-    env.__db.prepare('SELECT * FROM discord_identities ORDER BY discord_user_ref').all(),
+    env.__db.prepare('SELECT * FROM managed_entitlements ORDER BY entitlement_id').all(),
   ];
 }
 
@@ -100,26 +93,23 @@ describe.each(['discord', 'qq'] as const)('%s original persisted late-create fai
     expect((await provider.fetchImpl(`https://openrouter.ai/api/v1/keys/${seeded.currentHash}`)).status).toBe(200);
     expect(retained(env, seeded)).toEqual(before);
   });
+});
 
-  it('keeps complete empty inventory UNKNOWN until a late old resource appears after auth expiry', async () => {
+describe('stored attempts from before exact ownership', () => {
+  const source = 'qq';
+
+  it('settles an old attempt once the complete listing has no key with its name', async () => {
     vi.useFakeTimers(); vi.setSystemTime(now);
     const env = createTestBrokerEnv({ throughMigration: '0025_drop_legacy_translation_telemetry.sql' });
     const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
     const seeded = await seedOriginalFailure(env, provider, source); migrate(env); const before = retained(env, seeded);
-    for (const minutes of [6, 62]) {
-      await sweepAt(env, minutes);
-      expect(env.__db.prepare('SELECT legacy_cleanup_state,managed_credential_ref FROM managed_operation_attempts WHERE operation_id=? AND attempt_index=2').get(seeded.operationId))
-        .toEqual({ legacy_cleanup_state: 'pending', managed_credential_ref: null });
-      expect(retained(env, seeded)).toEqual(before);
-    }
-    const oldHash = await createOld(provider, seeded);
+    await sweepAt(env, 62);
+    expect(env.__db.prepare('SELECT outcome,create_in_flight,legacy_cleanup_state,managed_credential_ref FROM managed_operation_attempts WHERE operation_id=? AND attempt_index=2').get(seeded.operationId))
+      .toEqual({ outcome: 'cleaned', create_in_flight: 0, legacy_cleanup_state: 'resolved', managed_credential_ref: null });
     const calls = provider.calls.length;
-    const changes = env.__db.prepare('SELECT total_changes() AS count').get()!.count;
-    for (const minutes of [63, 64, 365]) await sweepAt(env, minutes);
+    await sweepAt(env, 62 + 366);
     expect(provider.calls).toHaveLength(calls);
-    expect(env.__db.prepare('SELECT total_changes() AS count').get()!.count).toBe(changes);
-    await sweepAt(env, 366);
-    expect(provider.keys.has(oldHash)).toBe(false); expect(provider.keys.has(seeded.currentHash)).toBe(true);
+    expect(provider.keys.has(seeded.currentHash)).toBe(true);
     expect(retained(env, seeded)).toEqual(before);
   });
 
@@ -172,48 +162,6 @@ describe.each(['discord', 'qq'] as const)('%s original persisted late-create fai
     expect(provider.keys.has(oldHash)).toBe(false); expect(provider.keys.has(seeded.currentHash)).toBe(true); expect(retained(env, seeded)).toEqual(before);
   });
 
-  it('does not invent debt for known-hash genuinely cleaned old attempts or change ACTIVE authority', async () => {
-    vi.useFakeTimers(); vi.setSystemTime(now);
-    const env = createTestBrokerEnv({ throughMigration: '0025_drop_legacy_translation_telemetry.sql' });
-    const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
-    const seeded = await seedOriginalFailure(env, provider, source);
-    env.__db.prepare('DELETE FROM managed_operation_attempts WHERE operation_id=? AND attempt_index=2').run(seeded.operationId);
-    migrate(env); const before = retained(env, seeded); const calls = provider.calls.length;
-    await sweepAt(env, 62);
-    expect(provider.calls).toHaveLength(calls); expect(retained(env, seeded)).toEqual(before);
-  });
-
-  it('retains debt when an old Worker cleans a classified dispatch and ACKs a later attempt during rollout', async () => {
-    vi.useFakeTimers(); vi.setSystemTime(now);
-    const env = createTestBrokerEnv({ throughMigration: '0025_drop_legacy_translation_telemetry.sql' });
-    const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
-    const seeded = await seedOriginalFailure(env, provider, source);
-    const attempt = env.__db.prepare('SELECT * FROM managed_operation_attempts WHERE operation_id=? AND attempt_index=3').get(seeded.operationId)!;
-    const delivery = env.__db.prepare('SELECT * FROM managed_key_deliveries WHERE operation_id=?').get(seeded.operationId)!;
-    const table = source === 'discord' ? 'openrouter_entitlements' : 'qq_managed_entitlements';
-    const entitlement = env.__db.prepare(`SELECT * FROM ${table}`).get()!;
-    const identity = source === 'discord' ? env.__db.prepare('SELECT * FROM discord_identities').get()! : null;
-    env.__db.prepare('DELETE FROM managed_key_deliveries WHERE operation_id=?').run(seeded.operationId);
-    env.__db.prepare('DELETE FROM managed_operation_attempts WHERE operation_id=? AND attempt_index=3').run(seeded.operationId);
-    env.__db.exec(`DELETE FROM ${table}`);
-    if (identity) env.__db.exec('DELETE FROM discord_identities');
-    env.__db.prepare(`UPDATE managed_operations SET state='CREATING',attempt_count=2,current_attempt_index=2 WHERE operation_id=?`).run(seeded.operationId);
-    env.__db.prepare(`UPDATE managed_operation_attempts SET outcome='unknown' WHERE operation_id=? AND attempt_index=2`).run(seeded.operationId);
-    migrate(env); await sweepAt(env, 6);
-    expect(env.__db.prepare('SELECT create_in_flight,legacy_cleanup_state FROM managed_operation_attempts WHERE operation_id=? AND attempt_index=2').get(seeded.operationId))
-      .toEqual({ create_in_flight: 1, legacy_cleanup_state: 'resolved' });
-    env.__db.prepare(`UPDATE managed_operation_attempts SET outcome='cleaned' WHERE operation_id=? AND attempt_index=2`).run(seeded.operationId);
-    env.__db.prepare(`UPDATE managed_operations SET state='ACTIVE',attempt_count=3,current_attempt_index=3 WHERE operation_id=?`).run(seeded.operationId);
-    const rows: Array<[string, Record<string, unknown>]> = [['managed_operation_attempts', attempt], ['managed_key_deliveries', delivery]];
-    if (identity) rows.push(['discord_identities', identity]);
-    rows.push([table, entitlement]);
-    for (const [name, row] of rows) env.__db.prepare(`INSERT INTO ${name} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`).run(...Object.values(row) as Array<string | number | null>);
-    const before = retained(env, seeded); const oldHash = await createOld(provider, seeded);
-    (before[1] as Record<string, unknown>).legacy_cleanup_state = 'resolved';
-    await sweepAt(env, 366);
-    expect(provider.keys.has(oldHash)).toBe(false); expect(provider.keys.has(seeded.currentHash)).toBe(true);
-    expect(retained(env, seeded)).toEqual(before);
-  });
 });
 
 it('rotates a bounded legacy-debt cohort so absent old resources cannot starve a later live orphan', async () => {

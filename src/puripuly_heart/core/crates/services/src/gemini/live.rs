@@ -6,7 +6,6 @@ use puripuly_base::{Failure, FailureCategory};
 use puripuly_network::{Frame, HttpClients, Secret, SocketError, TransportError};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 use serde_json::Value;
 
 use crate::wire::{Line, PINGS};
@@ -31,7 +30,6 @@ const NO_QUOTA: &str = "you exceeded your current quota";
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(super) struct Message {
-    pub setup_complete: Option<IgnoredAny>,
     pub server_content: Option<Content>,
     pub go_away: Option<GoAway>,
     pub error: Option<Complaint>,

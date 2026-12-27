@@ -629,17 +629,10 @@ class _FlipState extends State<_Flip> with SingleTickerProviderStateMixin {
 }
 
 final class Roll {
-  const Roll(
-    this.serial,
-    this.direction, {
-    this.far = 1,
-    this.swapped,
-    this.whole = 0,
-  });
+  const Roll(this.serial, this.direction, {this.swapped, this.whole = 0});
 
   final int serial;
   final Offset direction;
-  final double far;
   final int? swapped;
   final int whole;
 }
@@ -958,16 +951,14 @@ class _LanguageSlotState extends State<_LanguageSlot>
           Opacity(
             opacity: 1 - leaving,
             child: Transform.translate(
-              offset: way * widget.roll.far * leaving,
+              offset: way * leaving,
               child: _word(old, hover: false),
             ),
           ),
         Opacity(
           opacity: entering,
           child: Transform.translate(
-            offset:
-                (old == null ? _shift : -way * widget.roll.far) *
-                (1 - entering),
+            offset: (old == null ? _shift : -way) * (1 - entering),
             child: Transform.scale(
               scale: _added
                   ? .9 + .1 * Curve$.back.transform(_part(start, _pop))
@@ -1045,14 +1036,12 @@ class SwapKey extends StatelessWidget {
     required this.width,
     required this.size,
     required this.onTap,
-    this.ink,
     this.down = false,
   });
 
   final double width;
   final double size;
   final VoidCallback? onTap;
-  final Color? ink;
   final bool down;
 
   @override
@@ -1070,9 +1059,9 @@ class SwapKey extends StatelessWidget {
           child: Center(
             child: AnimatedOpacity(
               duration: const Duration(milliseconds: 150),
-              opacity: hover ? 1 : (ink == null ? .6 : .5),
+              opacity: hover ? 1 : .6,
               child: InkFade(
-                color: hover ? tones.primary : ink ?? tones.label,
+                color: hover ? tones.primary : tones.label,
                 child: RotatedBox(
                   quarterTurns: down ? 1 : 0,
                   child: DrawnIcon(Drawn.arrow, size: size),

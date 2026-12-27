@@ -9,10 +9,6 @@ import {
 } from './network-identity';
 
 export const NETWORK_IDENTITY_WINDOW_CONFIG_PATHS = [
-  'trialChallenge',
-  'trialChallengeVerify',
-  'openrouterIssue',
-  'trialStatus',
   'qqAuthAssertIp',
   'pendingDiscordOAuthSessions',
   'managedOperationStatusIp',
