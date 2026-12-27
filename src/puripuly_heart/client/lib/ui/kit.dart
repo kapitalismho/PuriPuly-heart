@@ -558,7 +558,7 @@ class _WellPainter extends CustomPainter {
       old.color != color || old.shadow != shadow || old.radius != radius;
 }
 
-class Entry extends StatelessWidget {
+class Entry extends StatefulWidget {
   const Entry({
     super.key,
     required this.controller,
@@ -597,19 +597,10 @@ class Entry extends StatelessWidget {
   final Color? cursor;
 
   @override
-  Widget build(BuildContext context) => _EntryField(entry: this);
+  State<Entry> createState() => _EntryState();
 }
 
-class _EntryField extends StatefulWidget {
-  const _EntryField({required this.entry});
-
-  final Entry entry;
-
-  @override
-  State<_EntryField> createState() => _EntryFieldState();
-}
-
-class _EntryFieldState extends State<_EntryField>
+class _EntryState extends State<Entry>
     implements TextSelectionGestureDetectorBuilderDelegate {
   @override
   final editableTextKey = GlobalKey<EditableTextState>();
@@ -618,7 +609,7 @@ class _EntryFieldState extends State<_EntryField>
   final _scroll = ScrollController();
   final _undo = UndoHistoryController();
 
-  FocusNode get _focus => widget.entry.focusNode ?? (_own ??= FocusNode());
+  FocusNode get _focus => widget.focusNode ?? (_own ??= FocusNode());
 
   @override
   bool get forcePressEnabled => false;
@@ -636,7 +627,7 @@ class _EntryFieldState extends State<_EntryField>
 
   @override
   Widget build(BuildContext context) {
-    final entry = widget.entry;
+    final entry = widget;
     final tones = Tones.of(context);
     final base = DefaultTextStyle.of(context).style;
     final style = base.copyWith(
