@@ -735,7 +735,10 @@ mod tests {
     #[test]
     fn real_stopped_stdout_and_stderr_pipes_do_not_own_process_shutdown() {
         if let Ok(stream) = std::env::var("PURIPULY_LOG_PIPE_CHILD") {
-            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
             runtime.block_on(async {
                 let logger = OverlayLogger::open();
                 let payload = "x".repeat(MAX_LOG_RECORD_BYTES - 32);
