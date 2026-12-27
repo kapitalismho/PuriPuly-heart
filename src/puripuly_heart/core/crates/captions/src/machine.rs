@@ -294,13 +294,6 @@ impl Machine {
 
     pub fn status(&self) -> Status {
         let lifecycle = self.lifecycle();
-        let running = matches!(
-            lifecycle,
-            Lifecycle::Starting
-                | Lifecycle::Recovering
-                | Lifecycle::Connected
-                | Lifecycle::Stopping
-        );
         let current = match &self.phase {
             Phase::Running(run) => Some(run),
             _ => None,
@@ -317,8 +310,6 @@ impl Machine {
                 .filter(|run| run.target == Target::SteamVr)
                 .map(|run| run.compatibility),
             lifecycle,
-            running,
-            visible: shown.is_some(),
             cause: self.cause,
             failure: None,
             restarting: match self.phase {
@@ -329,7 +320,6 @@ impl Machine {
                 } => self.wanted,
                 _ => self.restarts > 0 && lifecycle == Lifecycle::Starting,
             },
-            recovering: (lifecycle == Lifecycle::Recovering).then_some(Cause::WindowRevealLost),
             fallback: self.fallback,
             locked: self.locked,
             draft: self.draft.clone(),

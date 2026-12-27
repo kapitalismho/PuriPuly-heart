@@ -236,8 +236,6 @@ impl Runner {
             } else {
                 captions::Lifecycle::Off
             },
-            running: on,
-            visible: on,
             effective: on.then_some(captions::Target::SteamVr),
             ..captions::Status::default()
         }

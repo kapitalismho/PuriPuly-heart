@@ -396,10 +396,10 @@ fn captions_status(status: &captions::Status) -> CaptionsStatus {
         lifecycle: lifecycle(status.lifecycle),
         failure: status.cause.map(|cause| cause.as_str().to_owned()),
         activation_pending: status.restarting,
-        running: status.running,
-        presented: status.effective.is_some() && status.visible,
+        running: status.running(),
+        presented: status.effective.is_some(),
         target: status.effective.map(overlay_target),
-        desktop_visible: status.effective == Some(captions::Target::Desktop) && status.visible,
+        desktop_visible: status.effective == Some(captions::Target::Desktop),
         locked: status.locked,
     }
 }

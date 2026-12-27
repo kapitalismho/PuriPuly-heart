@@ -277,12 +277,9 @@ pub struct Status {
     pub effective: Option<Target>,
     pub compatibility: Option<bool>,
     pub lifecycle: Lifecycle,
-    pub running: bool,
-    pub visible: bool,
     pub cause: Option<Cause>,
     pub failure: Option<Arc<Failure>>,
     pub restarting: bool,
-    pub recovering: Option<Cause>,
     pub fallback: Option<Cause>,
     pub locked: bool,
     pub draft: Option<Calibration>,
@@ -294,6 +291,14 @@ impl Status {
             self.lifecycle,
             Lifecycle::Starting | Lifecycle::Recovering | Lifecycle::Stopping
         )
+    }
+
+    pub fn running(&self) -> bool {
+        !matches!(self.lifecycle, Lifecycle::Off | Lifecycle::Failed)
+    }
+
+    pub fn recovering(&self) -> Option<Cause> {
+        (self.lifecycle == Lifecycle::Recovering).then_some(Cause::WindowRevealLost)
     }
 }
 
