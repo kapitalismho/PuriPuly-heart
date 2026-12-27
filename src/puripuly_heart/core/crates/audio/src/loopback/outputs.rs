@@ -8,7 +8,7 @@ use wasapi::{Device, DeviceEnumerator, Direction, Role, WasapiError};
 use super::machine::{Output, Outputs};
 use super::source::Backend;
 use super::stream::{Feed, Stream};
-use crate::devices::{self, Change, Flow, Watching};
+use crate::devices::{self, Watching};
 
 const SUFFIX: &str = " [Loopback]";
 
@@ -33,14 +33,8 @@ impl Windows {
     pub fn new(clock: Clock) -> Result<Self, WasapiError> {
         let changed = Arc::new(AtomicBool::new(false));
         let tell = changed.clone();
-        let watching = devices::watch(move |change| {
-            if !matches!(
-                change,
-                Change::Default {
-                    flow: Flow::Capture,
-                    ..
-                }
-            ) {
+        let watching = devices::watch(move |default| {
+            if default != Some(Direction::Capture) {
                 tell.store(true, Ordering::Relaxed);
             }
         })?;

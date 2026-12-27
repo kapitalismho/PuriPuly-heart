@@ -8,7 +8,7 @@ pub mod program;
 mod sounds;
 
 pub use converter::{Converter, Format, Loss};
-pub use devices::{DeviceId, Flow};
+pub use devices::DeviceId;
 pub use listener::Listener;
 pub use microphone::Microphone;
 pub use sounds::Sounds;
