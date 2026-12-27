@@ -398,14 +398,14 @@ impl<'a> Attached<'a> {
         let auth = self.authority.as_ref().unwrap();
         let input = self.input.as_mut().unwrap();
         let before = Instant::now();
-        if let Err(e) = auth.check() { self.authority = None; return Err(e); }
-        let digital = input.update(auth.controller)?;
+        let digital = input.update(auth.controller);
         let len = auth.controller as usize + 1;
         call!(self.system, GetDeviceToAbsoluteTrackingPose,
             vr::ETrackingUniverseOrigin_TrackingUniverseStanding, 0., self.poses.as_mut_ptr(), len as u32);
         let head = &self.poses[0];
         let ctrl = &self.poses[len - 1];
         if let Err(e) = auth.check() { self.authority = None; return Err(e); }
+        let digital = digital?;
         if before.elapsed() >= MAX_GAP { return Err(Fault::Wait("slow_frame".into())); }
         if !head.bDeviceIsConnected || !ctrl.bDeviceIsConnected {
             self.authority = None;
