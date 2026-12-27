@@ -321,13 +321,7 @@ impl Owner {
             }
             Effect::PieceGone(piece) => self.listeners.captions.piece_gone(piece),
             Effect::PiecesStopped => self.listeners.captions.pieces_stopped(),
-            Effect::Holding(segments) => {
-                let (own, peer) = segments
-                    .into_iter()
-                    .partition(|segment| segment.channel == Channel::Own);
-                self.listeners.talk.holding(own);
-                self.listeners.listen.holding(peer);
-            }
+            Effect::Holding(segments) => self.listeners.talk.holding(segments),
             Effect::EarlyUseful(Channel::Own, early) => self.listeners.talk.early_useful(early),
             Effect::EarlyUseful(Channel::Peer, early) => {
                 self.listeners.listen.early_useful(early);
