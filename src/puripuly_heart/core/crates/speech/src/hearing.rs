@@ -78,7 +78,6 @@ pub struct Hearing {
     numbers: Numbers,
     open: Option<SegmentId>,
     mute: Mute,
-    muted: bool,
     rest: Vec<f32>,
     rest_at: Position,
     rest_began: Time,
@@ -108,7 +107,6 @@ impl Hearing {
             numbers,
             open: None,
             mute,
-            muted: false,
             rest: Vec::with_capacity(BLOCK),
             rest_at: Position(0),
             rest_began: Time::ZERO,
@@ -126,14 +124,6 @@ impl Hearing {
 
     pub fn measured(&mut self) -> bool {
         std::mem::take(&mut self.scored) || self.passing.is_some()
-    }
-
-    pub fn open(&self) -> Option<SegmentId> {
-        self.open
-    }
-
-    pub fn muted(&self) -> bool {
-        self.muted
     }
 
     pub fn next_wake(&self) -> Option<Time> {
@@ -229,12 +219,12 @@ impl Hearing {
     fn score(&mut self, length: usize, out: Out) -> Result<(), Failure> {
         let heard = self.rest_heard;
         self.wait(heard, out);
-        self.muted = self.closes(heard);
+        let muted = self.closes(heard);
         let sound = self
             .rest
             .first_chunk_mut::<BLOCK>()
             .expect("a full block is waiting");
-        if self.muted {
+        if muted {
             sound.fill(0.0);
         }
         let likeness = self.silero.score(sound)?;
@@ -252,7 +242,7 @@ impl Hearing {
             }
             return Ok(());
         }
-        let samples = if self.muted && length == BLOCK {
+        let samples = if muted && length == BLOCK {
             SILENCE.clone()
         } else {
             Arc::from(&sound[..length])
@@ -271,7 +261,7 @@ impl Hearing {
             likeness,
             voiced: false,
         };
-        let (began, muted) = (self.rest_began, self.muted);
+        let began = self.rest_began;
         self.apply(
             heard,
             Event::Scored {

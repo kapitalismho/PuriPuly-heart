@@ -4,7 +4,7 @@ use std::time::Duration;
 use puripuly_audio::loopback::Captured;
 use puripuly_audio::microphone::{Microphone, Purpose};
 use puripuly_base::{Channel, Clock, Failure, FailureCategory};
-use puripuly_speech::{Cutting, Level, Mute, Presence, Settings, Setup, Timeline};
+use puripuly_speech::{Cutting, Level, Mute, Settings, Setup, Timeline};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 use tokio::time::sleep;
@@ -108,16 +108,15 @@ impl Meter {
                 }
             }
         }
-        let ended = match &ear.state().borrow().presence {
-            Presence::Ended(Some(failure)) => failure.clone(),
-            _ => Failure::new(
+        let failure = ear.failure().borrow().clone();
+        Arc::new(failure.unwrap_or_else(|| {
+            Failure::new(
                 "capture",
                 "level",
                 "no_audio_frames",
                 FailureCategory::Unavailable,
-            ),
-        };
-        Arc::new(ended)
+            )
+        }))
     }
 
     fn name(&self) -> &'static str {
