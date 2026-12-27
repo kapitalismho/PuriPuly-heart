@@ -505,19 +505,15 @@ impl Owner {
         let Some(opened) = self.held.take() else {
             unreachable!("an ear is made of the sound that was opened");
         };
-        let smart_turn = match settings.cutting {
-            Cutting::ForDelivery { smart_turn, .. } => {
-                lines::smart_turn(smart_turn);
-                smart_turn.then_some(opened.judges.smart_turn)
-            }
-            _ => None,
-        };
+        if let Cutting::ForDelivery { smart_turn, .. } = settings.cutting {
+            lines::smart_turn(smart_turn);
+        }
         let made = self.timeline.listen(speech::Setup {
             source: opened.source,
             settings,
             mute: self.mute,
             silero: opened.silero,
-            smart_turn,
+            smart_turn: Some(opened.judges.smart_turn),
         });
         let (ear, heard) = match made {
             Ok(made) => made,
