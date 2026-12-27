@@ -1,16 +1,11 @@
-use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::mem::size_of;
 
 use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS};
 use windows::Wdk::System::SystemServices::RtlGetVersion;
-use windows::Win32::Foundation::{ERROR_NO_MORE_FILES, FILETIME, HANDLE, UNICODE_STRING};
+use windows::Win32::Foundation::{FILETIME, HANDLE, UNICODE_STRING};
 use windows::Win32::Security::{EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-};
-use windows::Win32::System::ProcessStatus::K32EnumProcesses;
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
@@ -18,7 +13,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{HSTRING, Owned, PWSTR, Result};
 
-use super::Process;
+use super::names::snapshot;
+use super::{Instance, Process};
 
 const LEAST_BUILD: u32 = 20_348;
 const PROCESS_ID_INFORMATION: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(0x58);
@@ -50,58 +46,42 @@ pub fn processes() -> Result<Vec<Process>> {
     let me = user(unsafe { GetCurrentProcess() });
     let mut buffer = vec![0; LONGEST_PATH + 1];
     let mut processes = Vec::new();
-    each_process(|pid, parent| {
+    snapshot(|entry| {
+        let pid = entry.th32ProcessID;
         let path = native_path(pid, &mut buffer).map(|path| dos_path(path, &drives));
         let handle = open(pid);
         processes.push(Process {
             pid,
-            parent,
+            parent: entry.th32ParentProcessID,
             path,
-            own_user: handle.as_ref().is_some_and(|handle| {
-                user(**handle)
-                    .zip(me.as_ref())
-                    .is_some_and(|(theirs, mine)| theirs.same(mine))
-            }),
+            own_user: handle
+                .as_ref()
+                .is_some_and(|handle| owned_by(**handle, me.as_ref())),
             started: handle.and_then(|handle| started(*handle).ok()),
         });
     })?;
     Ok(processes)
 }
 
-pub fn everyone() -> Result<Vec<u32>> {
-    let mut pids = vec![0; 1024];
-    loop {
-        let size = size_of_val(pids.as_slice()) as u32;
-        let mut used = 0;
-        unsafe { K32EnumProcesses(pids.as_mut_ptr(), size, &mut used).ok()? };
-        if used < size {
-            pids.truncate(used as usize / size_of::<u32>());
-            return Ok(pids);
-        }
-        pids.resize(pids.len() * 2, 0);
+fn owned_by(process: HANDLE, me: Option<&User>) -> bool {
+    user(process)
+        .zip(me)
+        .is_some_and(|(theirs, mine)| theirs.same(mine))
+}
+
+pub fn own_program(pid: u32) -> Option<(Instance, String)> {
+    let handle = open(pid)?;
+    if !owned_by(*handle, user(unsafe { GetCurrentProcess() }).as_ref()) {
+        return None;
     }
-}
-
-pub fn running(program: &str) -> Result<BTreeSet<u32>> {
-    let mut buffer = vec![0; LONGEST_PATH + 1];
-    let mut runs = |pid: &u32| {
-        native_path(*pid, &mut buffer).is_some_and(|path| name(&path).eq_ignore_ascii_case(program))
-    };
-    Ok(everyone()?.into_iter().filter(|pid| runs(pid)).collect())
-}
-
-pub fn file_name(pid: u32) -> Option<String> {
+    let started = started(*handle).ok()?;
     let path = native_path(pid, &mut vec![0; LONGEST_PATH + 1])?;
-    Some(name(&path).to_owned())
-}
-
-fn name(path: &str) -> &str {
-    path.rsplit_once('\\').map_or(path, |(_, name)| name)
+    Some((Instance { pid, started }, dos_path(path, &drives())))
 }
 
 pub(super) fn listed(pid: u32) -> Result<bool> {
     let mut found = false;
-    each_process(|listed, _| found |= listed == pid)?;
+    snapshot(|entry| found |= entry.th32ProcessID == pid)?;
     Ok(found)
 }
 
@@ -109,23 +89,6 @@ pub(super) fn started(process: HANDLE) -> Result<u64> {
     let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
     unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) }?;
     Ok(u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
-}
-
-fn each_process(mut each: impl FnMut(u32, u32)) -> Result<()> {
-    let snapshot = unsafe { Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?) };
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    let mut found = unsafe { Process32FirstW(*snapshot, &mut entry) };
-    while found.is_ok() {
-        each(entry.th32ProcessID, entry.th32ParentProcessID);
-        found = unsafe { Process32NextW(*snapshot, &mut entry) };
-    }
-    match found {
-        Err(error) if error.code() != ERROR_NO_MORE_FILES.to_hresult() => Err(error),
-        _ => Ok(()),
-    }
 }
 
 fn open(pid: u32) -> Option<Owned<HANDLE>> {

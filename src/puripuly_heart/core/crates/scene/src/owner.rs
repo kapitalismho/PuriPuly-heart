@@ -14,7 +14,7 @@ use windows::core::Owned;
 
 use crate::crowd::CrowdTracker;
 use crate::files::{self, Candidate, candidates, seconds, select};
-use crate::game::{Found, Game, Scout};
+use crate::game::{Found, Game, games};
 use crate::line::{Line, screenshot};
 use crate::room::RoomTracker;
 use crate::status::{Crowd, Report, Sight, Status};
@@ -101,7 +101,7 @@ pub fn start(setup: Setup) -> io::Result<(SceneHandle, mpsc::UnboundedReceiver<R
             Reader {
                 orders: reader_orders,
                 directory: setup.directory,
-                scout: Scout::new(setup.program),
+                program: setup.program,
                 wanted: Wanted::default(),
                 games: None,
                 game: None,
@@ -168,7 +168,7 @@ struct Log {
 struct Reader {
     orders: Arc<Orders>,
     directory: PathBuf,
-    scout: Scout,
+    program: String,
     wanted: Wanted,
     games: Option<usize>,
     game: Option<Game>,
@@ -369,7 +369,7 @@ impl Reader {
     }
 
     fn look_for_game(&mut self) -> bool {
-        let games = match self.scout.look() {
+        let games = match games(&self.program, self.game.as_ref()) {
             Ok(games) => games,
             Err(error) => {
                 self.games = None;
@@ -436,7 +436,6 @@ impl Reader {
 
     fn game_gone(&mut self, gone: Gone) {
         self.games = None;
-        self.scout.forget();
         self.lose_room();
         let Gone::Unknown(error) = gone else {
             self.status

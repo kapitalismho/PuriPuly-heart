@@ -3,12 +3,15 @@ use std::collections::{HashMap, HashSet};
 use caseless::default_case_fold_str;
 use puripuly_settings::{DiscordChannel, ProcessTarget};
 
+#[path = "../../../../process_names.rs"]
+mod names;
 mod source;
 mod table;
 mod watch;
 
+pub use names::running;
 pub(crate) use source::ProgramSource;
-pub use table::{everyone, file_name, processes, running, supported, supported_on};
+pub use table::{own_program, processes, supported, supported_on};
 pub use watch::{Gone, Watch};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
