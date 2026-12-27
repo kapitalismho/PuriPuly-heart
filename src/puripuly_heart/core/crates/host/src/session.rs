@@ -87,6 +87,10 @@ impl Client {
         }
     }
 
+    pub fn number(&self) -> u64 {
+        self.shared.number.0
+    }
+
     pub fn id(&self) -> &str {
         &self.shared.id
     }
