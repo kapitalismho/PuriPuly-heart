@@ -28,7 +28,7 @@ impl<R: Runtime> Handler for Control<R> {
                 self.shared.measure_wanted(core);
                 self.shared.tell_who_watches(core);
             }),
-            HostEvent::FeedsChanged(_) => self.shared.change(|core| {
+            HostEvent::FeedsChanged => self.shared.change(|core| {
                 self.shared.measure_wanted(core);
                 self.shared.tell_who_watches(core);
             }),

@@ -248,7 +248,7 @@ async fn core() -> u8 {
             HostEvent::Command { client, command } => {
                 act(&state, &client, command.id, &command.name);
             }
-            HostEvent::Joined(_) | HostEvent::FeedsChanged(_) | HostEvent::Cancel { .. } => {}
+            HostEvent::Joined(_) | HostEvent::FeedsChanged | HostEvent::Cancel { .. } => {}
         }
         log.flush();
     }

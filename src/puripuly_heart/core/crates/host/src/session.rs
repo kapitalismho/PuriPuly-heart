@@ -294,7 +294,7 @@ async fn receive<R: AsyncRead + Unpin>(
             Ok(ClientMessage::Watch(watch)) => {
                 let feeds: BTreeSet<_> = watch.feeds.into_iter().collect();
                 client.look_again(|view| view.watch(feeds));
-                host.notify(HostEvent::FeedsChanged(client.clone()));
+                host.notify(HostEvent::FeedsChanged);
             }
             Ok(ClientMessage::Command(command)) => {
                 host.notify(HostEvent::Command {

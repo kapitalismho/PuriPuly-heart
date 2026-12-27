@@ -53,7 +53,7 @@ pub trait Handler: Send + Sync + 'static {
 pub enum HostEvent {
     Joined(Client),
     Left(Client),
-    FeedsChanged(Client),
+    FeedsChanged,
     Command {
         client: Client,
         command: CommandMessage,
