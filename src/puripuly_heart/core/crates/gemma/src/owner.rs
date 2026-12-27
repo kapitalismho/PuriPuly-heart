@@ -248,13 +248,15 @@ impl GemmaHandle {
 }
 
 struct Withdrawal<'a> {
-    requests: &'a UnboundedSender<Request>,
+    requests: Option<&'a UnboundedSender<Request>>,
     job: JobId,
 }
 
 impl Drop for Withdrawal<'_> {
     fn drop(&mut self) {
-        let _ = self.requests.send(Request::Withdraw(self.job));
+        if let Some(requests) = self.requests {
+            let _ = requests.send(Request::Withdraw(self.job));
+        }
     }
 }
 
@@ -286,10 +288,13 @@ impl Gemma {
             user,
             reply,
         }));
-        let _withdrawal = Withdrawal { requests, job: id };
-        answer
-            .await
-            .unwrap_or_else(|_| Err(Trouble::Released.failure()))
+        let mut withdrawal = Withdrawal {
+            requests: Some(requests),
+            job: id,
+        };
+        let result = answer.await.map_err(|_| Trouble::Released.failure())?;
+        withdrawal.requests = None;
+        result
     }
 }
 
