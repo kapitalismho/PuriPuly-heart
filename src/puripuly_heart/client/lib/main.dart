@@ -28,5 +28,4 @@ Future<void> main(List<String> arguments) async {
       : loadUiFonts());
   runApp(AppWindow(model: model));
   model.start();
-  await loadUiFonts();
 }

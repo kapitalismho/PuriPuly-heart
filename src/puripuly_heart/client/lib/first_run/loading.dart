@@ -74,7 +74,7 @@ class _LoadingCoverState extends State<LoadingCover>
                   rect: Film.startKey,
                   child: Rise(
                     by: 0,
-                    delay: const Duration(milliseconds: 1200),
+                    delay: const Duration(milliseconds: 1800),
                     child: Semantics(
                       label: _app.text('core.starting'),
                       child: Center(child: Ring(color: tones.onActive)),
