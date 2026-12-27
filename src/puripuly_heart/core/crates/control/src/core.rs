@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use puripuly_base::{Channel, Clock, Failure, FailureCategory, TurnId};
+use puripuly_base::{Channel, Failure, FailureCategory, TurnId};
 use puripuly_captions as captions;
 use puripuly_catalog::{Commit, Diagnostic, Event as Happened, EventLog, Outcome, Status};
 use puripuly_conversation::History;
@@ -184,7 +184,6 @@ pub(crate) struct Core<R> {
     pub dictating: Option<SessionId>,
     pub live: LiveSpeech,
     pub history: History,
-    pub times: BTreeMap<TurnId, String>,
     pub moved: BTreeMap<TurnId, Channel>,
     pub redraw: bool,
     pub events: EventLog,
@@ -205,7 +204,6 @@ pub(crate) struct Shared<R> {
     pub attended: bool,
     pub log: Log,
     pub extensions_directory: PathBuf,
-    pub clock: Clock,
     pub secrets: SecretStore,
     pub published: puripuly_host::State,
     pub failures: Failures,
@@ -647,7 +645,6 @@ impl<R: Runtime> Shared<R> {
             dictating: None,
             live: LiveSpeech::default(),
             history: History::default(),
-            times: BTreeMap::new(),
             moved: BTreeMap::new(),
             redraw: false,
             events: EventLog::new(&begin.instance),
@@ -667,7 +664,6 @@ impl<R: Runtime> Shared<R> {
             attended: begin.attended,
             log: begin.log,
             extensions_directory: begin.extensions_directory,
-            clock: Clock::default(),
             secrets: begin.secrets,
             published: begin.published,
             failures: begin.failures,

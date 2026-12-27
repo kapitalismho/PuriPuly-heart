@@ -98,14 +98,10 @@ impl<R: Runtime> Shared<R> {
         }
         core.live.show(turn, turn.origin == Origin::Direct);
         let before = core.history.entries().len();
-        if core.history.apply(self.clock.now(), turn) {
-            let newest = core.history.entries().back().map(|entry| entry.id);
-            let inserted = !core.times.contains_key(&turn.id) && newest != Some(turn.id);
-            core.redraw |= inserted;
-            core.times
-                .entry(turn.id)
-                .or_insert_with(crate::start::time_of_day);
-            core.redraw |= core.history.entries().len() < before;
+        if core.history.apply(turn, crate::start::time_of_day) {
+            let entries = core.history.entries();
+            let newest = entries.back().is_some_and(|entry| entry.id == turn.id);
+            core.redraw |= entries.len() < before || entries.len() > before && !newest;
             core.conversation_moved(turn.id, turn.channel);
         }
     }

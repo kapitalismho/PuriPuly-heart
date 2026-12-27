@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use puripuly_base::speech::LanguageRun;
-use puripuly_base::{Channel, Origin, TargetState, Text, Time, Turn, TurnId, TurnPhase};
+use puripuly_base::{Channel, Origin, TargetState, Text, Turn, TurnId, TurnPhase};
 
 const MOST: usize = 1_000;
 const SPARE: usize = 500;
@@ -12,7 +12,7 @@ pub struct Entry {
     pub id: TurnId,
     pub channel: Channel,
     pub origin: Origin,
-    pub at: Time,
+    pub time: Arc<str>,
     pub active: bool,
     pub source: Text,
     pub heard: Arc<[LanguageRun]>,
@@ -31,7 +31,7 @@ impl History {
         &self.entries
     }
 
-    pub fn apply(&mut self, now: Time, turn: &Turn) -> bool {
+    pub fn apply(&mut self, turn: &Turn, now: impl FnOnce() -> String) -> bool {
         let waits = match turn.origin {
             Origin::Direct => turn.phase != TurnPhase::Complete,
             Origin::Spoken if turn.channel == Channel::Own => false,
@@ -44,8 +44,8 @@ impl History {
             return false;
         }
         let known = self.entries.iter().rposition(|entry| entry.id == turn.id);
-        let at = known.map_or(now, |index| self.entries[index].at);
-        let entry = entry(at, turn);
+        let time = known.map_or_else(|| now().into(), |index| self.entries[index].time.clone());
+        let entry = entry(time, turn);
         match known {
             Some(index) if self.entries[index] == entry => return false,
             Some(index) => self.entries[index] = entry,
@@ -69,7 +69,7 @@ impl History {
     }
 }
 
-fn entry(at: Time, turn: &Turn) -> Entry {
+fn entry(time: Arc<str>, turn: &Turn) -> Entry {
     let translations: Vec<Text> = turn
         .targets
         .iter()
@@ -90,7 +90,7 @@ fn entry(at: Time, turn: &Turn) -> Entry {
         id: turn.id,
         channel: turn.channel,
         origin: turn.origin,
-        at,
+        time,
         active: !turn.typed() && !turn.settled(),
         source: turn.source.clone(),
         heard: turn.heard.clone(),

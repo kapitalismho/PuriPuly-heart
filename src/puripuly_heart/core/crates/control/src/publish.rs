@@ -216,20 +216,11 @@ impl<R: Runtime> Shared<R> {
     fn publish_conversation(&self, core: &mut Core<R>) {
         let moved = std::mem::take(&mut core.moved);
         if std::mem::take(&mut core.redraw) {
-            if core.times.len() != core.history.entries().len() {
-                let kept: std::collections::HashSet<_> = core
-                    .history
-                    .entries()
-                    .iter()
-                    .map(|entry| entry.id)
-                    .collect();
-                core.times.retain(|turn, _| kept.contains(turn));
-            }
             let entries: Vec<_> = core
                 .history
                 .entries()
                 .iter()
-                .map(|entry| Arc::new(self.conversation(core, entry)))
+                .map(|entry| Arc::new(self.conversation(entry)))
                 .collect();
             self.published.replace(entries);
             return;
@@ -243,22 +234,17 @@ impl<R: Runtime> Shared<R> {
                 .find(|entry| entry.id == turn)
             {
                 Some(entry) => {
-                    self.published.put(self.conversation(core, entry));
+                    self.published.put(self.conversation(entry));
                 }
                 None => {
                     let id = puripuly_view::conversation_id(channel, turn);
                     self.published.remove::<ConversationEntry>(&id);
-                    core.times.remove(&turn);
                 }
             }
         }
     }
 
-    fn conversation(
-        &self,
-        core: &Core<R>,
-        entry: &puripuly_conversation::Entry,
-    ) -> ConversationEntry {
+    fn conversation(&self, entry: &puripuly_conversation::Entry) -> ConversationEntry {
         puripuly_view::conversation_entry(puripuly_view::Entry {
             id: entry.id,
             channel: entry.channel,
@@ -267,7 +253,7 @@ impl<R: Runtime> Shared<R> {
                 base::Origin::Copied => Origin::Clipboard,
                 base::Origin::Spoken | base::Origin::Direct => Origin::Microphone,
             },
-            time: core.times.get(&entry.id).map_or("", String::as_str),
+            time: &entry.time,
             active: entry.active,
             source: self.passage(&entry.source, &entry.heard, entry.readable),
             translations: entry
