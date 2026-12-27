@@ -181,7 +181,9 @@ class Dart:
         name = _reference(schema)
         if name is not None:
             target = self.definitions.all[name]
-            return f"{value}.value" if "enum" in target else f"{value}.toJson()"
+            if "enum" in target:
+                return f"{value}.value"
+            return f"{value}.toJson()" if "properties" in target or "oneOf" in target else value
         if "enum" in schema:
             return f"{value}.value"
         if schema.get("type") == "array" and _reference(schema["items"]) is not None:
@@ -309,7 +311,7 @@ class Dart:
                 "",
             ]
         for name, schema in self.definitions.all.items():
-            if name in self.skipped:
+            if name in self.skipped or name not in self.sent | self.received:
                 continue
             if "oneOf" in schema:
                 self._sealed(name, schema)
@@ -379,6 +381,8 @@ def rust_schemas() -> tuple[str, str]:
 def outputs(client_schema: str, renderer_schema: str) -> dict[Path, str]:
     client, renderer = json.loads(client_schema), json.loads(renderer_schema)
     definitions = Definitions(client)
+    for named in ("SettingsValues", "SettingsChanges"):
+        definitions.all[named] = {"type": "object"}
     version = client["x-protocol"]
     client_dart = Dart(
         definitions,
