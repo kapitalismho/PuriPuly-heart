@@ -696,8 +696,12 @@ async fn a_newer_question_replaces_the_older_one() {
 
 async fn questions_end_with_voice_control() {
     let world = World::custom().await;
-    let ask = || world.voice.interpret(UNCLEAR.to_owned());
-    let (before, (), after) = tokio::join!(ask(), world.voice.close(), ask());
+    let (before, (), after) = tokio::join!(
+        biased;
+        world.voice.interpret(UNCLEAR.to_owned()),
+        world.voice.close(),
+        world.voice.interpret(SPOKEN.to_owned()),
+    );
     for decision in [before, after] {
         let stopping = Verdict::Unavailable("host_stopping".into());
         assert_eq!(decision.verdict, stopping);

@@ -14,7 +14,7 @@ use puripuly_settings::Settings;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
-use tokio::task::{AbortHandle, spawn_blocking};
+use tokio::task::{AbortHandle, JoinHandle, spawn_blocking};
 use tokio::time::sleep_until;
 use uuid::Uuid;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -203,6 +203,20 @@ impl Drop for Listening {
     }
 }
 
+struct Asked {
+    answer: oneshot::Sender<Decision>,
+    work: JoinHandle<Decision>,
+}
+
+async fn interpreted(asked: &mut Option<Asked>) -> Decision {
+    match asked {
+        Some(asked) => (&mut asked.work)
+            .await
+            .unwrap_or_else(|_| undecided(Verdict::Unavailable("classifier_failed".into()))),
+        None => std::future::pending().await,
+    }
+}
+
 struct Owner {
     machine: Machine,
     clock: Clock,
@@ -221,7 +235,7 @@ struct Owner {
     recording: Option<UnboundedReceiver<Piece>>,
     recognizing: Option<AbortHandle>,
     deciding: Option<AbortHandle>,
-    asked: Option<oneshot::Sender<Verdict>>,
+    asked: Option<Asked>,
     waiting: Vec<oneshot::Sender<Status>>,
     prepared: bool,
     tell: UnboundedSender<Told>,
@@ -261,6 +275,9 @@ impl Owner {
                         closing.push(answer);
                         self.close();
                     }
+                    Some(Request::Interpret(_, answer)) if !closing.is_empty() => {
+                        let _ = answer.send(undecided(stopping()));
+                    }
                     Some(request) => self.requested(request),
                     None => {
                         open = false;
@@ -273,6 +290,10 @@ impl Owner {
                 },
                 news = next_news(&mut self.child) => self.program_news(news),
                 Some(told) = told.recv() => self.told(told),
+                decision = interpreted(&mut self.asked) => {
+                    let asked = self.asked.take().expect("a question just finished");
+                    let _ = asked.answer.send(decision);
+                }
                 () = alarm => self.handle(Event::Tick),
             }
         }
@@ -321,22 +342,15 @@ impl Owner {
             return;
         }
         self.answer_asked(Verdict::Cancelled("superseded".into()));
-        let (asked, ended) = oneshot::channel();
-        self.asked = Some(asked);
         let decider = self.decider.clone();
-        tokio::spawn(async move {
-            let decision = tokio::select! {
-                biased;
-                verdict = ended => undecided(verdict.unwrap_or_else(|_| stopping())),
-                decision = decider.decide(transcript.into(), &|_| {}) => decision,
-            };
-            let _ = answer.send(decision);
-        });
+        let work = tokio::spawn(async move { decider.decide(transcript.into(), &|_| {}).await });
+        self.asked = Some(Asked { answer, work });
     }
 
     fn answer_asked(&mut self, verdict: Verdict) {
         if let Some(asked) = self.asked.take() {
-            let _ = asked.send(verdict);
+            asked.work.abort();
+            let _ = asked.answer.send(undecided(verdict));
         }
     }
 
