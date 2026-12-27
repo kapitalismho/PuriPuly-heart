@@ -8,13 +8,12 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep_until;
 
 use super::audience::{Audience, Hold};
-use super::choice::{Choice, Way};
-use super::listing::{Found, Listing};
-use super::opener::{Attempt, Call, Effect, Ending, Event, Opener, STALLED, Stage};
+use super::choice::Choice;
+use super::listing::Listing;
+use super::opener::{Call, Effect, Ending, Event, Opener, STALLED, Stage, State};
 use super::report;
 use super::stream::{Caller, News, Reading};
 use super::system::Microphones;
-use crate::Format;
 use crate::listener::{Listener, Outlet, WAITING_PIECES, outlet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,18 +28,6 @@ pub struct Setup {
     pub choice: Choice,
     pub clock: Clock,
     pub microphones: Arc<dyn Microphones>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct State {
-    pub stage: Stage,
-    pub device: Option<Found>,
-    pub way: Option<Way>,
-    pub format: Option<Format>,
-    pub fallback: bool,
-    pub only_zeros: bool,
-    pub attempts: Vec<Attempt>,
-    pub failure: Option<Arc<Failure>>,
 }
 
 type Opened = oneshot::Sender<Result<(), Arc<Failure>>>;
@@ -428,33 +415,24 @@ impl Owner {
     }
 
     fn publish(&mut self, failure: Option<Arc<Failure>>) {
-        let status = self.opener.status();
+        let mut state = self.opener.status();
+        let stage = state.stage;
         let before = self.state.borrow().clone();
-        if status.stage == Stage::Open && before.stage != Stage::Open {
-            report::opened(&self.choice, &status);
+        if stage == Stage::Open && before.stage != Stage::Open {
+            report::opened(&self.choice, &state);
         }
-        if status.stage == Stage::Lost && before.stage == Stage::Open {
+        if stage == Stage::Lost && before.stage == Stage::Open {
             report::lost(&before, self.ending.take());
         }
         let failure = failure.or(before
             .failure
             .clone()
-            .filter(|_| matches!(status.stage, Stage::Failed | Stage::Off)));
-        let state = State {
-            stage: status.stage,
-            device: status.device,
-            way: status.way,
-            format: status.format,
-            fallback: status.fallback,
-            only_zeros: status.only_zeros,
-            attempts: status.attempts,
-            failure: failure.clone(),
-        };
-        let changed = state != before;
-        if changed {
+            .filter(|_| matches!(stage, Stage::Failed | Stage::Off)));
+        state.failure.clone_from(&failure);
+        if state != before {
             self.state.send_replace(state);
         }
-        if status.stage == Stage::Failed && before.stage != Stage::Failed {
+        if stage == Stage::Failed && before.stage != Stage::Failed {
             if let Some(failure) = &failure {
                 log::warn!(
                     "{failure} {}",
