@@ -12,8 +12,8 @@ use puripuly_settings::{OscMode, OverlayTarget, Settings, SttProvider};
 use puripuly_translation::extension::Extensions;
 use puripuly_view::{
     CaptionsLifecycle, CaptionsStatus, DashboardStatus, ExtensionsStatus, ListenStatus, ManagedKey,
-    ModelState, ModelStatus, NoticeStatus, Origin, OscAvailability, OscStatus, Passage, Starting,
-    TalkPhase, TalkStatus, TranslationStatus, VoiceStatus,
+    ModelState, ModelStatus, NoticeStatus, Origin, OscAvailability, OscStatus, Passage, TalkPhase,
+    TalkStatus, TranslationStatus, VoiceStatus,
 };
 use puripuly_vrchat as vrchat;
 
@@ -118,11 +118,6 @@ impl<R: Runtime> Shared<R> {
         ));
         let captions = captions_status(&core.captions);
         let dashboard = DashboardStatus {
-            starting: Starting {
-                talk: core.starts(Channel::Own),
-                listen: core.starts(Channel::Peer),
-                translation: core.schedule.starting(Resource::Translation),
-            },
             talk: core.talk(),
             listen: core.listen(),
             translation: core.translation(),
@@ -289,6 +284,7 @@ impl<R: Runtime> Core<R> {
         TalkStatus {
             wanted: state.wanted,
             active: state.phase == Phase::On,
+            starting: self.starts(Channel::Own),
             tried: self.sound.tried_talk,
             failure: state.trouble.as_ref().map(|trouble| trouble.code()),
             phase: match state.phase {
@@ -328,7 +324,6 @@ impl<R: Runtime> Core<R> {
         TranslationStatus {
             on: self.translating,
             starting: self.schedule.starting(Resource::Translation),
-            needs_key: !ready,
             ready,
         }
     }
