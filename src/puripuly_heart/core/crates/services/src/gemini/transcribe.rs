@@ -188,7 +188,6 @@ pub(super) struct Stream {
     setup: Option<Value>,
     stage: Stage,
     outbox: Outbox,
-    writing: usize,
     skipped: Option<Position>,
     unended: bool,
     spoken: Spoken,
@@ -240,7 +239,6 @@ impl Stream {
                 until: now.after(live::OPENS_WITHIN.as_millis() as u64),
             },
             outbox: Outbox::default(),
-            writing: 0,
             skipped: None,
             unended: false,
             spoken: Spoken::default(),
@@ -266,7 +264,7 @@ impl Stream {
                 } else {
                     self.skipped = None;
                     let sound = live::sound([&*block.samples]);
-                    self.say(sound, Some(mark), effects);
+                    self.outbox.say(sound, Some(mark), effects);
                     self.unended = true;
                     self.spoken.sound(now, up_to, block.voiced);
                 }
@@ -292,13 +290,8 @@ impl Stream {
         }
     }
 
-    fn say(&mut self, frame: Frame, mark: Option<Mark>, effects: &mut Vec<Effect>) {
-        self.writing += 1;
-        self.outbox.say(frame, mark, effects);
-    }
-
     fn report_skipped(&mut self, effects: &mut Vec<Effect>) {
-        if self.writing == 0
+        if self.outbox.unsaid() == 0
             && let Some(up_to) = self.skipped.take()
         {
             effects.push(Effect::News(News::Sent {
@@ -316,7 +309,7 @@ impl Stream {
         let ended = std::mem::take(&mut self.unended);
         if ended {
             self.spoken.end();
-            self.say(live::end_of_stream(), None, effects);
+            self.outbox.say(live::end_of_stream(), None, effects);
         }
         ended
     }
@@ -376,13 +369,12 @@ impl Stream {
             WireEvent::Opened => {
                 if let Some(setup) = self.setup.take() {
                     let setup = Frame::Text(setup.to_string());
-                    self.say(setup, None, effects);
+                    self.outbox.say(setup, None, effects);
                 }
             }
             WireEvent::Said if self.stage == Stage::Leaving => {}
             WireEvent::Said => {
                 self.outbox.said(effects);
-                self.writing -= 1;
                 self.report_skipped(effects);
             }
             WireEvent::Heard(frame) => self.heard(now, &frame, effects),
