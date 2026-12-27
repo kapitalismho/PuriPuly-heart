@@ -1,22 +1,25 @@
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR,
-    ERROR_PATH_NOT_FOUND, HANDLE, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
-    WIN32_ERROR,
+    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_MORE_FILES,
+    ERROR_NOTIFY_ENUM_DIR, ERROR_PATH_NOT_FOUND, HANDLE, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0,
+    WAIT_TIMEOUT, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ACTION, FILE_ACTION_ADDED, FILE_ACTION_RENAMED_NEW_NAME,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_ID_EXTD_DIR_INFO, FILE_LIST_DIRECTORY,
     FILE_NOTIFY_CHANGE_CREATION, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
     FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadDirectoryChangesW,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FileIdExtdDirectoryInfo, GetFileInformationByHandleEx, OPEN_EXISTING, ReadDirectoryChangesW,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{
@@ -257,6 +260,63 @@ impl Drop for Folder {
                     true,
                 );
             }
+        }
+    }
+}
+
+pub(crate) fn entries(
+    folder: &Path,
+    buffer: &mut [u64],
+    mut visit: impl FnMut(&FILE_ID_EXTD_DIR_INFO, &[u16], FileId),
+) -> io::Result<()> {
+    let directory = File::options()
+        .access_mode(FILE_LIST_DIRECTORY.0 | FILE_READ_ATTRIBUTES.0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(folder)?;
+    let volume = FileId::of(&directory)?.volume;
+    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+    loop {
+        let read = unsafe {
+            GetFileInformationByHandleEx(
+                HANDLE(directory.as_raw_handle()),
+                FileIdExtdDirectoryInfo,
+                buffer.as_mut_ptr().cast(),
+                size_of_val(buffer) as u32,
+            )
+        };
+        if let Err(error) = read {
+            return if error.code() == ERROR_NO_MORE_FILES.to_hresult() {
+                Ok(())
+            } else {
+                Err(error.into())
+            };
+        }
+        let mut rows = unsafe {
+            std::slice::from_raw_parts(buffer.as_ptr().cast::<u16>(), size_of_val(buffer) / 2)
+        };
+        loop {
+            if size_of_val(rows) < size_of::<FILE_ID_EXTD_DIR_INFO>() {
+                return Err(invalid());
+            }
+            let row = unsafe {
+                rows.as_ptr()
+                    .cast::<FILE_ID_EXTD_DIR_INFO>()
+                    .read_unaligned()
+            };
+            let start = std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, FileName) / 2;
+            let name = rows
+                .get(start..start + row.FileNameLength as usize / 2)
+                .ok_or_else(invalid)?;
+            let file = u128::from_le_bytes(row.FileId.Identifier);
+            visit(&row, name, FileId { volume, file });
+            if row.NextEntryOffset == 0 {
+                break;
+            }
+            let next = row.NextEntryOffset as usize / 2;
+            if next < start + name.len() {
+                return Err(invalid());
+            }
+            rows = rows.get(next..).ok_or_else(invalid)?;
         }
     }
 }

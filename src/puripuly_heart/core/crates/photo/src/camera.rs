@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
-use std::fs::DirEntry;
 use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -12,11 +11,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use puripuly_base::Clock;
 use regex::Regex;
 use uuid::Uuid;
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
 use crate::file::{FileId, Found, look};
-use crate::folder::{Change, Folder, Waker};
+use crate::folder::{Change, Folder, Waker, entries};
 use crate::machine::{Capture, OFFERED_FOR};
 
 const LOOKS_AGAIN_AFTER: Duration = Duration::from_millis(50);
@@ -48,8 +48,8 @@ struct Camera {
 
 #[derive(Clone, Copy)]
 struct Seen {
-    id: Option<FileId>,
-    before: bool,
+    id: FileId,
+    during_start: bool,
 }
 
 pub(crate) fn pictures() -> PathBuf {
@@ -118,13 +118,25 @@ impl Drop for Watcher {
 
 impl Camera {
     fn remember(&mut self) {
-        for (path, past) in listed_below(&self.root) {
-            let found = (!past).then(|| look(&path));
-            if let Ok(found) = found.transpose() {
-                let id = found.map(|found| found.id);
-                self.seen.insert(name(&path), Seen { id, before: true });
+        pictures_below(&self.root, self.began, |path, seen| {
+            let mut key = path.into_os_string();
+            key.make_ascii_lowercase();
+            self.seen.insert(key, seen);
+        });
+    }
+
+    fn rescan(&self, folder: &Path, found: &mut HashMap<PathBuf, Found>) {
+        pictures_below(folder, self.began, |path, seen| {
+            if let Some(known) = self.seen.get(&name(&path))
+                && known.id == seen.id
+                && !known.during_start
+            {
+                return;
             }
-        }
+            if let Ok(photo) = look(&path) {
+                found.insert(path, photo);
+            }
+        });
     }
 
     fn run(
@@ -157,24 +169,28 @@ impl Camera {
         let mut created = HashSet::new();
         let mut rescanned = false;
         for change in changes {
+            let added = matches!(change, Change::Created(_));
             match change {
                 Change::Everything => {
                     rescanned = true;
-                    found.extend(pictures_below(&self.root));
+                    self.rescan(&self.root, &mut found);
                 }
                 Change::Created(path) if self.root.starts_with(&path) => {
                     created.insert(path);
-                    found.extend(pictures_below(&self.root));
+                    self.rescan(&self.root, &mut found);
                 }
                 Change::Created(path) | Change::Changed(path)
                     if is_picture(&path) && path.starts_with(&self.root) =>
                 {
                     if let Ok(seen) = look(&path) {
+                        if added {
+                            created.insert(path.clone());
+                        }
                         found.insert(path, seen);
                     }
                 }
                 Change::Created(path) if path.starts_with(&self.root) => {
-                    found.extend(pictures_below(&path));
+                    self.rescan(&path, &mut found);
                     created.insert(path);
                 }
                 Change::Created(_) | Change::Changed(_) => {}
@@ -197,38 +213,31 @@ impl Camera {
             found.is_file && {
                 let made_again = path.ancestors().any(|above| created.contains(above))
                     || rescanned && found.created >= self.began;
-                self.is_new(path, found, made_again)
+                self.is_new(path, found.id, made_again)
             }
         });
-        let fresh: Vec<_> = fresh.collect();
-        let (path, found) = fresh
-            .into_iter()
-            .max_by(|(path, one), (other_path, other)| {
-                (one.created, one.modified, path).cmp(&(other.created, other.modified, other_path))
-            })?;
+        let (path, found) = fresh.max_by(|(path, one), (other_path, other)| {
+            (one.created, one.modified, path).cmp(&(other.created, other.modified, other_path))
+        })?;
         Some(self.capture(path, &found))
     }
 
-    fn is_new(&mut self, path: &Path, found: &Found, made_again: bool) -> bool {
-        let now = Seen {
-            id: Some(found.id),
-            before: false,
-        };
-        let known = self.seen.insert(name(path), now);
-        match known {
-            Some(known)
-                if known
-                    .id
-                    .map_or(found.created < self.began, |id| id == found.id) =>
-            {
-                let again = known.before && made_again;
-                if known.before && !again {
-                    self.seen.insert(name(path), known);
-                }
-                again
-            }
-            _ => true,
+    fn is_new(&mut self, path: &Path, id: FileId, made_again: bool) -> bool {
+        let key = name(path);
+        if let Some(known) = self.seen.get(&key)
+            && known.id == id
+            && !(known.during_start && made_again)
+        {
+            return false;
         }
+        self.seen.insert(
+            key,
+            Seen {
+                id,
+                during_start: false,
+            },
+        );
+        true
     }
 
     fn capture(&self, path: PathBuf, found: &Found) -> Capture {
@@ -277,36 +286,68 @@ fn is_picture(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case(OsStr::new("png")))
 }
 
-fn is_past(entry: &DirEntry) -> bool {
-    let created = entry.metadata().and_then(|about| about.created());
-    created.is_ok_and(|created| {
-        created
-            .elapsed()
-            .is_ok_and(|age| age >= Duration::from_millis(OFFERED_FOR))
-    })
-}
-
-fn pictures_below(folder: &Path) -> Vec<(PathBuf, Found)> {
-    let recent = listed_below(folder).into_iter().filter(|(_, past)| !past);
-    recent
-        .filter_map(|(path, _)| look(&path).ok().map(|found| (path, found)))
-        .collect()
-}
-
-fn listed_below(folder: &Path) -> Vec<(PathBuf, bool)> {
-    let mut listed = Vec::new();
-    let mut folders = vec![folder.to_path_buf()];
+fn pictures_below(root: &Path, began: SystemTime, mut picture: impl FnMut(PathBuf, Seen)) {
+    const NAME_SURROGATE: u32 = 0x2000_0000;
+    const EPOCH_100NS: i64 = 116_444_736_000_000_000;
+    let ticks = EPOCH_100NS
+        + (began
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+            / 100) as i64;
+    let inspect = |path: &Path| {
+        let found = look(path).ok()?;
+        Some(Seen {
+            id: found.id,
+            during_start: found.created >= began,
+        })
+    };
+    let mut buffer = vec![0_u64; 8192];
+    let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
+        let pending = folders.len();
+        let indexed = entries(&folder, &mut buffer, |row, filename, id| {
+            let filename = OsString::from_wide(filename);
+            if filename == "." || filename == ".." {
+                return;
+            }
+            let path = folder.join(filename);
+            let link = row.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+                && row.ReparsePointTag & NAME_SURROGATE != 0;
+            if row.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+                if !link {
+                    folders.push(path);
+                }
+            } else if is_picture(&path) {
+                let seen = if link || id.file == 0 {
+                    let Some(seen) = inspect(&path) else { return };
+                    seen
+                } else {
+                    Seen {
+                        id,
+                        during_start: row.CreationTime >= ticks,
+                    }
+                };
+                picture(path, seen);
+            }
+        });
+        if indexed.is_ok() {
+            continue;
+        }
+        folders.truncate(pending);
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let path = entry.path();
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => folders.push(path),
-                Ok(_) if is_picture(&path) => listed.push((path, is_past(&entry))),
+                Ok(_) if is_picture(&path) => {
+                    if let Some(seen) = inspect(&path) {
+                        picture(path, seen);
+                    }
+                }
                 _ => {}
             }
         }
     }
-    listed
 }
 
 #[cfg(test)]
@@ -315,6 +356,37 @@ mod tests {
     use std::os::windows::fs::FileTimesExt;
 
     use super::*;
+
+    #[test]
+    fn directory_batches_preserve_file_identity_across_subfolders() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = resolved(folder.path());
+        let child = root.join("sub");
+        std::fs::create_dir(&child).unwrap();
+        let original = child.join("first.PNG");
+        File::create(&original).unwrap();
+        for i in 0..700 {
+            std::fs::hard_link(&original, root.join(format!("VRChat_photo_{i:04}.png"))).unwrap();
+        }
+        let mut camera = Camera {
+            root,
+            began: SystemTime::now(),
+            seen: HashMap::new(),
+            named: Vec::new(),
+            clock: Clock::default(),
+        };
+        camera.remember();
+        let first = look(&original).unwrap();
+        assert_eq!(camera.seen.len(), 701);
+        assert!(camera.seen.values().all(|seen| seen.id == first.id));
+        assert!(camera.newest(vec![Change::Everything]).is_none());
+        std::fs::remove_file(&original).unwrap();
+        File::create(&original).unwrap();
+        let replacement = camera.newest(vec![Change::Everything]).unwrap();
+        assert_eq!(replacement.id, look(&original).unwrap().id);
+        assert_ne!(replacement.id, first.id);
+        assert!(camera.newest(vec![Change::Everything]).is_none());
+    }
 
     #[test]
     fn an_old_photo_is_new_only_when_another_took_its_place() {
@@ -334,12 +406,20 @@ mod tests {
         };
         make(camera.began - Duration::from_millis(2 * OFFERED_FOR));
         camera.remember();
-        assert!(camera.seen.values().all(|seen| seen.id.is_none()));
-        for change in [Change::Changed, Change::Created] {
-            assert!(camera.newest(vec![change(path.clone())]).is_none());
+        let old = File::options().write(true).open(&path).unwrap();
+        old.set_times(FileTimes::new().set_created(camera.began))
+            .unwrap();
+        for change in [Change::Changed(path.clone()), Change::Everything] {
+            assert!(camera.newest(vec![change]).is_none());
         }
+        drop(old);
         std::fs::remove_file(&path).unwrap();
         make(camera.began);
-        assert!(camera.newest(vec![Change::Created(path)]).is_some());
+        assert!(camera.newest(vec![Change::Created(path.clone())]).is_some());
+        assert!(camera.newest(vec![Change::Changed(path.clone())]).is_none());
+
+        camera.remember();
+        assert!(camera.newest(vec![Change::Created(path.clone())]).is_some());
+        assert!(camera.newest(vec![Change::Created(path)]).is_none());
     }
 }
