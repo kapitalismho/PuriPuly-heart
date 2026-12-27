@@ -930,9 +930,7 @@ final class AppModel {
   }
 
   void _openLetter() {
-    if ((core.launch.value?.founderLetter ?? false) &&
-        !_letterShown &&
-        !shut) {
+    if ((core.launch.value?.founderLetter ?? false) && !_letterShown && !shut) {
       _letterShown = true;
       nav.open(LetterCover());
     }
