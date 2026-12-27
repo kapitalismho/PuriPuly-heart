@@ -164,7 +164,7 @@ jobs:
               hardware_hash_literal = sql_literal(hardware_hash)
               target_installations = f"""
             SELECT DISTINCT e.installation_id
-              FROM entitlements e
+              FROM managed_entitlements e
               JOIN installations i ON i.installation_id = e.installation_id
              WHERE e.budget_usd IS NOT NULL
                AND e.revoked = 0
@@ -178,27 +178,8 @@ jobs:
                  )
                )"""
 
-          columns = (
-              'source, subject_ref, installation_id, status, revoked, budget_usd, managed_credential_ref, '
-              'issued_at, expires_at, hardware_hash, hardware_hash_salt_version'
-          )
           sql = f"""
-          WITH entitlements AS (
-            SELECT {columns} FROM changed_old_entitlements
-            UNION ALL
-            SELECT {columns} FROM managed_entitlements kept
-             WHERE entitlement_id NOT IN (SELECT entitlement_id FROM deleted_old_entitlements)
-               AND NOT EXISTS (
-                 SELECT 1 FROM changed_old_entitlements changed
-                  WHERE (changed.source = kept.source AND changed.subject_ref = kept.subject_ref)
-                     OR (
-                       changed.installation_id = kept.installation_id
-                       AND changed.budget_usd IS NOT NULL
-                       AND kept.budget_usd IS NOT NULL
-                     )
-               )
-          ),
-          target_installations AS (
+          WITH target_installations AS (
           {target_installations}
           )
           SELECT i.installation_id,
@@ -218,7 +199,7 @@ jobs:
                  i.last_seen_at
             FROM target_installations t
             JOIN installations i ON i.installation_id = t.installation_id
-            LEFT JOIN entitlements e ON e.installation_id = t.installation_id
+            LEFT JOIN managed_entitlements e ON e.installation_id = t.installation_id
            ORDER BY i.created_at ASC;
           """
           Path(".maintenance-inspect.sql").write_text(sql.strip() + "\n", encoding="utf-8")
@@ -233,10 +214,6 @@ jobs:
         shell: bash
         working-directory: services/broker
         run: |
-          node --input-type=module -e "
-            import { ADOPTION } from './src/old-entitlements.ts';
-            console.log(ADOPTION.join(';') + ';');
-          " > .maintenance-adopt-old-entitlements.sql
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -283,9 +260,8 @@ jobs:
               delete_oauth_sessions = (
                   f"DELETE FROM discord_oauth_sessions WHERE installation_id IN ({installation_in});"
               )
-              adoption = Path(".maintenance-adopt-old-entitlements.sql").read_text(encoding="utf-8")
               delete_entitlements = (
-                  f"{adoption}DELETE FROM managed_entitlements WHERE installation_id IN ({installation_in});"
+                  f"DELETE FROM managed_entitlements WHERE installation_id IN ({installation_in});"
               )
               delete_installations = (
                   f"DELETE FROM installations WHERE installation_id IN ({installation_in});"

@@ -3,8 +3,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import { vi } from 'vitest';
 
 import type { TraceStep } from '../../../quint-traces';
+import type { EntitlementStatus, ManagedEntitlement } from '../../src/managed-entitlements';
 import { createDeviceKeyPair, signCanonicalDiscordIssueRequest, type DeviceKeyPair } from './installation-proof';
-import type { TestBrokerEnv } from './sqlite-d1';
+import { insertEntitlement, type TestBrokerEnv } from './sqlite-d1';
 
 type Value = string | number | bigint | null;
 type Fields = Record<string, unknown>;
@@ -46,7 +47,6 @@ export interface BrokerWorker {
 export interface IssuanceService {
   worker: BrokerWorker;
   env(): TestBrokerEnv;
-  account(db: DatabaseSync, person: string): { state: string; place: string; ref: string | null };
 }
 
 const START = Date.UTC(2026, 7, 10);
@@ -162,26 +162,31 @@ export class IssuanceRoom {
     for (const [person, account] of world.accounts) {
       if (account.state === 'free') continue;
       const since = new Date(START + account.since * 1000).toISOString();
+      const own = { subject_ref: subjectRef(person), status: 'issuing', reserved_at: since } as const;
       if (!isDiscord(person)) {
-        this.db.prepare(
-          `INSERT INTO qq_managed_entitlements (qq_subject_ref, status, issue_ref, budget_usd, reserved_at, child_key_creation_started_at)
-           VALUES (?, 'issuing', 'issue-before-operations', 0.07, ?, ?)`,
-        ).run(subjectRef(person), since, account.started ? since : null);
+        insertEntitlement(this.env, {
+          ...own, source: 'qq', issue_ref: 'issue-before-operations', creation_started_at: account.started ? since : null,
+        });
         continue;
       }
       const place = installation(account.place);
       this.db.prepare('INSERT INTO installations (installation_id, device_public_key, app_version) VALUES (?, ?, ?)')
         .run(place, (await pair(account.place)).devicePublicKey, '2.14.0');
-      this.db.prepare(
-        `INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
-         VALUES (?, ?, 'issuing', ?, ?)`,
-      ).run(subjectRef(person), place, since, since);
-      this.db.prepare(
-        `INSERT INTO openrouter_entitlements (installation_id, status, budget_usd, verified_hardware_hash, verified_hardware_hash_salt_version,
-           discord_user_ref, discord_issue_status, discord_issue_reserved_at)
-         VALUES (?, 'pending_release', 0.07, ?, 7, ?, 'issuing', ?)`,
-      ).run(place, `hardware-${account.place}`, subjectRef(person), since);
+      insertEntitlement(this.env, { ...own, installation_id: place, hardware_hash: `hardware-${account.place}` });
     }
+  }
+
+  private account(person: string): { state: string; place: string | null; ref: string | null } {
+    const row = this.db.prepare(
+      'SELECT status, revoked, installation_id, managed_credential_ref FROM managed_entitlements WHERE subject_ref = ?',
+    ).get(subjectRef(person)) as Pick<ManagedEntitlement, 'status' | 'revoked' | 'installation_id' | 'managed_credential_ref'> | undefined;
+    if (!row) return { state: 'free', place: null, ref: null };
+    const states: Partial<Record<EntitlementStatus, string>> = {
+      issuing: 'reserved', delivery_pending: 'delivering', active: 'active', cleanup_required: 'stuck',
+    };
+    return {
+      state: row.revoked === 0 && states[row.status] || JSON.stringify(row), place: row.installation_id, ref: row.managed_credential_ref,
+    };
   }
 
   private setClock(now: number) {
@@ -402,12 +407,12 @@ export class IssuanceRoom {
         };
       case 'reserved':
         return () => {
-          const account = this.service.account(this.db, op.person);
+          const account = this.account(op.person);
           return account.state === 'reserved' && account.ref === null && (account.place === installation(op.place) || !isDiscord(op.person));
         };
       case 'delivering':
-        return () => this.service.account(this.db, op.person).ref === keyHash(run.key)
-          && this.service.account(this.db, op.person).state === 'delivering';
+        return () => this.account(op.person).ref === keyHash(run.key)
+          && this.account(op.person).state === 'delivering';
       case 'settling':
         return () => this.readOp(run.op, op).offered === run.key;
       default:
@@ -643,7 +648,7 @@ export class IssuanceRoom {
     const code = {
       ops: [...world.ops].map(([o, op]) => [o, this.readOp(o, op)]),
       accounts: [...world.accounts.keys()].map((person) => {
-        const account = this.service.account(this.db, person);
+        const account = this.account(person);
         return [person, account.state, keyNumber(account.ref)];
       }),
       keys: [...this.upstream.keys()].sort((a, b) => a - b),
@@ -652,27 +657,4 @@ export class IssuanceRoom {
       throw new Error(`The model and the code differ\nmodel ${JSON.stringify(model, null, 1)}\ncode ${JSON.stringify(code, null, 1)}`);
     }
   }
-}
-
-export function splitAccount(db: DatabaseSync, person: string): { state: string; place: string; ref: string | null } {
-  const free = { state: 'free', place: '', ref: null };
-  const ref = subjectRef(person);
-  if (!isDiscord(person)) {
-    const row = db.prepare('SELECT status, managed_credential_ref FROM qq_managed_entitlements WHERE qq_subject_ref = ?').get(ref) as Fields | undefined;
-    if (!row) return free;
-    const states: Record<string, string> = {
-      issuing: 'reserved', delivery_pending: 'delivering', active: 'active', cleanup_required: 'stuck',
-    };
-    return { state: states[String(row.status)], place: '', ref: row.managed_credential_ref as string | null };
-  }
-  const identity = db.prepare('SELECT status, entitlement_installation_id AS place FROM discord_identities WHERE discord_user_ref = ?').get(ref) as Fields | undefined;
-  const row = db.prepare('SELECT * FROM openrouter_entitlements WHERE discord_user_ref = ?').get(ref) as Fields | undefined;
-  if (!identity && !row) return free;
-  if (!identity || !row || identity.place !== row.installation_id) return { state: `split ${JSON.stringify({ identity, row })}`, place: '', ref: null };
-  const states: Record<string, string> = {
-    issuing: 'reserved', delivery_pending: 'delivering', active: 'active', cleanup_required: 'stuck',
-  };
-  return {
-    state: states[String(row.discord_issue_status)], place: String(row.installation_id), ref: row.managed_credential_ref as string | null,
-  };
 }

@@ -11,7 +11,6 @@ export {
   MANAGED_KEY_DELIVERY_STATUS_VALUES,
   OPENROUTER_ENTITLEMENT_STATUS_VALUES,
   QQ_MANAGED_ENTITLEMENT_STALE_ISSUING_POLICY,
-  QQ_MANAGED_ENTITLEMENT_STATUS_VALUES,
 } from './persistence';
 export {
   MANAGED_TRIAL_BUDGET_POLICY,
@@ -39,8 +38,6 @@ export type {
   OpenRouterEntitlementStatus,
   ManagedKeyDeliveryRecord,
   ManagedKeyDeliveryStatus,
-  QqManagedEntitlementRecord,
-  QqManagedEntitlementStatus,
 } from './persistence';
 export type { ManagedTrialLifecycle } from './trial-policy';
 

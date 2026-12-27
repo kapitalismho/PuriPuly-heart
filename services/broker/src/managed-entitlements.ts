@@ -1,5 +1,3 @@
-import { adoptOldEntitlements } from './old-entitlements';
-
 export type EntitlementSource = 'trial' | 'discord' | 'qq';
 
 export type EntitlementStatus =
@@ -30,10 +28,6 @@ export interface ManagedEntitlement {
   quarantined_at: string | null;
   hardware_hash: string | null;
   hardware_hash_salt_version: number | null;
-  release_session_ref: string | null;
-  release_token_hash: string | null;
-  release_token_expires_at: string | null;
-  response_claim_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -52,25 +46,14 @@ export interface CapExclusion {
 export const LIFETIME_USED = `(revoked = 1 OR status IN ('active', 'expired'))`;
 export const IN_PROGRESS = `status IN ('issuing', 'delivery_pending', 'cleanup_required')`;
 
-export async function runOnEntitlements<T = Record<string, unknown>>(
-  db: D1Database,
-  statements: D1PreparedStatement[],
-): Promise<D1Result<T>[]> {
-  const adoption = adoptOldEntitlements(db);
-  const results = await db.batch<T>([...adoption, ...statements]);
-  return results.slice(adoption.length);
-}
-
 export async function getInstallationEntitlement(
   db: D1Database,
   installationId: string,
 ): Promise<ManagedEntitlement | null> {
-  const [found] = await runOnEntitlements<ManagedEntitlement>(db, [
-    db
-      .prepare('SELECT * FROM managed_entitlements WHERE installation_id = ? AND budget_usd IS NOT NULL')
-      .bind(installationId),
-  ]);
-  return found?.results[0] ?? null;
+  return db
+    .prepare('SELECT * FROM managed_entitlements WHERE installation_id = ? AND budget_usd IS NOT NULL')
+    .bind(installationId)
+    .first<ManagedEntitlement>();
 }
 
 export async function getSubjectEntitlement(
@@ -78,20 +61,20 @@ export async function getSubjectEntitlement(
   source: EntitlementSource,
   subjectRef: string,
 ): Promise<ManagedEntitlement | null> {
-  const [found] = await runOnEntitlements<ManagedEntitlement>(db, [
-    db.prepare('SELECT * FROM managed_entitlements WHERE source = ? AND subject_ref = ?').bind(source, subjectRef),
-  ]);
-  return found?.results[0] ?? null;
+  return db
+    .prepare('SELECT * FROM managed_entitlements WHERE source = ? AND subject_ref = ?')
+    .bind(source, subjectRef)
+    .first<ManagedEntitlement>();
 }
 
 export async function getCredentialEntitlement(
   db: D1Database,
   managedCredentialRef: string,
 ): Promise<ManagedEntitlement | null> {
-  const [found] = await runOnEntitlements<ManagedEntitlement>(db, [
-    db.prepare('SELECT * FROM managed_entitlements WHERE managed_credential_ref = ?').bind(managedCredentialRef),
-  ]);
-  return found?.results[0] ?? null;
+  return db
+    .prepare('SELECT * FROM managed_entitlements WHERE managed_credential_ref = ?')
+    .bind(managedCredentialRef)
+    .first<ManagedEntitlement>();
 }
 
 export const COUNTED_IN_WINDOW =
@@ -108,15 +91,14 @@ export async function countIssuedInWindow(
         values: [exclude.source, exclude.subjectRef, exclude.issueRef],
       }
     : { sql: '', values: [] };
-  const [counted] = await runOnEntitlements<{ total: number }>(db, [
-    db
-      .prepare(
-        `SELECT COUNT(*) AS total FROM managed_entitlements
-          WHERE counted_at >= ? AND counted_at < ?${exclusion.sql}`,
-      )
-      .bind(window.startIso, window.endIso, ...exclusion.values),
-  ]);
-  return Number(counted?.results[0]?.total ?? 0);
+  const counted = await db
+    .prepare(
+      `SELECT COUNT(*) AS total FROM managed_entitlements
+        WHERE counted_at >= ? AND counted_at < ?${exclusion.sql}`,
+    )
+    .bind(window.startIso, window.endIso, ...exclusion.values)
+    .first<{ total: number }>();
+  return Number(counted?.total ?? 0);
 }
 
 export const DISCORD_HARDWARE_USED = `(
@@ -152,43 +134,9 @@ export async function isDiscordHardwareUsed(
   hardware: HardwareIdentity,
   owner: { installationId: string; subjectRef: string },
 ): Promise<boolean> {
-  const [found] = await runOnEntitlements<{ used: number }>(db, [
-    db.prepare(`SELECT ${DISCORD_HARDWARE_USED} AS used`).bind(...discordHardwareValues(hardware, owner)),
-  ]);
-  return Number(found?.results[0]?.used ?? 0) === 1;
-}
-
-export async function isTrialHardwareUsed(
-  db: D1Database,
-  hardware: HardwareIdentity,
-  installationId: string,
-): Promise<boolean> {
-  const [found] = await runOnEntitlements<{ used: number }>(db, [
-    db
-      .prepare(
-        `SELECT (
-          EXISTS (
-            SELECT 1 FROM managed_entitlements
-             WHERE hardware_hash = ? AND hardware_hash_salt_version = ? AND installation_id IS NOT ?
-          )
-          OR EXISTS (
-            SELECT 1 FROM installations
-              CROSS JOIN managed_entitlements ON managed_entitlements.installation_id = installations.installation_id
-             WHERE installations.hardware_hash = ? AND installations.hardware_hash_salt_version = ?
-               AND installations.installation_id <> ?
-               AND managed_entitlements.budget_usd IS NOT NULL
-               AND managed_entitlements.hardware_hash IS NULL
-          )
-        ) AS used`,
-      )
-      .bind(
-        hardware.hash,
-        hardware.saltVersion,
-        installationId,
-        hardware.hash,
-        hardware.saltVersion,
-        installationId,
-      ),
-  ]);
-  return Number(found?.results[0]?.used ?? 0) === 1;
+  const found = await db
+    .prepare(`SELECT ${DISCORD_HARDWARE_USED} AS used`)
+    .bind(...discordHardwareValues(hardware, owner))
+    .first<{ used: number }>();
+  return found?.used === 1;
 }

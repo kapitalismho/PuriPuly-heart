@@ -122,10 +122,6 @@ function runMaintenance(name: string, inputs: Record<string, string | undefined>
   copyFileSync(join(repository, 'services/worker-deployment.mjs'), join(root, 'services/worker-deployment.mjs'));
   copyFileSync(renderer, join(broker, 'scripts/render-production-wrangler-config.mjs'));
   copyFileSync(checkedInConfig, join(broker, 'wrangler.jsonc'));
-  mkdirSync(join(broker, 'src'));
-  for (const file of ['package.json', 'src/old-entitlements.ts']) {
-    copyFileSync(join(repository, 'services/broker', file), join(broker, file));
-  }
   const databasePath = join(root, 'd1.sqlite');
   const migrated = createMigratedBrokerDatabase();
   migrated.exec(`VACUUM INTO '${shellPath(databasePath)}'`);
@@ -133,9 +129,6 @@ function runMaintenance(name: string, inputs: Record<string, string | undefined>
   const db = new DatabaseSync(databasePath);
   prepare(db);
   writeFileSync(join(root, 'wrangler.mjs'), d1Port);
-  writeFileSync(join(broker, 'scripts/locked-accounts.ts'), `import { appendFileSync } from 'node:fs';
-appendFileSync(process.env.D1_ROOT + '/calls', process.argv[2] + ' ' + process.env.RELEASE_DIGEST + '\\n');
-`);
   writeFileSync(join(root, 'bash-env.sh'), `node() { '${shellPath(process.execPath)}' "$@"; }
 pnpm() { node "$D1_ROOT/wrangler.mjs" "$@"; }
 ${process.platform === 'win32' ? 'python3() { python "$@"; }' : ''}
@@ -191,8 +184,7 @@ if (args.includes('--file')) {
   db.exec(sql);
 } else {
   sql = args[args.indexOf('--command') + 1].trim();
-  if (/;\\s*\\S/.test(sql)) db.exec('BEGIN; ' + sql + ' COMMIT;');
-  else results = db.prepare(sql).all();
+  results = db.prepare(sql).all();
 }
 db.close();
 appendFileSync(join(process.env.D1_ROOT, 'calls'), sql.split(' ', 1)[0] + '\\n');
@@ -256,26 +248,9 @@ describe('daily cap maintenance', { timeout: 60000 }, () => {
   });
 });
 
-describe('locked account maintenance', { timeout: 60000 }, () => {
-  const confirmed = {
-    CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), GITHUB_REF: 'refs/heads/dev', MODE: 'release', RELEASE_DIGEST: 'digest', CONFIRM_RELEASE: 'release inspected locked accounts',
-  };
-  it.each<[string, Record<string, string>, { status: number; calls: string[] }]>([
-    ['runs a confirmed release', {}, { status: 0, calls: ['release digest'] }],
-    ['refuses another branch', { GITHUB_REF: 'refs/heads/main' }, { status: 1, calls: [] }],
-    ['refuses a release without its confirmation', { CONFIRM_RELEASE: 'yes' }, { status: 1, calls: [] }],
-  ])('%s', (_case, inputs, expected) => {
-    const { db, ...result } = runMaintenance('maintenance-broker-locked-accounts.yml', { ...confirmed, ...inputs });
-    db.close();
-    expect(result, result.output).toMatchObject(expected);
-  });
-});
-
 describe('installation cleanup maintenance', { timeout: 60000 }, () => {
   const confirmed = { TARGET_MODE: 'delete', CONFIRM_DELETE: 'delete matching broker trial state' };
-  const cleanup = (
-    inputs: Record<string, string>, writeAsOldWorker: (db: DatabaseSync) => void = () => {},
-  ) => runMaintenance('maintenance-broker-d1-cleanup.yml', inputs, (db) => {
+  const cleanup = (inputs: Record<string, string>) => runMaintenance('maintenance-broker-d1-cleanup.yml', inputs, (db) => {
     for (const id of ["target's", 'other']) {
       db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, hardware_hash, hardware_hash_salt_version)
         VALUES (?, ?, '1.0.0', ?, 7)`).run(id, `key-${id}`, `hardware-${id}`);
@@ -284,7 +259,6 @@ describe('installation cleanup maintenance', { timeout: 60000 }, () => {
         (source, subject_ref, installation_id, status, budget_usd, created_at, updated_at) VALUES ('discord', ?, ?, 'active', 1, 'now', 'now')`)
         .run(id, id);
     }
-    writeAsOldWorker(db);
   });
   const owners = (db: DatabaseSync) => {
     const rows = ['installations', 'broker_request_events', 'managed_entitlements'].map((table) =>
@@ -306,42 +280,6 @@ describe('installation cleanup maintenance', { timeout: 60000 }, () => {
     const deleted = cleanup({ ...confirmed, ...target });
     expect(deleted.status, deleted.output).toBe(0);
     expect(owners(deleted.db)).toEqual(Array(3).fill(['other']));
-  });
-
-  it.each<Record<string, string>>([
-    { TARGET_INSTALLATION_ID: 'late' },
-    { TARGET_HARDWARE_HASH: 'hardware-late', TARGET_HARDWARE_HASH_SALT_VERSION: '7' },
-  ])('finds and frees a person whom the old Worker recorded after the migration by %j', (target) => {
-    const oldTables = ['openrouter_entitlements', 'discord_identities'];
-    const people = (db: DatabaseSync, table: string) =>
-      db.prepare(`SELECT discord_user_ref AS person FROM ${table} ORDER BY person`).all().map(({ person }) => person);
-    const run = (inputs: Record<string, string>) => cleanup(inputs, (db) => {
-      for (const id of ['late', 'late-other']) {
-        db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, hardware_hash, hardware_hash_salt_version)
-          VALUES (?, ?, '1.0.0', ?, 7)`).run(id, `key-${id}`, `hardware-${id}`);
-        db.prepare(`INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
-          VALUES (?, ?, 'active', 'now', 'now')`).run(`person-${id}`, id);
-        db.prepare(`INSERT INTO openrouter_entitlements
-          (installation_id, status, budget_usd, managed_credential_ref, discord_user_ref, discord_issue_status, verified_hardware_hash,
-           verified_hardware_hash_salt_version) VALUES (?, 'active', 0.07, ?, ?, 'active', ?, 7)`)
-          .run(id, `credential-${id}`, `person-${id}`, `hardware-${id}`);
-      }
-    });
-
-    const inspected = run({ TARGET_MODE: 'inspect', ...target });
-    expect(inspected.status, inspected.output).toBe(0);
-    expect(inspected.output).toContain('"subject_ref":"person-late"');
-    expect(inspected.output).not.toContain('late-other');
-    expect(inspected.calls).toEqual(['WITH']);
-    expect(inspected.db.prepare('SELECT COUNT(*) AS waiting FROM changed_old_entitlements').get()).toEqual({ waiting: 2 });
-    inspected.db.close();
-
-    const deleted = run({ ...confirmed, ...target });
-    expect(deleted.status, deleted.output).toBe(0);
-    for (const table of oldTables) expect(people(deleted.db, table)).toEqual(['other', 'person-late-other', "target's"]);
-    expect(owners(deleted.db)).toEqual([
-      ['late-other', 'other', "target's"], ['other', "target's"], ['late-other', 'other', "target's"],
-    ]);
   });
 
   it.each<Record<string, string>>([

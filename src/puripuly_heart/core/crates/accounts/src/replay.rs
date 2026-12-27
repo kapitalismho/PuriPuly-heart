@@ -123,7 +123,7 @@ fn written(write: &Write, own: Source) -> &'static str {
             Edit::Deliver { .. } => "deliver",
             Edit::Settle { .. } => "settle",
             Edit::Drop { .. } => "drop",
-            Edit::ClearRelease | Edit::Exchange { .. } => "release",
+            Edit::ClearRelease => "release",
         },
     }
 }
@@ -185,7 +185,6 @@ impl State<Room> for World {
                     Outside::Resume(_) => "resuming",
                     Outside::Acknowledge(_) => "acking",
                     Outside::Pause { .. } => "pausing",
-                    Outside::Exchange => "exchanging",
                 },
                 "none",
             ),

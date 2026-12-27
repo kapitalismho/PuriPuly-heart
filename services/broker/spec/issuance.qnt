@@ -69,6 +69,7 @@ module issuance {
   pure val HOUR = 60 * MINUTE
   pure val DAY = 24 * HOUR
   pure val AUTHORITY = HOUR
+  pure val LONGEST_CREATION = HOUR
   pure val OFFER = 15 * MINUTE
   pure val STALE = 5 * MINUTE
   pure val CLAIM = 16 * MINUTE
@@ -244,7 +245,8 @@ module issuance {
   pure def reservesDiscord(world: World, r: int): World = {
     val job = world.runs.get(r)
     val person = world.ops.get(job.op).person
-    val remembered = world.edits(job.op, op => { ...op, known: true, touched: job.at })
+    val remembered =
+      if (job.kind == "issue") world.edits(job.op, op => { ...op, known: true, touched: job.at }) else world
     if (world.accounts.get(person).state != "free") remembered.refuses(r, "discord_lifetime_used")
     else if (world.neighbours(job.op) != Set()) remembered.refuses(r, "hardware_duplicate")
     else if (world.issuedOn(dayOf(job.at)).size() >= world.cap) remembered.refuses(r, "global_cap_reached")
@@ -535,7 +537,7 @@ module issuance {
     val op = world.ops.get(job.op)
     val found = world.keys.filter(key => world.source.get(key) == { op: job.op, attempt: job.attempt })
     val key = if (job.key != 0) job.key else found.fold(0, (last, one) => one)
-    val clean = works and (key != 0 or not(job.sent))
+    val clean = works and or { key != 0, not(job.sent), op.began + LONGEST_CREATION <= job.at }
     val account = world.accounts.get(op.person)
     val owned = or {
       key != 0 and account.key == key,
@@ -546,7 +548,7 @@ module issuance {
         .holds(op.person,
           if (Set("reserved", "delivering", "stuck").contains(account.state) and owned) FREE else account)
         .edits(job.op, was => {
-          ...was, clean: true, cleaner: 0, sent: if (key != 0) false else was.sent, key: key, touched: job.at,
+          ...was, clean: true, cleaner: 0, sent: false, key: key, touched: job.at,
           state: if (was.state == "RECONCILING" and not(was.hasExpired(job.at))) "RETRY_READY" else was.state,
         })
       else world.edits(job.op, was => {
@@ -741,7 +743,10 @@ module issuance {
 
   action lateKeyIsMade = {
     nondet request = w.travels.oneOf()
-    becomes({ ...w, travels: w.travels.exclude(Set(request)) }.makes(request.op, request.attempt))
+    all {
+      w.now < w.ops.get(request.op).began + LONGEST_CREATION,
+      becomes({ ...w, travels: w.travels.exclude(Set(request)) }.makes(request.op, request.attempt)),
+    }
   }
 
   action guardrailAnswers = guardrailSays(Set(true, false))

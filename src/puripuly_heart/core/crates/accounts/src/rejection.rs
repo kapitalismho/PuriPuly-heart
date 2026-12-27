@@ -80,7 +80,6 @@ pub struct Rejection {
     pub code: String,
     pub class: Class,
     pub subcode: Option<String>,
-    pub revoked: bool,
     pub retry_after_ms: Option<u64>,
     pub reached: Reached,
     pub transport: Option<TransportError>,
@@ -117,7 +116,6 @@ impl Rejection {
             code: code.to_owned(),
             class,
             subcode: None,
-            revoked: false,
             retry_after_ms: None,
             reached: Reached::Answered,
             transport: None,
@@ -209,7 +207,7 @@ impl Rejection {
             && match code {
                 "challenge_invalid" => matches!(
                     subcode,
-                    None | Some("timestamp_skew" | "signature_mismatch" | "release_token_invalid")
+                    None | Some("timestamp_skew" | "signature_mismatch")
                 ),
                 "invalid_request" => subcode == Some("qq_credential_invalid"),
                 _ => false,
@@ -232,12 +230,8 @@ impl Rejection {
             (_, Class::Terminal) => FailureCategory::Provider,
             (_, Class::Retryable) => FailureCategory::Unavailable,
         };
-        let lifecycle = payload
-            .get("managed_state")
-            .and_then(|state| state.get("lifecycle"));
         Self {
             subcode: subcode.map(str::to_owned),
-            revoked: lifecycle.is_some_and(|lifecycle| lifecycle == "revoked"),
             retry_after_ms: error
                 .get("retry_after_ms")
                 .and_then(Value::as_u64)

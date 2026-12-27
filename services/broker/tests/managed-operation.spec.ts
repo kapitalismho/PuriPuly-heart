@@ -9,7 +9,7 @@ import { createDeviceKeyPair, signCanonicalDiscordIssueRequest } from './test-su
 import { buildManagedOperationId, buildManagedOperationResumeToken } from './test-support/managed-operation';
 import { ACK_PATH, RESUME_PATH, STATUS_PATH, controlledProvider, seedRecoverableOperation, workerPost } from './test-support/managed-recovery';
 import { readBrokerMigrationSql } from './test-support/migrations';
-import { createTestBrokerEnv, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
+import { createTestBrokerEnv, insertEntitlement, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
 import { postDiscordIssue, postDiscordStart } from './test-support/trial-api';
 
 const NOW = new Date('2026-09-01T10:00:00.000Z');
@@ -181,19 +181,20 @@ describe('resume rules', () => {
   });
 
   it('frees the QQ account when a resume loses the reply that its creation started', async () => {
-    const env = createTestBrokerEnv();
+    let lost = false;
+    const env = createTestBrokerEnv({
+      afterAll: ({ sql }) => {
+        if (lost || !/UPDATE managed_entitlements\s+SET creation_started_at = \?/u.test(sql)) return;
+        lost = true;
+        throw new Error('the reply was lost');
+      },
+    });
     const provider = provide();
     const { authority } = await seedRecoverableOperation(env, 'qq', NOW);
-    const batch = env.BROKER_DB.batch.bind(env.BROKER_DB);
-    const lost = vi.spyOn(env.BROKER_DB, 'batch').mockImplementation(async (statements) => {
-      const results = await batch(statements);
-      if (!env.__db.prepare('SELECT 1 FROM managed_entitlements WHERE creation_started_at IS NOT NULL').get()) return results as never;
-      lost.mockRestore();
-      throw new Error('the reply was lost');
-    });
 
     expect(await (await workerPost(env, RESUME_PATH, authority)).json()).toMatchObject({ state: 'RETRY_READY' });
 
+    expect(lost).toBe(true);
     expect(provider.creates).toBe(0);
     expect(env.__db.prepare('SELECT 1 FROM managed_entitlements').get()).toBeUndefined();
     expect(await (await workerPost(env, RESUME_PATH, authority)).json()).toHaveProperty('openrouter_api_key');
@@ -245,11 +246,7 @@ describe('resume rules', () => {
     const env = createTestBrokerEnv();
     const provider = provide();
     const { authority, installationId } = await seedRecoverableOperation(env, 'discord', NOW);
-    env.__db.prepare(`INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
-      VALUES ('ph-discord-user-v1_other', ?, 'issuing', ?, ?)`).run(installationId, NOW.toISOString(), NOW.toISOString());
-    env.__db.prepare(`INSERT INTO openrouter_entitlements
-      (installation_id, status, budget_usd, discord_user_ref, discord_issue_status, discord_issue_reserved_at)
-      VALUES (?, 'pending_release', 0.07, 'ph-discord-user-v1_other', 'issuing', ?)`).run(installationId, NOW.toISOString());
+    insertEntitlement(env, { subject_ref: 'ph-discord-user-v1_other', installation_id: installationId, status: 'issuing' });
 
     const refused = await workerPost(env, RESUME_PATH, authority);
 
@@ -279,8 +276,7 @@ describe('resume rules', () => {
     const env = createTestBrokerEnv();
     const provider = provide();
     const { authority, subjectRef } = await seedRecoverableOperation(env, 'qq', NOW);
-    env.__db.prepare(`INSERT INTO qq_managed_entitlements (qq_subject_ref, status, issue_ref, budget_usd, reserved_at)
-      VALUES (?, 'revoked', 'revoked', 0.07, ?)`).run(subjectRef, NOW.toISOString());
+    insertEntitlement(env, { source: 'qq', subject_ref: subjectRef, status: 'issuing', revoked: 1, issue_ref: 'revoked' });
 
     for (const _request of [1, 2]) {
       expect(await (await workerPost(env, RESUME_PATH, authority)).json())
@@ -293,11 +289,9 @@ describe('resume rules', () => {
     const env = createTestBrokerEnv();
     const provider = provide();
     const { authority, subjectRef, installationId, hash, keyName } = await seedRecoverableOperation(env, 'discord', NOW);
-    env.__db.prepare(`INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
-      VALUES (?, ?, 'issuing', ?, ?)`).run(subjectRef, installationId, NOW.toISOString(), NOW.toISOString());
-    env.__db.prepare(`INSERT INTO openrouter_entitlements
-      (installation_id, status, budget_usd, managed_credential_ref, discord_user_ref, discord_issue_status, discord_issue_reserved_at)
-      VALUES (?, 'revoked', 0.07, ?, ?, 'delivery_pending', ?)`).run(installationId, hash, subjectRef, NOW.toISOString());
+    insertEntitlement(env, {
+      subject_ref: subjectRef, installation_id: installationId, status: 'delivery_pending', revoked: 1, managed_credential_ref: hash,
+    });
     provider.keys.set(hash, { hash, name: keyName, limit: 0.07, disabled: false });
 
     const refused = await workerPost(env, RESUME_PATH, authority);

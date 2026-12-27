@@ -38,7 +38,7 @@ import { createTestBrokerEnv, insertEntitlement, seedRequestEvent, type TestBrok
 const now = new Date('2026-04-08T06:00:00.000Z');
 const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
 const ip = '203.0.113.42';
-const endpoint = 'POST /v1/trial/challenge';
+const endpoint = 'POST /v1/auth/discord/start';
 
 function context(env: TestBrokerEnv, input: Partial<RequestAbuseContext> = {}): RequestAbuseContext {
   return {
@@ -85,8 +85,6 @@ describe('request limits', () => {
     });
     const request = context(env, { ip, installationId: 'installation' });
     for (const uncounted of [
-      'POST /v1/trial/challenge/verify/success',
-      'POST /v1/trial/challenge/verify/fail',
       'POST /v1/providers/openrouter/managed-operation/status',
       'POST /v1/providers/openrouter/managed-operation/resume',
       'POST /v1/providers/openrouter/managed-key-delivery/ack',
@@ -96,7 +94,7 @@ describe('request limits', () => {
     await seedRequestEvent(env, { endpoint, ip, installationId: 'installation', observedAt: minutesAgo(9) });
     expect(await checkVelocityCapHook(env.BROKER_DB, request)).toBeNull();
 
-    await seedRequestEvent(env, { endpoint: 'GET /v1/trial/status', ip, installationId: 'installation', observedAt: minutesAgo(1) });
+    await seedRequestEvent(env, { endpoint: 'POST /v1/auth/qq/assert', ip, installationId: 'installation', observedAt: minutesAgo(1) });
 
     expect(await checkVelocityCapHook(env.BROKER_DB, request)).toEqual({
       status: 503, code: 'trial_unavailable', class: 'retryable', subcode: null, retryAfterMs: 60_000, message: 'too many requests',
@@ -136,7 +134,7 @@ describe('subject hooks', () => {
       env.__db.prepare(`INSERT INTO installations
         (installation_id, device_public_key, app_version, hardware_hash, hardware_hash_salt_version) VALUES (?, ?, '1.2.3', ?, 7)`)
         .run(installation, `key-${installation}`, hardware);
-      insertEntitlement(env, { installation_id: installation, status: 'active', budget_usd: 0.07 });
+      insertEntitlement(env, { source: 'trial', subject_ref: installation, installation_id: installation, status: 'active' });
     }
     for (const kind of ['denylist', 'revocation'] as const) {
       insertSubjectHook(env, {
@@ -160,9 +158,9 @@ describe('stored configuration', () => {
   });
 
   it.each([
-    ['trialChallenge', undefined],
-    ['trialChallenge', { maxRequests: 0 }],
-    ['openrouterIssue', { scope: 'ip' }],
+    ['discordAuthStartIp', undefined],
+    ['discordAuthStartIp', { maxRequests: 0 }],
+    ['discordAuthStartInstallation', { scope: 'ip' }],
     ['newActiveEntitlementsPerDay', { maxCount: 0 }],
     ['immediateAlerts', { warning: 70, brake: 70 }],
     ['pendingDiscordOAuthSessions', { maxPerIp: -1 }],
@@ -171,12 +169,12 @@ describe('stored configuration', () => {
     ['puriTokenIp', { maxRequests: 0 }],
     ['puriTokenInstallation', { maxRequests: Number.MAX_SAFE_INTEGER + 1 }],
     ['puriEnrollmentLongIp', { windowMinutes: 1441 }],
-    ['puriEnrollmentShortIp', { endpoint: 'POST /v1/trial/challenge' }],
+    ['puriEnrollmentShortIp', { endpoint }],
   ] as const)('falls back to safe limits when %s is %j', async (name, change) => {
     const env = createTestBrokerEnv();
     replaceAbuseControlsValue(env, {
       ...DEFAULT_BROKER_ABUSE_CONTROLS,
-      trialStatus: { ...DEFAULT_BROKER_ABUSE_CONTROLS.trialStatus, maxRequests: 9999 },
+      qqAuthAssertIp: { ...DEFAULT_BROKER_ABUSE_CONTROLS.qqAuthAssertIp, maxRequests: 9999 },
       [name]: change && { ...DEFAULT_BROKER_ABUSE_CONTROLS[name], ...change },
     });
     expect(await getBrokerAbuseControlsConfig(env.BROKER_DB)).toEqual(DEFAULT_BROKER_ABUSE_CONTROLS);

@@ -67,11 +67,9 @@ function installationIdAt(index: number) {
   return `019a3544-3380-7000-8000-${(4096 + index).toString(16).padStart(12, '0')}`;
 }
 
-function preEnroll(env: TestBrokerEnv, id: string, key: DeviceKeyPair, ip = '203.0.113.33') {
-  return app.request('http://broker.test/v1/trial/challenge', {
-    method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
-    body: JSON.stringify({ installation_id: id, device_public_key: key.devicePublicKey, app_version: '1.2.3' }),
-  }, env);
+function unboundInstallation(env: TestBrokerEnv, id: string, key: DeviceKeyPair) {
+  env.__db.prepare("INSERT INTO installations (installation_id, device_public_key, app_version) VALUES (?, ?, '1.2.3')")
+    .run(id, key.devicePublicKey);
 }
 
 function enrollments(env: TestBrokerEnv) {
@@ -119,23 +117,25 @@ describe('Puri installation token boundary', () => {
       hardware_hash: null, hardware_hash_salt_version: null, challenge: null, challenge_expires_at: null,
       puri_bound_at: '2026-10-30T12:00:00.123Z',
     });
-    for (const table of ['openrouter_entitlements', 'managed_operations', 'managed_key_deliveries', 'managed_operation_attempts']) {
+    for (const table of ['managed_entitlements', 'managed_operations', 'managed_key_deliveries', 'managed_operation_attempts']) {
       expect(env.__db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()).toEqual({ count: 0 });
     }
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each(['active', 'expired', 'revoked', 'pending_release'] as const)('does not gate Puri on %s managed entitlement or alter managed state', async (status) => {
+  it.each([
+    { status: 'active' }, { status: 'expired' }, { status: 'active', revoked: 1 }, { status: 'issuing' },
+  ] as const)('does not gate Puri on a managed entitlement of %j or alter managed state', async (state) => {
     const env = environment();
     const key = await createDeviceKeyPair('ed25519');
     env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version,
       hardware_hash, hardware_hash_salt_version, challenge, challenge_expires_at, challenge_salt_version)
       VALUES (?, ?, 'old-version', 'hardware', 7, 'challenge', '2026-10-30T12:04:00.000Z', 7)`).run(installationId, key.devicePublicKey);
-    insertEntitlement(env, { installation_id: installationId, status, budget_usd: 3, managed_credential_ref: 'existing-provider-key' });
+    insertEntitlement(env, { ...state, subject_ref: 'person', installation_id: installationId, managed_credential_ref: 'existing-provider-key' });
     const installation = env.__db.prepare('SELECT * FROM installations').get();
-    const { copied: _, ...entitlement } = env.__db.prepare('SELECT * FROM openrouter_entitlements').get()!;
+    const entitlement = env.__db.prepare('SELECT * FROM managed_entitlements').get();
     expect((await post(env, await proof(key))).status).toBe(200);
-    expect(env.__db.prepare('SELECT * FROM openrouter_entitlements').get()).toEqual({ ...entitlement, copied: expect.any(String) });
+    expect(env.__db.prepare('SELECT * FROM managed_entitlements').get()).toEqual(entitlement);
     expect(env.__db.prepare('SELECT * FROM installations').get()).toEqual({ ...installation, puri_bound_at: new Date().toISOString() });
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -277,7 +277,7 @@ describe('Puri installation token boundary', () => {
       if (sql.includes('INSERT INTO puri_enrollment_admissions') && failCharge) throw new Error('synthetic D1 failure');
     } });
     const key = await createDeviceKeyPair();
-    expect((await preEnroll(env, installationId, key)).status).toBe(200);
+    unboundInstallation(env, installationId, key);
     const request = await proof(key);
     expect((await post(env, request)).status).toBe(500);
     expect(env.__db.prepare('SELECT puri_bound_at FROM installations').get()).toEqual({ puri_bound_at: null });
@@ -390,7 +390,7 @@ describe('Puri installation token boundary', () => {
     } });
     const key = await createDeviceKeyPair();
     registeredInstallation(env, installationId, key);
-    insertEntitlement(env, { installation_id: installationId, status: 'active', budget_usd: 3 });
+    insertEntitlement(env, { subject_ref: 'person', installation_id: installationId, status: 'active' });
     env.__db.prepare(`INSERT INTO broker_abuse_subject_hooks
       (hook_kind, subject_type, subject_value, outcome_code, outcome_class)
       VALUES ('denylist', 'installation_id', ?, 'trial_not_eligible', 'security_fail')`).run(installationId);
@@ -399,9 +399,9 @@ describe('Puri installation token boundary', () => {
       VALUES ('revocation', 'installation_id', ?, 'trial_not_eligible', 'security_fail')`).run(installationId);
     expect((await post(env, await proof(key, {}, 'invalid-domain'))).status).toBe(401);
     expect(hookReads).toBe(0);
-    expect(env.__db.prepare('SELECT status FROM openrouter_entitlements').get()).toEqual({ status: 'active' });
+    expect(env.__db.prepare('SELECT revoked FROM managed_entitlements').get()).toEqual({ revoked: 0 });
     expect((await post(env, await proof(key))).status).toBe(409);
-    expect(env.__db.prepare('SELECT status FROM openrouter_entitlements').get()).toEqual({ status: 'revoked' });
+    expect(env.__db.prepare('SELECT revoked FROM managed_entitlements').get()).toEqual({ revoked: 1 });
     expect(env.__db.prepare('SELECT COUNT(*) AS count FROM puri_proof_nonces').get()).toEqual({ count: 0 });
   });
 
@@ -548,7 +548,7 @@ describe('Puri installation token boundary', () => {
         WHERE key = 'abuse_controls'`).run();
       const subject = await networkSubject(env);
       const key = await createDeviceKeyPair();
-      expect((await preEnroll(env, installationId, key)).status).toBe(200);
+      unboundInstallation(env, installationId, key);
       race = true;
       const response = await post(env, await proof(key));
       if (winner === 'the same installation') {
@@ -640,12 +640,7 @@ describe('Puri installation token boundary', () => {
     env.__db.prepare(`UPDATE installations SET challenge = 'abandoned', challenge_expires_at = '2026-10-20T12:00:00.000Z',
       challenge_salt_version = 7, last_seen_at = '2026-10-20T12:00:00.000Z'`).run();
     const replacement = await createDeviceKeyPair();
-    const challenge = await app.request('http://broker.test/v1/trial/challenge', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-        installation_id: installationId, device_public_key: replacement.devicePublicKey, app_version: '1.2.3',
-      }),
-    }, env);
-    expect(challenge.status).toBe(409);
+    expect((await post(env, await proof(replacement))).status).toBe(409);
     env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, challenge, challenge_expires_at,
       challenge_salt_version, last_seen_at) VALUES (?, ?, '1.2.3', 'abandoned', '2026-10-20T12:00:00.000Z', 7, '2026-10-20T12:00:00.000Z')`).run(otherId, replacement.devicePublicKey);
     await deleteExpiredPuriProofNonces(env.BROKER_DB, new Date(Date.now() + 299_999));

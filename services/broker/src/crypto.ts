@@ -18,10 +18,6 @@ export function installationProofAlgorithm(key: string): InstallationProofAlgori
   return key.length === 43 && !/[^A-Za-z0-9_-]/u.test(key) ? 'ed25519' : null;
 }
 
-export function validInstallationSignatureEncoding(signature: string): boolean {
-  return canonicalBase64Url(signature, 64) || canonicalBase64Url(signature, 2420);
-}
-
 export function validInstallationSignature(key: string, signature: string): boolean {
   const algorithm = installationProofAlgorithm(key);
   return algorithm !== null && canonicalBase64Url(signature, algorithm === 'ed25519' ? 64 : 2420);
@@ -77,19 +73,6 @@ async function verifyProof(
       decodeBase64Url(input.signature),
       payload.buffer instanceof ArrayBuffer ? payload as Uint8Array<ArrayBuffer> : new Uint8Array(payload),
     );
-  } catch {
-    return false;
-  }
-}
-
-export function isBase64Url(value: string, byteLength?: number): boolean {
-  if (!/^[A-Za-z0-9_-]+$/u.test(value)) {
-    return false;
-  }
-
-  try {
-    const decoded = decodeBase64Url(value);
-    return byteLength === undefined || decoded.length === byteLength;
   } catch {
     return false;
   }

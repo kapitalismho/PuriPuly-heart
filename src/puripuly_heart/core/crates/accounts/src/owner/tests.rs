@@ -1,8 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use puripuly_settings::ClaimSource;
 use puripuly_signin::loopback::{Loopback, Service};
-use serde_json::{Value, json};
+use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
@@ -292,7 +291,7 @@ async fn discord_cannot_sign_in_while_other_programs_hold_every_port() {
 }
 
 #[tokio::test]
-async fn an_old_release_is_still_exchanged_for_its_key() {
+async fn an_old_release_ends_and_a_new_sign_in_is_asked_for() {
     let broker = StandIn::new().await;
     let old = ManagedConnection {
         release_token: Some("release".to_owned()),
@@ -301,62 +300,19 @@ async fn an_old_release_is_still_exchanged_for_its_key() {
         verified_hardware_hash_salt_version: Some(1),
         ..ManagedConnection::default()
     };
-    let mut home = Home::new(Source::Discord, &broker.origin, NOBODY, &[], old).await;
-    let asked = async || {
-        let rotation = broker.called().await;
-        assert_eq!(rotation.path, "/v1/installation/rotate");
-        let receipt = receipt(&rotation.body, "legacy_busy");
-        rotation.answer(200, &receipt).await;
-        let issue = broker.called().await;
-        assert_eq!(issue.path, "/v1/providers/openrouter/issue");
-        issue
-    };
-    let (refused, body) = tokio::join!(home.accounts.prepare(), async {
-        let issue = asked().await;
-        let body = issue.body.clone();
-        let later = json!({"error": {
-            "code": "trial_unavailable",
-            "class": "retryable",
-            "retry_after_ms": 9000,
-        }});
-        issue.answer(503, &later).await;
-        body
-    });
-    let connection = home.accounts.0.saved.connection();
-    for (name, wanted) in [
-        ("installation_id", json!(connection.installation_id)),
-        ("release_token", json!("release")),
-        ("hardware_hash", json!("hardware")),
-        ("reason", json!("llm_start")),
-        ("budget_usd", json!(0.07)),
-        ("model", json!("model")),
+    let home = Home::new(Source::Discord, &broker.origin, NOBODY, &[], old).await;
+    let installation_id = home.accounts.0.saved.connection().installation_id;
+    for text in [
+        "managed_release.restart",
+        "discord_auth.error.action_required",
     ] {
-        assert_eq!(body[name], wanted, "{name}");
+        let refused = home.accounts.prepare().await.unwrap_err();
+        assert_eq!(refused.message.unwrap().id, text);
+        let left = ManagedConnection {
+            installation_id: installation_id.clone(),
+            ..ManagedConnection::default()
+        };
+        assert!(home.accounts.0.saved.connection() == left, "{text}");
     }
-    assert_eq!(waiting(refused).as_u64(), Some(9000));
-    let again = waiting(home.accounts.prepare().await).as_u64().unwrap();
-    assert!((7000..=9000).contains(&again), "{again}");
     broker.nobody_calls().await;
-
-    home.accounts.0.release_wait().as_mut().unwrap().until = std::time::Instant::now();
-    let (prepared, ()) = tokio::join!(home.accounts.prepare(), async {
-        let key = json!({"openrouter_api_key": "sk-old"});
-        asked().await.answer(200, &key).await;
-    });
-    prepared.unwrap();
-    let key = home.secrets.get(names::OPENROUTER_MANAGED).await.unwrap();
-    assert_eq!(key, Some(Secret::from("sk-old".to_owned())));
-    let connection = home.accounts.0.saved.connection();
-    assert_eq!(connection.release_token, None);
-    assert_eq!(
-        connection.local_managed_claim_sources,
-        [ClaimSource::Discord]
-    );
-    assert!(!home.told().contains(&"used up"));
-}
-
-fn waiting(refused: Result<(), Refusal>) -> Value {
-    let message = refused.unwrap_err().message.unwrap();
-    assert_eq!(message.id, "managed_release.retry_after_ms");
-    serde_json::to_value(&message.values["retry_after_ms"]).unwrap()
 }

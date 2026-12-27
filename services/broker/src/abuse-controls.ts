@@ -4,8 +4,6 @@ import type { PublicErrorClass, PublicErrorCode } from './broker-error';
 import type { BrokerEnv } from './contract';
 import {
   countIssuedInWindow,
-  isTrialHardwareUsed,
-  runOnEntitlements,
   type CapExclusion,
 } from './managed-entitlements';
 import {
@@ -28,7 +26,6 @@ import {
   type BrokerAbuseRuntimeStateValue,
   type BrokerEndpointRateLimitConfig,
   type OpenRouterEntitlementRecord,
-  type QqManagedEntitlementRecord,
 } from './persistence';
 
 export interface RequestAbuseContext {
@@ -50,10 +47,7 @@ export interface AbuseDecision {
   retryAfterMs: number | null;
 }
 
-type ActiveIssuanceBrakeEntitlement =
-  | Pick<OpenRouterEntitlementRecord, 'status'>
-  | Pick<QqManagedEntitlementRecord, 'status'>
-  | null;
+type ActiveIssuanceBrakeEntitlement = Pick<OpenRouterEntitlementRecord, 'status'> | null;
 
 export interface ManagedDailyIssuanceCapState {
   reached: boolean;
@@ -582,8 +576,6 @@ export async function checkVelocityCapHook(
 ): Promise<AbuseDecision | null> {
   const matchingHooks = await listMatchingVelocityCapHooks(db, context);
   const excludedEndpoints = [
-    'POST /v1/trial/challenge/verify/success',
-    'POST /v1/trial/challenge/verify/fail',
     'POST /v1/providers/openrouter/managed-operation/status',
     'POST /v1/providers/openrouter/managed-operation/resume',
     'POST /v1/providers/openrouter/managed-key-delivery/ack',
@@ -700,33 +692,6 @@ async function applySubjectHook(
   };
 }
 
-export async function checkDailyIssuanceCap(
-  db: D1Database,
-  now: Date,
-  currentEntitlement: ActiveIssuanceBrakeEntitlement,
-): Promise<AbuseDecision | null> {
-  if (
-    currentEntitlement?.status === 'pending_release' ||
-    currentEntitlement?.status === 'active'
-  ) {
-    return null;
-  }
-
-  const cap = await getManagedDailyIssuanceCapState(db, now);
-  if (!cap.reached) {
-    return null;
-  }
-
-  return {
-    status: 503,
-    code: 'issuance_suspended',
-    class: 'retryable',
-    message: 'new entitlement issuance is temporarily suspended',
-    subcode: 'global_cap_reached',
-    retryAfterMs: cap.retryAfterMs,
-  };
-}
-
 export async function getManagedDailyIssuanceCapState(
   db: D1Database,
   now: Date,
@@ -767,42 +732,11 @@ export function getManagedDailyIssuanceCapWindow(
   };
 }
 
-export async function hasConflictingHardwareDuplicate(
-  db: D1Database,
-  input: {
-    installationId: string;
-    hardwareHash: string;
-    challengeSaltVersion: number | null;
-    currentSaltVersion: number;
-  },
-): Promise<boolean> {
-  if (
-    input.challengeSaltVersion === null ||
-    input.challengeSaltVersion !== input.currentSaltVersion
-  ) {
-    return false;
-  }
-
-  return isTrialHardwareUsed(
-    db,
-    { hash: input.hardwareHash, saltVersion: input.challengeSaltVersion },
-    input.installationId,
-  );
-}
-
 function getEndpointRateLimitConfigs(
   controls: BrokerAbuseControlsConfigValue,
   endpoint: string,
 ): BrokerEndpointRateLimitConfig[] {
   switch (endpoint) {
-    case 'POST /v1/trial/challenge':
-      return [controls.trialChallenge];
-    case 'POST /v1/trial/challenge/verify':
-      return [controls.trialChallengeVerify];
-    case 'POST /v1/providers/openrouter/issue':
-      return [controls.openrouterIssue];
-    case 'GET /v1/trial/status':
-      return [controls.trialStatus];
     case 'POST /v1/auth/discord/start':
       return [controls.discordAuthStartIp, controls.discordAuthStartInstallation];
     case 'POST /v1/providers/openrouter/discord/issue':
@@ -972,16 +906,13 @@ async function applyRevocationHook(
     const revocation = db
       .prepare(
         `UPDATE managed_entitlements
-            SET revoked = 1,
-                release_session_ref = NULL,
-                release_token_hash = NULL,
-                release_token_expires_at = NULL
+            SET revoked = 1
           WHERE installation_id = ?
             AND budget_usd IS NOT NULL
             AND revoked = 0`,
       )
       .bind(installationId);
-    await runOnEntitlements(db, [revocation]);
+    await revocation.run();
   }
 }
 
@@ -1058,26 +989,6 @@ function validateBrokerAbuseControlsConfig(
     return null;
   }
 
-  const trialChallenge = validateEndpointRateLimitConfig(
-    value.trialChallenge,
-    'POST /v1/trial/challenge',
-    'ip',
-  );
-  const trialChallengeVerify = validateEndpointRateLimitConfig(
-    value.trialChallengeVerify,
-    'POST /v1/trial/challenge/verify',
-    'installation_id',
-  );
-  const openrouterIssue = validateEndpointRateLimitConfig(
-    value.openrouterIssue,
-    'POST /v1/providers/openrouter/issue',
-    'installation_id',
-  );
-  const trialStatus = validateEndpointRateLimitConfig(
-    value.trialStatus,
-    'GET /v1/trial/status',
-    'installation_id',
-  );
   const discordAuthStartIp = validateEndpointRateLimitConfig(
     value.discordAuthStartIp,
     'POST /v1/auth/discord/start',
@@ -1157,10 +1068,6 @@ function validateBrokerAbuseControlsConfig(
   const dailyReport = validateDailyReportConfig(value.dailyReport);
 
   if (
-    !trialChallenge ||
-    !trialChallengeVerify ||
-    !openrouterIssue ||
-    !trialStatus ||
     !discordAuthStartIp ||
     !discordAuthStartInstallation ||
     !discordOpenrouterIssueIp ||
@@ -1185,10 +1092,6 @@ function validateBrokerAbuseControlsConfig(
   }
 
   return {
-    trialChallenge,
-    trialChallengeVerify,
-    openrouterIssue,
-    trialStatus,
     discordAuthStartIp,
     discordAuthStartInstallation,
     discordOpenrouterIssueIp,

@@ -225,26 +225,6 @@ async fn an_answer_is_awaited_for_ten_seconds_and_a_missing_broker_not_at_all() 
 }
 
 #[tokio::test]
-async fn an_old_key_may_be_busy_only_for_the_release_it_was_verified_for() {
-    let home = Home::new().await;
-    let retained = |saved: &mut ManagedConnection| saved.release_token = Some("release".to_owned());
-    home.saved.change(retained).await.unwrap();
-    for (token, code) in [("another", Some(BUSY)), ("release", None)] {
-        let asking = home.installation.for_release(token);
-        let (prepared, ()) = tokio::join!(asking, async {
-            let call = home.broker.called().await;
-            let receipt = receipt(&call.body, "legacy_busy");
-            call.answer(200, &receipt).await;
-        });
-        match (prepared, code) {
-            (Err(failure), Some(code)) => assert_eq!(failure.code, code),
-            (Ok((_, identity)), None) => assert_eq!(identity.algorithm(), "ed25519"),
-            _ => panic!("{token}"),
-        }
-    }
-}
-
-#[tokio::test]
 async fn everyone_waits_as_long_as_the_broker_asked_one_to() {
     let home = Home::new().await;
     let (limited, ()) = tokio::join!(home.identity(), async {
@@ -263,8 +243,7 @@ async fn everyone_waits_as_long_as_the_broker_asked_one_to() {
         (limited.status, limited.retry_after_ms),
         (Some(429), Some(7000))
     );
-    let shared = home.installation.for_release("release").await;
-    let left = shared.err().unwrap().retry_after_ms.unwrap();
+    let left = home.identity().await.unwrap_err().retry_after_ms.unwrap();
     assert!((5000..=7000).contains(&left), "{left}");
     home.broker.nobody_calls().await;
 

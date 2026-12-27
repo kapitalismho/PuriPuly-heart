@@ -18,7 +18,6 @@ import type { BrokerEnv } from './contract';
 import {
   getCredentialEntitlement,
   getSubjectEntitlement,
-  runOnEntitlements,
   type ManagedEntitlement,
 } from './managed-entitlements';
 import {
@@ -246,7 +245,7 @@ async function settleStaleKey(
 async function reserve(c: Context<BrokerEnv>, target: QqAttempt): Promise<QqReservation> {
   const db = c.env.BROKER_DB;
   const nowIso = target.now.toISOString();
-  const [inserted, found] = await runOnEntitlements<ManagedEntitlement>(db, [
+  const [inserted, found] = await db.batch<ManagedEntitlement>([
     db
       .prepare(
         `INSERT INTO managed_entitlements (
@@ -283,26 +282,25 @@ async function reserve(c: Context<BrokerEnv>, target: QqAttempt): Promise<QqRese
   }
   if (current.creation_started_at) return { ok: false, reason: 'lifetime_used' };
 
-  const [reclaimed] = await runOnEntitlements(db, [
-    db
-      .prepare(
-        `UPDATE managed_entitlements
-            SET issue_ref = ?, budget_usd = ?, reserved_at = ?, issued_at = NULL, expires_at = NULL,
-                delivered_at = NULL, creation_started_at = NULL, updated_at = ?
-          WHERE entitlement_id = ? AND issue_ref = ? AND status = 'issuing'
-            AND managed_credential_ref IS NULL AND creation_started_at IS NULL
-          RETURNING entitlement_id`,
-      )
-      .bind(
-        target.issueRef,
-        MANAGED_TRIAL_BUDGET_POLICY.hardLimit,
-        nowIso,
-        nowIso,
-        current.entitlement_id,
-        current.issue_ref,
-      ),
-  ]);
-  return reclaimed?.results.length === 1 ? { ok: true } : { ok: false, reason: 'reservation_failed' };
+  const reclaimed = await db
+    .prepare(
+      `UPDATE managed_entitlements
+          SET issue_ref = ?, budget_usd = ?, reserved_at = ?, issued_at = NULL, expires_at = NULL,
+              delivered_at = NULL, creation_started_at = NULL, updated_at = ?
+        WHERE entitlement_id = ? AND issue_ref = ? AND status = 'issuing'
+          AND managed_credential_ref IS NULL AND creation_started_at IS NULL
+        RETURNING entitlement_id`,
+    )
+    .bind(
+      target.issueRef,
+      MANAGED_TRIAL_BUDGET_POLICY.hardLimit,
+      nowIso,
+      nowIso,
+      current.entitlement_id,
+      current.issue_ref,
+    )
+    .run();
+  return reclaimed.results.length === 1 ? { ok: true } : { ok: false, reason: 'reservation_failed' };
 }
 
 async function keepStaleKey(
@@ -315,17 +313,16 @@ async function keepStaleKey(
   let recorded = false;
   let updateFailed = false;
   try {
-    const [updated] = await runOnEntitlements(db, [
-      db
-        .prepare(
-          `UPDATE managed_entitlements
-              SET status = 'cleanup_required', issued_at = NULL, expires_at = NULL, delivered_at = NULL, updated_at = ?
-            WHERE entitlement_id = ? AND issue_ref = ? AND status = 'issuing' AND managed_credential_ref = ?
-            RETURNING entitlement_id`,
-        )
-        .bind(nowIso, stale.entitlement_id, stale.issue_ref, keyHash),
-    ]);
-    recorded = updated?.results.length === 1;
+    const updated = await db
+      .prepare(
+        `UPDATE managed_entitlements
+            SET status = 'cleanup_required', issued_at = NULL, expires_at = NULL, delivered_at = NULL, updated_at = ?
+          WHERE entitlement_id = ? AND issue_ref = ? AND status = 'issuing' AND managed_credential_ref = ?
+          RETURNING entitlement_id`,
+      )
+      .bind(nowIso, stale.entitlement_id, stale.issue_ref, keyHash)
+      .run();
+    recorded = updated.results.length === 1;
   } catch {
     updateFailed = true;
   }
@@ -342,57 +339,54 @@ async function keepStaleKey(
 
 async function markCreationStarted(db: D1Database, target: QqAttempt): Promise<boolean> {
   const nowIso = target.now.toISOString();
-  const [updated] = await runOnEntitlements(db, [
-    db
-      .prepare(
-        `UPDATE managed_entitlements
-            SET creation_started_at = ?, budget_usd = ?, updated_at = ?
-          WHERE source = 'qq' AND subject_ref = ? AND issue_ref = ? AND status = 'issuing'
-            AND managed_credential_ref IS NULL AND creation_started_at IS NULL
-            AND NOT EXISTS (
-              SELECT 1 FROM managed_operation_attempts
-               WHERE operation_id = ? AND attempt_index = ? AND outcome = 'cleaned'
-            )
-          RETURNING entitlement_id`,
-      )
-      .bind(
-        nowIso,
-        MANAGED_TRIAL_BUDGET_POLICY.hardLimit,
-        nowIso,
-        target.subjectRef,
-        target.issueRef,
-        target.attempt.operation.operation_id,
-        target.attempt.attemptIndex,
-      ),
-  ]);
-  return updated?.results.length === 1;
+  const updated = await db
+    .prepare(
+      `UPDATE managed_entitlements
+          SET creation_started_at = ?, budget_usd = ?, updated_at = ?
+        WHERE source = 'qq' AND subject_ref = ? AND issue_ref = ? AND status = 'issuing'
+          AND managed_credential_ref IS NULL AND creation_started_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM managed_operation_attempts
+             WHERE operation_id = ? AND attempt_index = ? AND outcome = 'cleaned'
+          )
+        RETURNING entitlement_id`,
+    )
+    .bind(
+      nowIso,
+      MANAGED_TRIAL_BUDGET_POLICY.hardLimit,
+      nowIso,
+      target.subjectRef,
+      target.issueRef,
+      target.attempt.operation.operation_id,
+      target.attempt.attemptIndex,
+    )
+    .run();
+  return updated.results.length === 1;
 }
 
 async function attachKey(db: D1Database, target: QqAttempt, keyHash: string): Promise<boolean> {
-  const [updated] = await runOnEntitlements(db, [
-    db
-      .prepare(
-        `UPDATE managed_entitlements
-            SET managed_credential_ref = ?, updated_at = ?
-          WHERE source = 'qq' AND subject_ref = ? AND issue_ref = ? AND status = 'issuing'
-            AND managed_credential_ref IS NULL AND creation_started_at IS NOT NULL
-          RETURNING entitlement_id`,
-      )
-      .bind(keyHash, target.now.toISOString(), target.subjectRef, target.issueRef),
-  ]);
-  return updated?.results.length === 1;
+  const updated = await db
+    .prepare(
+      `UPDATE managed_entitlements
+          SET managed_credential_ref = ?, updated_at = ?
+        WHERE source = 'qq' AND subject_ref = ? AND issue_ref = ? AND status = 'issuing'
+          AND managed_credential_ref IS NULL AND creation_started_at IS NOT NULL
+        RETURNING entitlement_id`,
+    )
+    .bind(keyHash, target.now.toISOString(), target.subjectRef, target.issueRef)
+    .run();
+  return updated.results.length === 1;
 }
 
 async function releaseReservation(db: D1Database, target: QqAttempt, withoutKey: boolean): Promise<void> {
-  await runOnEntitlements(db, [
-    db
-      .prepare(
-        `DELETE FROM managed_entitlements
-          WHERE source = 'qq' AND subject_ref = ? AND issue_ref = ? AND status = 'issuing'
-            AND managed_credential_ref IS NULL AND (creation_started_at IS NULL OR ? = 1)`,
-      )
-      .bind(target.subjectRef, target.issueRef, withoutKey ? 1 : 0),
-  ]);
+  await db
+    .prepare(
+      `DELETE FROM managed_entitlements
+        WHERE source = 'qq' AND subject_ref = ? AND issue_ref = ? AND status = 'issuing'
+          AND managed_credential_ref IS NULL AND (creation_started_at IS NULL OR ? = 1)`,
+    )
+    .bind(target.subjectRef, target.issueRef, withoutKey ? 1 : 0)
+    .run();
 }
 
 function isLifetimeUsed(entitlement: ManagedEntitlement | null): boolean {
@@ -427,7 +421,7 @@ export async function finalizeQqManagedKeyDeliveryAck(
     secrets: resolveRequestNetworkIdentitySecrets(c),
     now: new Date(),
   });
-  const [, , acknowledged, finalized] = await runOnEntitlements(db, [
+  const [, , acknowledged, finalized] = await db.batch([
     db
       .prepare(
         `UPDATE managed_entitlements

@@ -88,15 +88,13 @@ describe('OpenRouter user ID', () => {
 
   it('keeps the IDs that were already sent to OpenRouter', async () => {
     const id = 'ph-or-user-v1_zmPdMJAwX46j84JJDxHRglZWMLeAe8uqXVciPw3sNm8';
-    expect(await deriveManagedOpenRouterUserId({ installationId: 'install-123', secret })).toBe(id);
     expect(await deriveManagedOpenRouterUserId({ issueSource: 'discord', subjectRef: ' install-123 ', secret: ` ${secret} ` })).toBe(id);
     expect(await deriveManagedOpenRouterUserId({ issueSource: 'qq', subjectRef: 'install-123', secret }))
       .toMatch(/^ph-or-user-v1_(?!zmPdMJAwX46)[\w-]{43}$/u);
   });
 
   it('has no ID without an owner or a secret', async () => {
-    expect(await deriveManagedOpenRouterUserId({ installationId: ' ', secret })).toBeNull();
     expect(await deriveManagedOpenRouterUserId({ issueSource: 'qq', subjectRef: ' ', secret })).toBeNull();
-    expect(await deriveManagedOpenRouterUserId({ installationId: 'install-123', secret: ' ' })).toBeNull();
+    expect(await deriveManagedOpenRouterUserId({ issueSource: 'qq', subjectRef: 'install-123', secret: ' ' })).toBeNull();
   });
 });

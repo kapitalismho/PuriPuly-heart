@@ -10,7 +10,7 @@ import { createTestBrokerEnv, type TestBrokerEnv } from './sqlite-d1';
 const OPENROUTER = 'https://openrouter.ai/api/v1';
 const MINUTE_MS = 60_000;
 
-export interface ProviderKey {
+interface ProviderKey {
   hash: string;
   name: string;
   secret?: string;
@@ -51,18 +51,10 @@ export class OpenRouterWorld {
     return this.env.__db;
   }
 
-  async post(path: string, body: unknown, ip = '198.51.100.7', headers: Record<string, string> = {}): Promise<Response> {
-    return this.public(`https://puripuly-broker.salee.sarl${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-    }, ip);
-  }
-
-  async public(url: string, init: RequestInit, ip = '198.51.100.7'): Promise<Response> {
+  async public(url: string, init: RequestInit): Promise<Response> {
     if (url.startsWith(OPENROUTER)) return this.fetch(new Request(url, init));
     const request = new Request(url, init);
-    request.headers.set('cf-connecting-ip', ip);
+    request.headers.set('cf-connecting-ip', '198.51.100.7');
     const response = await app.fetch(request, this.env as unknown as BrokerBindings, {
       waitUntil: (promise: Promise<unknown>) => { this.background.push(promise); },
       passThroughOnException() {},

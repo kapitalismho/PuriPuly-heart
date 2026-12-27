@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import app from '../src/index';
-import { getManagedOperation, listManagedOperationAttempts } from '../src/managed-operation';
+import { getManagedOperation, listManagedOperationAttempts, providerKeyNameForOperationAttempt } from '../src/managed-operation';
 import {
   insertSubjectHook,
   insertVelocityCapHook,
@@ -19,7 +19,7 @@ import {
   type SignedDiscordIssueRequestInput,
 } from './test-support/installation-proof';
 import { buildManagedOperationId, buildManagedOperationResumeToken } from './test-support/managed-operation';
-import { createTestBrokerEnv, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
+import { createTestBrokerEnv, insertEntitlement, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
 import { postDiscordIssue, postDiscordStart, seedBoundEd25519Installation } from './test-support/trial-api';
 
 const NOW = '2026-04-30T06:00:00.000Z';
@@ -121,7 +121,6 @@ describe('Discord key issuance', () => {
     insertInstallation(env, HOME, keyPair.devicePublicKey, 'hardware-before');
     insertEntitlement(env, {
       source: 'trial', subject_ref: HOME, installation_id: HOME, status: 'available', hardware_hash: 'hardware-before',
-      release_session_ref: 'release-session', release_token_hash: 'release-token', release_token_expires_at: THREE_MONTHS_LATER,
     });
     const signIn = await start(env, keyPair);
     upstream();
@@ -129,7 +128,7 @@ describe('Discord key issuance', () => {
     expect((await postDiscordIssue(env, await issueRequest(signIn))).status).toBe(200);
     expect(entitlements(env)).toEqual([expect.objectContaining({
       source: 'discord', subject_ref: subjectOf(ME), installation_id: HOME, status: 'delivery_pending',
-      managed_credential_ref: 'hash-child-1', hardware_hash: HARDWARE, release_session_ref: null, release_token_hash: null,
+      managed_credential_ref: 'hash-child-1', hardware_hash: HARDWARE,
     })]);
   });
 
@@ -440,9 +439,6 @@ describe('Discord key issuance', () => {
     ['the key of another account on this installation is still being cleaned up', (env) => insertEntitlement(env, {
       subject_ref: subjectOf(SOMEONE_ELSE), installation_id: HOME, status: 'cleanup_required', managed_credential_ref: 'orphan', hardware_hash: 'hardware-before',
     }), 410, alreadyIssuing],
-    ['the trial of this installation is being issued', (env) => insertEntitlement(env, {
-      source: 'trial', subject_ref: HOME, installation_id: HOME, status: 'available', managed_credential_ref: '__issue_lock__:claim',
-    }), 500, notReserved],
     ['the reservation cannot be written', (env) => env.__db.exec(
       `CREATE TRIGGER fault BEFORE UPDATE ON installations BEGIN SELECT RAISE(ABORT, 'fault'); END`,
     ), 500, notReserved],
@@ -661,6 +657,29 @@ describe('Discord key issuance', () => {
     expect(entitlements(signIn.env)).toEqual([expect.objectContaining({ revoked: 1, status: 'issuing', issued_at: null })]);
   });
 
+  it('gives a key to a person whose old attempt has no key anywhere, once cron has read the whole listing', async () => {
+    const env = createTestBrokerEnv();
+    const operationId = buildManagedOperationId();
+    const then = '2026-02-10T06:00:00.000Z';
+    env.__db.prepare(
+      `INSERT INTO managed_operations (operation_id, issue_source, subject_ref, installation_id, state, attempt_count, current_attempt_index,
+         resume_token_hash, auth_expires_at, failure_reason, client_action, created_at, updated_at, cleanup_settled)
+       VALUES (?, 'discord', ?, ?, 'FAILED', 1, 1, 'ph-mop-resume-v1_' || printf('%064d', 0), ?, 'authorization_expired', 'action_required', ?, ?, 1)`,
+    ).run(operationId, subjectOf(ME), HOME, then, then, then);
+    env.__db.prepare(
+      `INSERT INTO managed_operation_attempts (operation_id, attempt_index, provider_key_name, outcome, created_at, updated_at,
+         create_in_flight, legacy_cleanup_state, legacy_cleanup_checked_at, scan_offset)
+       VALUES (?, 1, ?, 'cleaned', ?, ?, 0, 'pending', ?, 600)`,
+    ).run(operationId, providerKeyNameForOperationAttempt(operationId, 'discord', 1), then, then, then);
+    upstream({ otherKeys: 605 });
+
+    await app.scheduled({ scheduledTime: Date.now() } as never, env as never, {} as never);
+    const answer = await postDiscordIssue(env, await issueRequest(await start(env)));
+
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ openrouter_api_key: 'sk-child-1' });
+  });
+
   it('gives one key to a sign-in used twice at once', async () => {
     const signIn = await start();
     const outside = upstream();
@@ -676,17 +695,7 @@ describe('Discord key issuance', () => {
 
 const ISSUED = {
   source: 'discord', status: 'active', managed_credential_ref: 'key-before', issued_at: NOW, expires_at: THREE_MONTHS_LATER, delivered_at: NOW,
-};
-
-function insertEntitlement(env: TestBrokerEnv, fields: Record<string, string | number | null>): void {
-  const row: Record<string, string | number | null> = {
-    source: 'discord', budget_usd: 0.07, reserved_at: fields.source === 'trial' ? null : NOW, created_at: NOW, updated_at: NOW,
-    hardware_hash_salt_version: fields.hardware_hash ? 7 : null, ...fields,
-  };
-  const columns = Object.keys(row);
-  env.__db.prepare(`INSERT INTO managed_entitlements (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
-    .run(...Object.values(row));
-}
+} as const;
 
 function entitlements(env: TestBrokerEnv): Body[] {
   return env.__db.prepare('SELECT * FROM managed_entitlements ORDER BY source, subject_ref').all();
@@ -757,6 +766,7 @@ interface Upstream {
   tokenStatus?: number;
   userStatus?: number;
   create?: 'lost' | 400 | 503;
+  otherKeys?: number;
   guardrailFails?: boolean;
   cleanupFails?: boolean;
   failure?: string;
@@ -768,6 +778,7 @@ interface Upstream {
 function upstream(options: Upstream = {}) {
   const requests: { call: string; body: string }[] = [];
   const keys = new Map<string, string>();
+  const others = Array.from({ length: options.otherKeys ?? 0 }, (_, index) => [`other-${index}`, `other-${index}`]);
   const fails = (status: number) => Response.json({ error: { message: options.failure ?? 'failed' } }, { status });
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
@@ -787,7 +798,7 @@ function upstream(options: Upstream = {}) {
       if (options.users) return Response.json({ id: options.users[token], verified: true });
       return token === 'discord-access-token' ? Response.json(options.user ?? { id: ME, verified: true }) : fails(401);
     }
-    if (call === `POST ${ALERT_URL}`) return new Response(null, { status: 204 });
+    if (call.startsWith('POST https://discord.test/')) return new Response(null, { status: 204 });
     if (call === `POST ${KEYS_URL}`) {
       await options.onCreate?.();
       if (options.create === 'lost') throw new TypeError(options.failure ?? 'lost');
@@ -801,7 +812,8 @@ function upstream(options: Upstream = {}) {
       return options.guardrailFails ? fails(500) : Response.json({ assigned_count: 1 });
     }
     if (url.startsWith(`${KEYS_URL}?`)) {
-      return Response.json({ data: [...keys].map(([hash, name]) => ({ hash, name, limit: 0.07 })) });
+      const offset = Number(new URL(url).searchParams.get('offset'));
+      return Response.json({ data: [...others, ...keys].slice(offset, offset + 100).map(([hash, name]) => ({ hash, name, limit: 0.07 })) });
     }
     if (options.cleanupFails) return fails(500);
     const hash = url.slice(KEYS_URL.length + 1);

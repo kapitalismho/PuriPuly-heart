@@ -76,7 +76,6 @@ async fn a_request_that_makes_a_key_may_take_twice_as_long() {
             broker.ask(Question::Resume, Source::Discord, &ticket),
         )
         .await,
-        waits(asked, broker.exchange(&body)).await,
     ];
     let expected = [
         ("/v1/auth/discord/start", 30),
@@ -85,7 +84,6 @@ async fn a_request_that_makes_a_key_may_take_twice_as_long() {
         ("/v1/providers/openrouter/discord/issue", 60),
         ("/v1/auth/qq/assert", 60),
         ("/v1/providers/openrouter/managed-operation/resume", 60),
-        ("/v1/providers/openrouter/issue", 60),
     ];
     assert_eq!(seen, expected.map(|(path, limit)| (path.to_owned(), limit)));
 }

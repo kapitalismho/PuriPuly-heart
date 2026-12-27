@@ -9,12 +9,6 @@ import {
   type BrokerEnv,
 } from './contract';
 import {
-  handleTrialChallenge,
-  handleTrialChallengeVerify,
-  handleTrialStatus,
-} from './trial-handshake';
-import { handleOpenRouterIssue } from './openrouter-issue';
-import {
   handleDiscordAuthStart,
   handleDiscordOpenRouterIssue,
 } from './discord-managed-issue';
@@ -66,21 +60,16 @@ app.post('/v1/puri/token', bodyLimit({
 }), handlePuriToken);
 app.post(INSTALLATION_ROTATE_PATH, limitRequestBody(8192), handleInstallationRotate);
 app.post('/v1/photo/access', bodyLimit({ maxSize: 4096 }), handlePhotoAccess);
-app.post('/v1/trial/challenge', limitRequestBody(4096), handleTrialChallenge);
-app.post('/v1/trial/challenge/verify', limitRequestBody(8192), handleTrialChallengeVerify);
-app.get('/v1/trial/status', (c, next) => {
-  const queryStart = c.req.url.indexOf('?');
-  if (queryStart >= 0 && c.req.url.length - queryStart - 1 > 2048) {
-    return errorResponse(c, 400, {
-      code: 'invalid_request', class: 'terminal', message: 'Trial status query is too large',
-    });
-  }
-  return next();
-}, handleTrialStatus);
 app.post('/v1/auth/discord/start', limitRequestBody(8192), handleDiscordAuthStart);
 app.post('/v1/auth/qq/assert', handleQqAuthAssert);
 app.post('/v1/telemetry/app-active-day', handleAppActiveDay);
-app.post('/v1/providers/openrouter/issue', limitRequestBody(8192), handleOpenRouterIssue);
+app.post('/v1/providers/openrouter/issue', (c) => errorResponse(c, 410, {
+  code: 'challenge_expired',
+  class: 'retryable',
+  subcode: 'release_token_expired',
+  message: 'release_token has expired and must be reissued',
+  retryAfterMs: 0,
+}));
 app.post('/v1/providers/openrouter/discord/issue', limitRequestBody(16384), handleDiscordOpenRouterIssue);
 app.post('/v1/providers/openrouter/managed-key-delivery/ack', handleManagedKeyDeliveryAck);
 app.post('/v1/providers/openrouter/managed-operation/status', handleManagedOperationStatus);

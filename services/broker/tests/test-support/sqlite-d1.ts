@@ -1,6 +1,7 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { accountingDatabase } from '../../../agent-relay/tests/fixtures';
 
+import type { ManagedEntitlement } from '../../src/managed-entitlements';
 import { applyBrokerMigrations, createMigratedBrokerDatabase } from './migrations';
 import {
   resolveNetworkIdentitySecrets,
@@ -216,61 +217,16 @@ export function createTestBrokerEnv(options: SqliteD1Hooks & { throughMigration?
 
 export function insertEntitlement(
   env: TestBrokerEnv,
-  input: {
-    installation_id: string;
-    status: 'pending_release' | 'active' | 'expired' | 'revoked';
-    budget_usd: number;
-    managed_credential_ref?: string | null;
-    issued_at?: string | null;
-    expires_at?: string | null;
-    release_session_ref?: string | null;
-    release_token_hash?: string | null;
-    release_token_expires_at?: string | null;
-    verified_hardware_hash?: string | null;
-    verified_hardware_hash_salt_version?: number | null;
-    discord_user_ref?: string | null;
-    discord_issue_status?: 'issuing' | 'delivery_pending' | 'active' | 'failed' | 'cleanup_required' | null;
-    discord_issue_reserved_at?: string | null;
-    discord_issue_delivered_at?: string | null;
-  },
+  fields: Pick<ManagedEntitlement, 'subject_ref' | 'status'> & Partial<ManagedEntitlement>,
 ): void {
-  env.__db
-    .prepare(
-      `INSERT INTO openrouter_entitlements (
-          installation_id,
-          status,
-          budget_usd,
-          managed_credential_ref,
-          issued_at,
-          expires_at,
-          release_session_ref,
-          release_token_hash,
-          release_token_expires_at,
-          verified_hardware_hash,
-          verified_hardware_hash_salt_version,
-          discord_user_ref,
-          discord_issue_status,
-          discord_issue_reserved_at,
-          discord_issue_delivered_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      input.installation_id,
-      input.status,
-      input.budget_usd,
-      input.managed_credential_ref ?? null,
-      input.issued_at ?? null,
-      input.expires_at ?? null,
-      input.release_session_ref ?? null,
-      input.release_token_hash ?? null,
-      input.release_token_expires_at ?? null,
-      input.verified_hardware_hash ?? null,
-      input.verified_hardware_hash_salt_version ?? null,
-      input.discord_user_ref ?? null,
-      input.discord_issue_status ?? null,
-      input.discord_issue_reserved_at ?? null,
-      input.discord_issue_delivered_at ?? null,
-    );
+  const at = fields.reserved_at ?? new Date().toISOString();
+  const row = {
+    source: 'discord', budget_usd: 0.07, reserved_at: fields.source === 'trial' ? null : at, created_at: at, updated_at: at,
+    hardware_hash_salt_version: fields.hardware_hash ? 7 : null, ...fields,
+  };
+  const columns = Object.keys(row);
+  env.__db.prepare(`INSERT INTO managed_entitlements (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+    .run(...Object.values(row));
 }
 
 export async function seedRequestEvent(

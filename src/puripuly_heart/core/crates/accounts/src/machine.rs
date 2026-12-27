@@ -50,14 +50,6 @@ pub struct Delivery {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Exchanged {
-    pub key: Secret,
-    pub reference: Option<String>,
-    pub expires_at: Option<String>,
-    pub user: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub delivery_id: String,
     pub reference: String,
@@ -84,10 +76,6 @@ pub enum Edit {
         active: bool,
     },
     ClearRelease,
-    Exchange {
-        reference: Option<String>,
-        expires_at: Option<String>,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,8 +120,6 @@ pub enum Trouble {
     DeliveryUnsaved,
     KeyRequired,
     ReleaseUnverified,
-    Exchange,
-    ExchangeUnstored,
     Cancelled,
 }
 
@@ -151,7 +137,6 @@ pub enum Outside {
     Status(Ticket),
     Resume(Ticket),
     Acknowledge(Receipt),
-    Exchange,
     Pause { ms: u64 },
 }
 
@@ -185,7 +170,6 @@ pub enum Event {
     Status(Standing),
     Resumed(Option<Standing>),
     Acknowledged(Acknowledged),
-    Exchanged(Result<Exchanged, ReleaseSpent>),
     Paused,
     Cancel,
 }
@@ -208,9 +192,6 @@ pub enum Acknowledged {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReleaseSpent(pub bool);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Asked {
     Nothing,
     Refused,
@@ -226,7 +207,6 @@ enum Then {
     Issue,
     Acknowledge(Receipt),
     Look,
-    Exchanged,
     KeyCheck(Source),
     End(Result<(), Trouble>),
 }
@@ -418,19 +398,11 @@ impl Edit {
                     forget_acknowledgement(saved);
                 }
             }
-            Self::ClearRelease => clear_release(saved),
-            Self::Exchange {
-                reference,
-                expires_at,
-            } => {
-                let reference = reference
-                    .or_else(|| saved.active_managed_credential_ref.clone())
-                    .or_else(|| expires_at.clone())
-                    .unwrap_or_else(|| saved.installation_id.clone());
-                activate(saved, &reference);
-                saved.active_managed_expires_at = expires_at;
-                claim(saved, ClaimSource::Discord);
-                clear_release(saved);
+            Self::ClearRelease => {
+                saved.release_token = None;
+                saved.release_token_expires_at = None;
+                saved.verified_hardware_hash = None;
+                saved.verified_hardware_hash_salt_version = None;
             }
         }
     }
@@ -466,13 +438,6 @@ fn forget_acknowledgement(saved: &mut ManagedConnection) {
     saved.pending_delivery_ack_expires_at = None;
 }
 
-fn clear_release(saved: &mut ManagedConnection) {
-    saved.release_token = None;
-    saved.release_token_expires_at = None;
-    saved.verified_hardware_hash = None;
-    saved.verified_hardware_hash_salt_version = None;
-}
-
 impl Machine {
     pub fn begin(goal: Goal, kept: Kept) -> (Self, Effect) {
         let mut machine = Self {
@@ -505,7 +470,6 @@ impl Machine {
             Event::Status(standing) => self.stands(standing),
             Event::Resumed(standing) => self.resumed(standing),
             Event::Acknowledged(answer) => self.acknowledged(answer),
-            Event::Exchanged(answer) => self.exchanged(answer),
             Event::Paused => self.ask(),
             Event::Cancel => end(Trouble::Cancelled),
         }
@@ -877,50 +841,14 @@ impl Machine {
         if self.kept.usable(source) == Reading::Found(()) {
             return Effect::End(Ok(()));
         }
-        let filled =
-            |text: &Option<String>| text.as_ref().is_some_and(|text| !text.trim().is_empty());
-        let saved = &self.kept.saved;
-        if source == Source::Qq || !filled(&saved.release_token) {
+        let token = self.kept.saved.release_token.as_ref();
+        if source == Source::Qq || token.is_none_or(|token| token.trim().is_empty()) {
             return end(Trouble::KeyRequired);
-        }
-        if filled(&saved.verified_hardware_hash)
-            && saved.verified_hardware_hash_salt_version.is_some()
-        {
-            return Effect::Outside(Outside::Exchange);
         }
         self.write(
             [Write::Settings(Edit::ClearRelease)].into(),
             Then::End(Err(Trouble::ReleaseUnverified)),
         )
-    }
-
-    fn exchanged(&mut self, answer: Result<Exchanged, ReleaseSpent>) -> Effect {
-        let source = self.goal.source();
-        let exchanged = match answer {
-            Ok(exchanged) => exchanged,
-            Err(ReleaseSpent(spent)) => {
-                let clear = spent.then_some(Write::Settings(Edit::ClearRelease));
-                return self.write(
-                    clear.into_iter().collect(),
-                    Then::End(Err(Trouble::Exchange)),
-                );
-            }
-        };
-        let mut writes = VecDeque::from([Write::Key(source, Some(exchanged.key))]);
-        if let Some(user) = exchanged.user {
-            writes.push_back(Write::User {
-                user,
-                installation_id: self.kept.saved.installation_id.clone(),
-            });
-        }
-        writes.extend([
-            Write::Binding(source, None),
-            Write::Settings(Edit::Exchange {
-                reference: exchanged.reference,
-                expires_at: exchanged.expires_at,
-            }),
-        ]);
-        self.write(writes, Then::Exchanged)
     }
 
     fn write(&mut self, writes: VecDeque<Write>, then: Then) -> Effect {
@@ -947,7 +875,6 @@ impl Machine {
             Then::Authorize => Effect::Outside(Outside::Authorize),
             Then::Issue => self.issue(),
             Then::Acknowledge(receipt) => self.acknowledge(receipt),
-            Then::Exchanged => Effect::End(Ok(())),
             Then::End(result) => Effect::End(result),
         }
     }
@@ -960,7 +887,6 @@ impl Machine {
         }
         match write {
             Write::User { .. } => self.next_write(),
-            _ if self.then == Then::Exchanged => end(Trouble::ExchangeUnstored),
             Write::Key(..) => end(Trouble::KeyUnstored),
             Write::Binding(..) => end(Trouble::BindingUnstored),
             Write::AckToken(_, Some(_)) => end(Trouble::AckTokenUnstored),
@@ -978,7 +904,7 @@ impl Machine {
             },
             Write::AckToken(_, None)
             | Write::ResumeToken(None)
-            | Write::Settings(Edit::ClearRelease | Edit::Exchange { .. }) => self.next_write(),
+            | Write::Settings(Edit::ClearRelease) => self.next_write(),
         }
     }
 }

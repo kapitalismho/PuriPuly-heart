@@ -10,7 +10,7 @@ use puripuly_secrets::{ManagedIdentity, Rotation, RotationRequest, SavedIdentity
 use puripuly_settings::{ClaimSource, ManagedConnection};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE};
 use serde_json::Value;
-use tokio::sync::{Mutex, OwnedMutexGuard, watch};
+use tokio::sync::{Mutex, watch};
 use url::Url;
 
 use crate::machine::{Kept, Reading};
@@ -29,17 +29,15 @@ const FAILED: &str = "installation_rotation_failed";
 #[derive(Clone)]
 pub struct Installation(Arc<Shared>);
 
-pub(crate) type Turn = OwnedMutexGuard<Option<Wait>>;
-
 struct Shared {
     saved: Saved,
     clients: HttpClients,
     configuration: watch::Sender<Configuration>,
     loopback: bool,
-    turn: Arc<Mutex<Option<Wait>>>,
+    turn: Mutex<Option<Wait>>,
 }
 
-pub(crate) struct Wait {
+struct Wait {
     origin: Url,
     until: Instant,
     failure: Failure,
@@ -70,7 +68,7 @@ impl Installation {
             clients,
             configuration,
             loopback,
-            turn: Arc::default(),
+            turn: Mutex::default(),
         }))
     }
 
@@ -89,21 +87,9 @@ impl Installation {
         let origin = first_party_origin(origin, shared.loopback);
         let work = tokio::spawn(async move {
             let mut turn = shared.turn.lock().await;
-            shared.prepare(origin, None, &mut turn).await.map(Arc::new)
+            shared.prepare(origin, &mut turn).await.map(Arc::new)
         });
         work.await.unwrap_or_else(|_| Err(stopped()))
-    }
-
-    pub(crate) async fn for_release(
-        &self,
-        token: &str,
-    ) -> Result<(Turn, ManagedIdentity), Failure> {
-        let mut turn = Arc::clone(&self.0.turn).lock_owned().await;
-        let identity = self
-            .0
-            .prepare(self.origin(), Some(token), &mut turn)
-            .await?;
-        Ok((turn, identity))
     }
 
     pub(crate) fn origin(&self) -> Option<Url> {
@@ -131,7 +117,6 @@ impl Shared {
     async fn prepare(
         &self,
         origin: Option<Url>,
-        release_token: Option<&str>,
         wait: &mut Option<Wait>,
     ) -> Result<ManagedIdentity, Failure> {
         let active = self.local().await?;
@@ -175,13 +160,7 @@ impl Shared {
         };
         let provisional = match rotated {
             Rotated::Committed => None,
-            Rotated::LegacyBusy => {
-                let retained = self.saved.connection().release_token;
-                return rotation
-                    .into_legacy()
-                    .filter(|_| release_token.is_some() && retained.as_deref() == release_token)
-                    .ok_or_else(|| failure(BUSY, FailureCategory::Unavailable));
-            }
+            Rotated::LegacyBusy => return Err(failure(BUSY, FailureCategory::Unavailable)),
             Rotated::Unregistered if self.owns_a_key().await? => {
                 return Err(failure(FAILED, FailureCategory::Provider));
             }

@@ -7,7 +7,7 @@ use puripuly_secrets::{Secret, SecretStore, names};
 use puripuly_settings::{Keeper, ManagedConnection};
 use tokio::sync::{mpsc, watch};
 
-use crate::attempt::{self, Attempt, Proving, ReleaseWait};
+use crate::attempt::{self, Attempt, Proving};
 use crate::machine::Goal;
 use crate::saved::{Saved, key_name, stopped};
 use crate::usage::{self, Usage};
@@ -124,7 +124,6 @@ pub(crate) struct Inner {
     observing: tokio::sync::Mutex<()>,
     signing: Mutex<Option<watch::Sender<bool>>>,
     stopping: watch::Sender<bool>,
-    release_wait: Mutex<Option<ReleaseWait>>,
     usage: Mutex<Option<Checked>>,
     first_check: watch::Receiver<Option<bool>>,
     status: watch::Sender<Status>,
@@ -169,7 +168,6 @@ fn start_with(
         observing: tokio::sync::Mutex::default(),
         signing: Mutex::default(),
         stopping: watch::Sender::new(false),
-        release_wait: Mutex::default(),
         usage: Mutex::default(),
         first_check,
         status: watch::Sender::new(Status {
@@ -334,10 +332,6 @@ impl Inner {
 
     pub(crate) fn report(&self, failure: Failure) {
         let _ = self.reports.send(Report::Failed(failure));
-    }
-
-    pub(crate) fn release_wait(&self) -> MutexGuard<'_, Option<ReleaseWait>> {
-        lock(&self.release_wait)
     }
 
     async fn sign_in(

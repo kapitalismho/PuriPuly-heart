@@ -11,7 +11,6 @@ import type { BrokerIssueSuccessSource, ManagedKeyDeliveryRecord } from './persi
 import { finalizeQqManagedKeyDeliveryAck } from './qq-managed-issue';
 import { timingSafeEqualHex } from './network-identity';
 import { MANAGED_CLEANUP_CLAIM_TTL_MS, MANAGED_CLEANUP_RETRY_MS } from './managed-cleanup';
-import { runOnEntitlements } from './managed-entitlements';
 
 const DELIVERY_ID_PREFIX = 'ph-delivery-v1_';
 const ACK_TOKEN_HASH_PREFIX = 'ph-delivery-ack-token-v1_';
@@ -183,57 +182,55 @@ export async function listStalePendingManagedKeyDeliveries(
   db: D1Database,
   input: { now: Date; limit: number },
 ): Promise<ManagedKeyDeliveryRecord[]> {
-  const [result] = await runOnEntitlements<ManagedKeyDeliveryRecord>(db, [
-    db.prepare(
-      `WITH due AS (
-         SELECT * FROM managed_key_deliveries WHERE status = 'pending' AND expires_at < ?
-         UNION ALL
-         SELECT * FROM managed_key_deliveries
-          WHERE status = 'expired' AND failure_reason = '${STALE_DELIVERY_CLEANUP_CLAIM_REASON}' AND failed_at <= ?
-         UNION ALL
-         SELECT * FROM managed_key_deliveries WHERE status = 'cleanup_required' AND (failed_at IS NULL OR failed_at <= ?)
-       ), awaiting_activation AS (
-         SELECT operation_id, current_attempt_index FROM managed_operations WHERE state = 'DELIVERY_PENDING'
-         UNION ALL
-         SELECT operation_id, current_attempt_index FROM managed_operations WHERE state = 'FAILED' AND cleanup_settled = 0
-       ), candidate AS (
-         SELECT delivery.* FROM awaiting_activation operation
-           CROSS JOIN managed_key_deliveries delivery ON delivery.operation_id = operation.operation_id
-             AND delivery.attempt_index = operation.current_attempt_index
-          WHERE delivery.status = 'acknowledged'
-         UNION ALL
-         SELECT delivery.* FROM due delivery
-          WHERE delivery.operation_id IS NULL OR delivery.attempt_index IS NULL OR (
-            EXISTS (SELECT 1 FROM broker_issue_success_events event
-              WHERE event.issue_source = delivery.issue_source AND event.managed_credential_ref = delivery.managed_credential_ref)
-            AND EXISTS (SELECT 1 FROM managed_entitlements entitlement
-              WHERE entitlement.managed_credential_ref = delivery.managed_credential_ref
-                AND entitlement.source = delivery.issue_source AND entitlement.status = 'active'
-                AND entitlement.revoked = 0 AND entitlement.delivered_at IS NOT NULL)
-          )
-       )
-       SELECT delivery_id, issue_source, subject_ref, installation_id, managed_credential_ref,
-              ack_token_hash, status, created_at, expires_at, acknowledged_at,
-              failed_at, failure_reason, operation_id, attempt_index
-         FROM candidate
-        ORDER BY COALESCE(failed_at, expires_at), delivery_id
-        LIMIT ?`,
-    ).bind(
-      input.now.toISOString(),
-      new Date(input.now.getTime() - MANAGED_CLEANUP_CLAIM_TTL_MS).toISOString(),
-      new Date(input.now.getTime() - MANAGED_CLEANUP_RETRY_MS).toISOString(),
-      input.limit,
-    ),
-  ]);
+  const result = await db.prepare(
+    `WITH due AS (
+       SELECT * FROM managed_key_deliveries WHERE status = 'pending' AND expires_at < ?
+       UNION ALL
+       SELECT * FROM managed_key_deliveries
+        WHERE status = 'expired' AND failure_reason = '${STALE_DELIVERY_CLEANUP_CLAIM_REASON}' AND failed_at <= ?
+       UNION ALL
+       SELECT * FROM managed_key_deliveries WHERE status = 'cleanup_required' AND (failed_at IS NULL OR failed_at <= ?)
+     ), awaiting_activation AS (
+       SELECT operation_id, current_attempt_index FROM managed_operations WHERE state = 'DELIVERY_PENDING'
+       UNION ALL
+       SELECT operation_id, current_attempt_index FROM managed_operations WHERE state = 'FAILED' AND cleanup_settled = 0
+     ), candidate AS (
+       SELECT delivery.* FROM awaiting_activation operation
+         CROSS JOIN managed_key_deliveries delivery ON delivery.operation_id = operation.operation_id
+           AND delivery.attempt_index = operation.current_attempt_index
+        WHERE delivery.status = 'acknowledged'
+       UNION ALL
+       SELECT delivery.* FROM due delivery
+        WHERE delivery.operation_id IS NULL OR delivery.attempt_index IS NULL OR (
+          EXISTS (SELECT 1 FROM broker_issue_success_events event
+            WHERE event.issue_source = delivery.issue_source AND event.managed_credential_ref = delivery.managed_credential_ref)
+          AND EXISTS (SELECT 1 FROM managed_entitlements entitlement
+            WHERE entitlement.managed_credential_ref = delivery.managed_credential_ref
+              AND entitlement.source = delivery.issue_source AND entitlement.status = 'active'
+              AND entitlement.revoked = 0 AND entitlement.delivered_at IS NOT NULL)
+        )
+     )
+     SELECT delivery_id, issue_source, subject_ref, installation_id, managed_credential_ref,
+            ack_token_hash, status, created_at, expires_at, acknowledged_at,
+            failed_at, failure_reason, operation_id, attempt_index
+       FROM candidate
+      ORDER BY COALESCE(failed_at, expires_at), delivery_id
+      LIMIT ?`,
+  ).bind(
+    input.now.toISOString(),
+    new Date(input.now.getTime() - MANAGED_CLEANUP_CLAIM_TTL_MS).toISOString(),
+    new Date(input.now.getTime() - MANAGED_CLEANUP_RETRY_MS).toISOString(),
+    input.limit,
+  ).all<ManagedKeyDeliveryRecord>();
 
-  return result?.results ?? [];
+  return result.results;
 }
 
 export async function claimStaleManagedKeyDeliveryCleanup(
   db: D1Database,
   input: { delivery: ManagedKeyDeliveryRecord; claimedAt: string },
 ): Promise<boolean> {
-  const [result] = await runOnEntitlements(db, [db.prepare(
+  const result = await db.prepare(
     `UPDATE managed_key_deliveries
         SET status = 'expired', failed_at = ?, failure_reason = ?
       WHERE delivery_id = ? AND managed_credential_ref = ?
@@ -257,9 +254,9 @@ export async function claimStaleManagedKeyDeliveryCleanup(
     STALE_DELIVERY_CLEANUP_CLAIM_REASON,
     input.delivery.failed_at,
     new Date(Date.parse(input.claimedAt) - MANAGED_CLEANUP_CLAIM_TTL_MS).toISOString(),
-  )]);
+  ).run();
 
-  return (result?.meta.changes ?? 0) === 1;
+  return result.meta.changes === 1;
 }
 
 export async function acknowledgeManagedKeyDeliveryCleanupClaim(

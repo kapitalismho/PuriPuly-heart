@@ -5,7 +5,7 @@ import { handleScheduled, reconcileStaleManagedKeyDeliveries } from '../src/sche
 import { updateAbuseControls } from './test-support/abuse-controls';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import { ACK_PATH, controlledProvider, workerPost } from './test-support/managed-recovery';
-import { createTestBrokerEnv, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
+import { createTestBrokerEnv, insertEntitlement, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
 
 const ISSUED_AT = '2026-07-05T00:00:00.000Z';
 const KEY = 'key-delivered';
@@ -16,22 +16,18 @@ type Source = 'discord' | 'qq';
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(minutesLater(1)); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-async function deliver(env: TestBrokerEnv, source: Source, status = 'delivery_pending') {
+async function deliver(env: TestBrokerEnv, source: Source, status: 'delivery_pending' | 'active' = 'delivery_pending') {
   const db = env.__db;
-  const deliveredAt = status === 'active' ? ISSUED_AT : null;
   if (source === 'discord') {
     db.exec(`INSERT INTO installations (installation_id, device_public_key, app_version) VALUES ('installation', 'device', '1.0.0')`);
-    db.prepare(`INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
-      VALUES ('ph-discord-user-v1_owner', 'installation', 'issuing', ?, ?)`).run(ISSUED_AT, ISSUED_AT);
-    db.prepare(`INSERT INTO openrouter_entitlements (installation_id, status, budget_usd, managed_credential_ref, issued_at, expires_at,
-        discord_user_ref, discord_issue_status, discord_issue_reserved_at, discord_issue_delivered_at)
-      VALUES ('installation', ?, 0.07, ?, ?, '2026-10-05T00:00:00.000Z', 'ph-discord-user-v1_owner', ?, ?, ?)`)
-      .run(status === 'active' ? 'active' : 'pending_release', KEY, ISSUED_AT, status, ISSUED_AT, deliveredAt);
-  } else {
-    db.prepare(`INSERT INTO qq_managed_entitlements (qq_subject_ref, status, issue_ref, managed_credential_ref, budget_usd, reserved_at,
-        issued_at, expires_at, delivered_at) VALUES ('ph-qq-subject-v1_owner', ?, 'issue', ?, 0.07, ?, ?, '2026-10-05T00:00:00.000Z', ?)`)
-      .run(status, KEY, ISSUED_AT, ISSUED_AT, deliveredAt);
   }
+  insertEntitlement(env, {
+    source, status, managed_credential_ref: KEY, reserved_at: ISSUED_AT, issued_at: ISSUED_AT, expires_at: '2026-10-05T00:00:00.000Z',
+    delivered_at: status === 'active' ? ISSUED_AT : null,
+    ...(source === 'discord'
+      ? { subject_ref: 'ph-discord-user-v1_owner', installation_id: 'installation' }
+      : { subject_ref: 'ph-qq-subject-v1_owner', issue_ref: 'issue' }),
+  });
   const delivery = await createManagedKeyDelivery(env.BROKER_DB, {
     issueSource: source, subjectRef: source === 'discord' ? 'ph-discord-user-v1_owner' : 'ph-qq-subject-v1_owner',
     installationId: source === 'discord' ? 'installation' : null, managedCredentialRef: KEY,
@@ -50,7 +46,7 @@ describe('managed key acknowledgement', () => {
   it('explains a wrong acknowledgement without repeating its token and leaves the delivery open', async () => {
     const env = createTestBrokerEnv();
     const ack = await deliver(env, 'qq');
-    env.__db.exec('DELETE FROM qq_managed_entitlements');
+    env.__db.exec('DELETE FROM managed_entitlements');
 
     for (const [change, status, subcode] of [
       [{}, 409, 'delivery_ack_failed'],

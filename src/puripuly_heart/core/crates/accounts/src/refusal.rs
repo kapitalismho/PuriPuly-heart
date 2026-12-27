@@ -4,9 +4,7 @@ use puripuly_messages::{Message, Value};
 use crate::Source;
 use crate::machine::{Goal, Trouble};
 use crate::owner::{Refusal, Refused};
-use crate::rejection::{Class, QqTrouble, Rejection, Stuck};
-
-const UNPROVED: u64 = 1000;
+use crate::rejection::{QqTrouble, Rejection, Stuck};
 
 #[derive(Default)]
 pub struct Causes {
@@ -19,12 +17,6 @@ pub struct Causes {
 pub struct Halt {
     pub message: Message,
     pub failure: Failure,
-}
-
-pub struct ReleaseTrouble {
-    pub halt: Halt,
-    pub spent: bool,
-    pub wait_ms: Option<u64>,
 }
 
 impl Halt {
@@ -109,7 +101,7 @@ impl Causes {
     fn failure(self, goal: Goal, trouble: Trouble) -> Failure {
         let refused = |rejection: Rejection| rejection.failure();
         let cause = match trouble {
-            Trouble::Authorization | Trouble::Exchange => self.halt.map(|halt| halt.failure),
+            Trouble::Authorization => self.halt.map(|halt| halt.failure),
             Trouble::Request | Trouble::Resume | Trouble::Unusable => self.request.map(refused),
             Trouble::Recovering
             | Trouble::Expired
@@ -167,8 +159,6 @@ impl Trouble {
             Self::DeliveryUnsaved => "managed_delivery_save_failed",
             Self::KeyRequired => "managed_key_required",
             Self::ReleaseUnverified => "managed_release_unverified",
-            Self::Exchange => "managed_release_failed",
-            Self::ExchangeUnstored => "managed_legacy_delivery_store_failed",
             Self::Cancelled => "cancelled",
         }
     }
@@ -184,8 +174,7 @@ impl Trouble {
             | Self::BindingUnstored
             | Self::AckTokenUnstored
             | Self::KeyUnstored
-            | Self::DeliveryUnsaved
-            | Self::ExchangeUnstored => FailureCategory::Persistence,
+            | Self::DeliveryUnsaved => FailureCategory::Persistence,
             Self::Claimed
             | Self::OtherPending
             | Self::Authorization
@@ -218,7 +207,6 @@ fn discord(goal: Goal, trouble: Trouble, causes: &Causes) -> (Message, bool) {
         Trouble::Recovering | Trouble::TokenUnreadable => "discord_auth.error.recovery_pending",
         Trouble::Unreadable if !preparing => "discord_auth.error.recovery_pending",
         Trouble::ReleaseUnverified => "managed_release.restart",
-        Trouble::ExchangeUnstored => "managed_release.stop",
         Trouble::Unreadable
         | Trouble::KeysUnreadable
         | Trouble::AckLater
@@ -356,96 +344,6 @@ fn qq_text(rejection: &Rejection) -> Message {
         }
     };
     Message::new(id)
-}
-
-impl ReleaseTrouble {
-    pub fn of(rejection: &Rejection) -> Self {
-        let subcode = rejection.subcode.as_deref().unwrap_or_default();
-        let trouble = |id: &str, spent| Self {
-            halt: Halt::new(id, rejection.failure()),
-            spent,
-            wait_ms: None,
-        };
-        match (subcode, rejection.code.as_str(), rejection.class) {
-            ("oauth_session_expired" | "discord_oauth_session_expired", _, _)
-            | ("authorization_expired", _, _)
-            | (_, "authorization_expired", _) => trouble("discord_auth.error.expired", false),
-            _ if rejection.is_misconfigured() => {
-                trouble("discord_auth.error.network_configuration", false)
-            }
-            (
-                "device_public_key_registered"
-                | "installation_binding_mismatch"
-                | "installation_upgrade_required"
-                | "discord_legacy_cleanup_required",
-                _,
-                _,
-            ) => trouble("discord_auth.error.action_required", false),
-            ("discord_lifetime_used", _, _) => trouble("discord_auth.error.lifetime_used", true),
-            ("hardware_duplicate", _, _) => trouble("discord_auth.error.hardware_duplicate", true),
-            ("discord_email_unverified", _, _) => {
-                trouble("discord_auth.error.email_unverified", false)
-            }
-            ("discord_account_too_new", _, _) => {
-                trouble("discord_auth.error.account_too_new", false)
-            }
-            ("discord_installation_already_issuing", _, _) => {
-                trouble("discord_auth.error.retry", false)
-            }
-            ("global_cap_reached", _, _) => Self {
-                wait_ms: rejection.retry_after_ms,
-                ..trouble("discord_auth.error.daily_cap", false)
-            },
-            _ if rejection.revoked => trouble("managed_release.revoked_contact", true),
-            (_, "issuance_suspended", _) => trouble("managed_release.brake", false),
-            (_, "managed_delivery_protocol_mismatch", _) => {
-                trouble("discord_auth.error.action_required", true)
-            }
-            (_, "challenge_expired", _)
-            | ("release_token_expired", _, _)
-            | (_, _, Class::SecurityFail) => trouble("managed_release.restart", true),
-            (_, "trial_not_eligible", Class::Terminal) => {
-                trouble("managed_release.not_eligible", true)
-            }
-            (_, _, Class::Terminal) => trouble("managed_release.stop", true),
-            _ => match rejection.retry_after_ms {
-                Some(ms) => Self::wait(ms, rejection.failure()),
-                None => trouble("managed_release.retry", false),
-            },
-        }
-    }
-
-    pub fn of_identity(failure: Failure) -> Self {
-        let wait_ms = match failure.code.as_str() {
-            "installation_rotation_busy" | "installation_rotation_unavailable" => Some(UNPROVED),
-            _ => failure.retry_after_ms,
-        };
-        if let Some(ms) = wait_ms {
-            return Self::wait(ms, failure);
-        }
-        let id = match failure.category {
-            FailureCategory::Connectivity | FailureCategory::Timeout => "managed_release.retry",
-            FailureCategory::Configuration if failure.fields.contains_key("network_error_kind") => {
-                "discord_auth.error.network_configuration"
-            }
-            _ => "discord_auth.error.action_required",
-        };
-        Self {
-            halt: Halt::new(id, failure),
-            spent: false,
-            wait_ms: None,
-        }
-    }
-
-    pub fn wait(ms: u64, failure: Failure) -> Self {
-        let message = Message::new("managed_release.retry_after_ms")
-            .with("retry_after_ms", Value::Number(ms.into()));
-        Self {
-            halt: Halt { message, failure },
-            spent: false,
-            wait_ms: Some(ms),
-        }
-    }
 }
 
 #[cfg(test)]

@@ -69,24 +69,6 @@ pub enum Proof<'a> {
         signed_at: &'a str,
         nonce: &'a str,
     },
-    Verify {
-        challenge: &'a str,
-        challenge_expires_at: &'a str,
-        hardware_hash: &'a str,
-        app_version: &'a str,
-        signed_at: &'a str,
-    },
-    Status {
-        timestamp: &'a str,
-    },
-    Issue {
-        release_token: &'a str,
-        hardware_hash: &'a str,
-        reason: &'a str,
-        budget_usd: f64,
-        model: &'a str,
-        signed_at: &'a str,
-    },
     DiscordIssue {
         code: &'a str,
         state: &'a str,
@@ -205,39 +187,6 @@ impl ManagedIdentity {
                 signed_at,
                 nonce,
             ]),
-            Proof::Verify {
-                challenge,
-                challenge_expires_at,
-                hardware_hash,
-                app_version,
-                signed_at,
-            } => lines(&[
-                id,
-                public,
-                challenge,
-                challenge_expires_at,
-                hardware_hash,
-                app_version,
-                signed_at,
-            ]),
-            Proof::Status { timestamp } => lines(&[id, timestamp]),
-            Proof::Issue {
-                release_token,
-                hardware_hash,
-                reason,
-                budget_usd,
-                model,
-                signed_at,
-            } => lines(&[
-                id,
-                public,
-                release_token,
-                hardware_hash,
-                reason,
-                ryu_js::Buffer::new().format(budget_usd),
-                model,
-                signed_at,
-            ]),
             Proof::DiscordIssue {
                 code,
                 state,
@@ -294,9 +243,6 @@ impl Proof<'_> {
     fn route(&self) -> (&'static str, &'static str) {
         match self {
             Self::PuriToken { .. } => ("POST", "/v1/puri/token"),
-            Self::Verify { .. } => ("POST", "/v1/trial/challenge/verify"),
-            Self::Status { .. } => ("GET", "/v1/trial/status"),
-            Self::Issue { .. } => ("POST", "/v1/providers/openrouter/issue"),
             Self::DiscordIssue { .. } => ("POST", "/v1/providers/openrouter/discord/issue"),
         }
     }

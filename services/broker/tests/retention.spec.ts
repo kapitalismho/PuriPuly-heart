@@ -8,7 +8,7 @@ import { createTestBrokerEnv, insertEntitlement, seedRequestEvent, type TestBrok
 
 const now = new Date('2026-04-20T01:00:00.000Z');
 const daysAgo = (days: number, ms = 0) => new Date(now.getTime() - days * 86_400_000 + ms).toISOString();
-const endpoint = 'POST /v1/trial/challenge';
+const endpoint = 'POST /v1/auth/discord/start';
 
 function seedRecords(env: TestBrokerEnv, issuedAt: string, auditedAt: string, activeDate: string) {
   env.__db.prepare(`INSERT INTO broker_issue_success_events (issue_source, subject_ref, managed_credential_ref, observed_at)
@@ -81,7 +81,7 @@ describe('retention', () => {
     insert.run('verified', 'key-verified', old, old, 'hardware', 7, null);
     insert.run('puri', 'key-puri', old, old, null, null, old);
     insert.run('entitled', 'key-entitled', old, old, null, null, null);
-    insertEntitlement(env, { installation_id: 'entitled', status: 'active', budget_usd: 0.07 });
+    insertEntitlement(env, { subject_ref: 'person', installation_id: 'entitled', status: 'active' });
     const names = () => env.__db.prepare('SELECT installation_id AS id FROM installations ORDER BY id').all().map(({ id }) => id);
 
     await deleteExpiredChallengePreflightInstallations(env.BROKER_DB, { installationId: 'puri', devicePublicKey: 'key-puri', now });

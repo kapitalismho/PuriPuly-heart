@@ -3,7 +3,6 @@ import type { Context } from 'hono';
 import { deliverManagedCleanupIncident } from './abuse-monitoring';
 import type { BrokerEnv } from './contract';
 import type { ManagedIssueTiming } from './issue-timing';
-import { runOnEntitlements } from './managed-entitlements';
 import type { ManagedIssueSource } from './managed-issuance';
 import { createManagedKeyDelivery } from './managed-key-delivery';
 import {
@@ -305,36 +304,34 @@ async function awaitDelivery(
   input: { keyHash: string; heldKey: string | null; expiresAt: string },
 ): Promise<boolean> {
   const nowIso = now.toISOString();
-  const [updated] = await runOnEntitlements(db, [
-    db
-      .prepare(
-        `UPDATE managed_entitlements
-            SET status = 'delivery_pending', managed_credential_ref = ?, budget_usd = ?, issued_at = ?,
-                expires_at = ?, delivered_at = NULL, release_session_ref = NULL, release_token_hash = NULL,
-                release_token_expires_at = NULL, updated_at = ?
-          WHERE source = ? AND subject_ref = ? AND issue_ref IS ? AND revoked = 0 AND status = 'issuing'
-            AND managed_credential_ref IS ?
-            AND (? IS NULL OR EXISTS (
-              SELECT 1 FROM installations
-               WHERE installation_id = managed_entitlements.installation_id AND device_public_key = ?
-            ))
-          RETURNING entitlement_id`,
-      )
-      .bind(
-        input.keyHash,
-        MANAGED_TRIAL_BUDGET_POLICY.hardLimit,
-        nowIso,
-        input.expiresAt,
-        nowIso,
-        rules.source,
-        attempt.operation.subject_ref,
-        rules.issueRef,
-        input.heldKey,
-        rules.devicePublicKey,
-        rules.devicePublicKey,
-      ),
-  ]);
-  return updated?.results.length === 1;
+  const updated = await db
+    .prepare(
+      `UPDATE managed_entitlements
+          SET status = 'delivery_pending', managed_credential_ref = ?, budget_usd = ?, issued_at = ?,
+              expires_at = ?, delivered_at = NULL, updated_at = ?
+        WHERE source = ? AND subject_ref = ? AND issue_ref IS ? AND revoked = 0 AND status = 'issuing'
+          AND managed_credential_ref IS ?
+          AND (? IS NULL OR EXISTS (
+            SELECT 1 FROM installations
+             WHERE installation_id = managed_entitlements.installation_id AND device_public_key = ?
+          ))
+        RETURNING entitlement_id`,
+    )
+    .bind(
+      input.keyHash,
+      MANAGED_TRIAL_BUDGET_POLICY.hardLimit,
+      nowIso,
+      input.expiresAt,
+      nowIso,
+      rules.source,
+      attempt.operation.subject_ref,
+      rules.issueRef,
+      input.heldKey,
+      rules.devicePublicKey,
+      rules.devicePublicKey,
+    )
+    .run();
+  return updated.results.length === 1;
 }
 
 export async function restoreAttempt(

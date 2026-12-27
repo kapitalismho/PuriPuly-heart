@@ -14,7 +14,6 @@ import {
   validInstallationSignature,
   verifyRawInstallationSignature,
 } from './crypto';
-import { runOnEntitlements } from './managed-entitlements';
 import { MANAGED_OPERATION_AUTH_TTL_MS } from './managed-operation';
 import { resolveRequestNetworkIdentityCandidates } from './network-identity';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
@@ -128,7 +127,7 @@ export async function handleInstallationRotate(c: Context<BrokerEnv>): Promise<R
   const abandonedBefore = new Date(now.getTime() - MANAGED_OPERATION_AUTH_TTL_MS).toISOString();
   const bindings = [installation_id, old_public_key, new_public_key, operation_id] as const;
   const requestBindings = [...bindings, Number(canonicalBase64Url(old_public_key, 32))] as const;
-  const results = await runOnEntitlements<{ status: RotationStatus }>(db, [
+  const results = await db.batch<{ status: RotationStatus }>([
     db.prepare(`${ROTATION_STATE}
       INSERT INTO installation_rotation_nonces (installation_id, nonce, expires_at)
       SELECT request.installation_id, ?, ? FROM request, rotation_state
@@ -137,18 +136,10 @@ export async function handleInstallationRotate(c: Context<BrokerEnv>): Promise<R
     ).bind(...requestBindings, nonce, new Date(now.getTime() + NONCE_RETENTION_MS).toISOString()),
     db.prepare(`UPDATE installations AS i SET device_public_key = ?
       WHERE changes() = 1 AND i.installation_id = ? AND i.device_public_key = ?
-        AND (i.challenge IS NULL OR julianday(i.challenge_expires_at) < julianday(?))
-        AND NOT EXISTS (
-          SELECT 1 FROM installation_issue_finalizations f
-          WHERE f.installation_id = i.installation_id AND f.device_public_key = i.device_public_key
-            AND (f.managed_credential_ref IS NOT NULL OR julianday(f.expires_at) >= julianday(?))
-        )
         AND NOT EXISTS (
           SELECT 1 FROM managed_entitlements e WHERE e.installation_id = i.installation_id
-            AND e.budget_usd IS NOT NULL AND e.revoked = 0 AND e.status NOT IN ('active', 'expired') AND (
-              (e.release_session_ref IS NOT NULL AND e.release_token_hash IS NOT NULL
-                AND julianday(e.release_token_expires_at) >= julianday(?))
-              OR e.status = 'delivery_pending'
+            AND e.budget_usd IS NOT NULL AND e.revoked = 0 AND (
+              e.status = 'delivery_pending'
               OR (e.status = 'cleanup_required' AND e.quarantined_at IS NULL)
               OR (e.status = 'issuing' AND NOT (${abandonedUntrackedDiscordIssueSql}))
             )
@@ -170,7 +161,7 @@ export async function handleInstallationRotate(c: Context<BrokerEnv>): Promise<R
           WHERE d.installation_id = i.installation_id AND d.issue_source = 'discord'
             AND d.status IN ('pending', 'cleanup_required')
         )`,
-    ).bind(new_public_key, installation_id, old_public_key, nowIso, nowIso, nowIso, abandonedBefore, nowIso, nowIso, nowIso),
+    ).bind(new_public_key, installation_id, old_public_key, abandonedBefore, nowIso, nowIso, nowIso),
     db.prepare(`INSERT INTO installation_key_rotations (
       installation_id, old_public_key, new_public_key, operation_id, committed_at
     ) SELECT ?, ?, ?, ?, ? WHERE changes() = 1`).bind(...bindings, nowIso),
@@ -254,6 +245,5 @@ export async function deleteExpiredInstallationRotationState(db: D1Database, now
   await db.batch([
     db.prepare('DELETE FROM installation_rotation_nonces WHERE expires_at <= ?').bind(cutoff),
     db.prepare('DELETE FROM installation_rotation_rate_limits WHERE expires_at <= ?').bind(cutoff),
-    db.prepare('DELETE FROM installation_issue_finalizations WHERE expires_at < ? AND managed_credential_ref IS NULL').bind(cutoff),
   ]);
 }
