@@ -187,16 +187,22 @@ async fn open(options: Options) -> Result<()> {
         Ok(listener) => listener,
         Err(failure) => bail!("{}", serde_json::to_string_pretty(&*failure)?),
     };
-    let levels = microphone.clone();
     let seconds = options.seconds.unwrap_or(5.0);
     let write = options.write;
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut heard = Heard::new(write)?;
         let until = Instant::now() + Duration::from_secs_f64(seconds);
         let mut said = Instant::now();
+        let mut loudest = 0.0_f32;
         while Instant::now() < until {
             match listener.next(Duration::from_millis(100)) {
-                Arrival::Sound(piece) => heard.sound(piece.at.0, &piece.samples)?,
+                Arrival::Sound(piece) => {
+                    loudest = piece
+                        .samples
+                        .iter()
+                        .fold(loudest, |loudest, sample| loudest.max(sample.abs()));
+                    heard.sound(piece.at.0, &piece.samples)?;
+                }
                 Arrival::Interrupted(interruption) => {
                     println!("{:6} ms  {interruption:?}", clock.now().0);
                 }
@@ -205,7 +211,11 @@ async fn open(options: Options) -> Result<()> {
             }
             if said.elapsed() >= Duration::from_secs(1) {
                 said = Instant::now();
-                println!("{:6} ms  level {:.4}", clock.now().0, levels.level());
+                println!(
+                    "{:6} ms  level {:.4}",
+                    clock.now().0,
+                    std::mem::take(&mut loudest)
+                );
             }
         }
         heard.finish()

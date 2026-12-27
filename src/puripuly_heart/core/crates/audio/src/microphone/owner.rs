@@ -156,10 +156,6 @@ impl Microphone {
         self.devices.clone()
     }
 
-    pub fn level(&self) -> f32 {
-        self.audience.level()
-    }
-
     pub async fn released(&self) {
         let (released, answer) = oneshot::channel();
         self.ask(Request::Released(released));
