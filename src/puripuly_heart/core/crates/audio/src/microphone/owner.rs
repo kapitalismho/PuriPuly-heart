@@ -43,7 +43,7 @@ enum Request {
         number: u64,
         purpose: Purpose,
         outlet: Outlet,
-        opened: Option<Opened>,
+        opened: Opened,
     },
     Leave(u64),
     DevicesChanged,
@@ -116,15 +116,24 @@ impl Microphone {
 
     pub async fn open(&self, purpose: Purpose) -> Result<Listener, Arc<Failure>> {
         let (opened, answer) = oneshot::channel();
-        let listener = self.join(purpose, Some(opened));
+        let number = self
+            .numbers
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (outlet, listener) = outlet(WAITING_PIECES);
+        self.ask(Request::Join {
+            number,
+            purpose,
+            outlet,
+            opened,
+        });
+        let requests = self.requests.clone();
+        let listener = listener.leaving(move || {
+            let _ = requests.send(Request::Leave(number));
+        });
         match answer.await {
             Ok(Err(failure)) => Err(failure),
             Ok(Ok(())) | Err(_) => Ok(listener),
         }
-    }
-
-    pub fn listen(&self, purpose: Purpose) -> Listener {
-        self.join(purpose, None)
     }
 
     pub fn hold(&self) -> Hold {
@@ -153,23 +162,6 @@ impl Microphone {
         let (closed, answer) = oneshot::channel();
         self.ask(Request::Close(closed));
         let _ = answer.await;
-    }
-
-    fn join(&self, purpose: Purpose, opened: Option<Opened>) -> Listener {
-        let number = self
-            .numbers
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (outlet, listener) = outlet(WAITING_PIECES);
-        self.ask(Request::Join {
-            number,
-            purpose,
-            outlet,
-            opened,
-        });
-        let requests = self.requests.clone();
-        listener.leaving(move || {
-            let _ = requests.send(Request::Leave(number));
-        })
     }
 
     fn ask(&self, request: Request) {
@@ -271,10 +263,8 @@ impl Owner {
                     return;
                 }
                 self.audience.join(number, purpose, outlet);
-                self.opening
-                    .extend(opened.map(|opened| Opening { purpose, opened }));
+                self.opening.push(Opening { purpose, opened });
                 self.want();
-                self.tell_opened();
             }
             Request::Leave(number) => {
                 self.audience.leave(number);
@@ -449,11 +439,7 @@ impl Owner {
             }
             self.audience.end(failure);
         }
-        self.tell_opened();
-    }
-
-    fn tell_opened(&mut self) {
-        if self.state.borrow().stage == Stage::Open {
+        if stage == Stage::Open {
             for opening in self.opening.drain(..) {
                 let _ = opening.opened.send(Ok(()));
             }
