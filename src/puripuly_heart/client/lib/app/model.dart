@@ -161,11 +161,9 @@ final class AppModel {
 
   Future<void> _prepare() async {
     try {
-      if (intro.value == null) {
-        await loadUiFonts();
-        await WidgetsBinding.instance.endOfFrame;
-        await graphicsReady();
-      }
+      await loadUiFonts();
+      await WidgetsBinding.instance.endOfFrame;
+      await graphicsReady();
     } finally {
       _drawable = true;
       _wait();
@@ -185,6 +183,7 @@ final class AppModel {
       _markIntroduced();
     }
     intro.value = null;
+    _wait();
     _openLetter();
   }
 
@@ -997,7 +996,9 @@ final class AppModel {
     final waited = waiting.value;
     waiting.value =
         !_drawable ||
-        core.app.value == null && core.phase.value != LinkPhase.failed;
+        core.app.value == null &&
+            core.phase.value != LinkPhase.failed &&
+            (waited || intro.value == null);
     if (!waited || waiting.value) {
       return;
     }
