@@ -202,7 +202,6 @@ struct Owner {
     watched: watch::Sender<Option<(IpAddr, u16)>>,
     connection: ConnectionSettings,
     chatbox: Chatbox,
-    chatbox_settings: Arc<ChatboxSettings>,
     controls: Controls,
     sender: Option<Sender>,
     destination: Destination,
@@ -295,7 +294,6 @@ impl Owner {
         published_status: watch::Sender<Status>,
         watched: watch::Sender<Option<(IpAddr, u16)>>,
     ) -> Self {
-        let chatbox_settings = Arc::new(chatbox);
         Self {
             types,
             clock: Clock::default(),
@@ -308,8 +306,7 @@ impl Owner {
                 address: None,
             },
             connection,
-            chatbox: Chatbox::new(Arc::clone(&chatbox_settings)),
-            chatbox_settings,
+            chatbox: Chatbox::new(Arc::new(chatbox)),
             controls: Controls::default(),
             sender: None,
             resolving: None,
@@ -377,12 +374,7 @@ impl Owner {
 
     async fn obey(&mut self, command: Command) {
         match command {
-            Command::Chatbox(event) => {
-                if let Event::Settings(settings) = &event {
-                    self.chatbox_settings = Arc::clone(settings);
-                }
-                self.chat(event);
-            }
+            Command::Chatbox(event) => self.chat(event),
             Command::Connect(settings) => self.connect(settings).await,
             Command::Publish(avatar) => {
                 self.control(ControlEvent::State(avatar));
@@ -471,7 +463,7 @@ impl Owner {
         while let Some(effect) = effects.pop_front() {
             let outcome = match effect {
                 Effect::Send(text) => {
-                    let packet = chatbox_packet(&self.chatbox_settings, &text);
+                    let packet = chatbox_packet(self.chatbox.settings(), &text);
                     Event::Sent(self.delivered(page, "publish", packet))
                 }
                 Effect::Typing(on) => {
