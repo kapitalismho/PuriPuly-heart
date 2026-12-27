@@ -293,12 +293,6 @@ impl Owner {
     fn configure(&mut self) {
         let settings = self.settings.borrow_and_update().clone();
         let voice = &settings.intent.voice_input;
-        if voice.enabled && !std::mem::replace(&mut self.prepared, true) {
-            local::with_rules(|| {
-                local::prepare();
-                questions::prepare();
-            });
-        }
         self.handle(Event::Wanted(voice.enabled.then_some(voice.hand)));
     }
 
@@ -431,6 +425,12 @@ impl Owner {
             self.carry_out(now, effect);
         }
         let status = self.machine.status();
+        if status.available && !std::mem::replace(&mut self.prepared, true) {
+            local::with_rules(|| {
+                local::prepare();
+                questions::prepare();
+            });
+        }
         if self.machine.settled() {
             for answer in self.waiting.drain(..) {
                 let _ = answer.send(status.clone());
