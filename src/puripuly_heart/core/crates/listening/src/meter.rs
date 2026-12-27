@@ -75,7 +75,7 @@ impl Meter {
             ..Reading::default()
         });
         let timeline = Timeline::new(self.channel, self.ears.numbers.clone(), self.clock);
-        let ear = timeline.listen(Setup {
+        let listening = timeline.listen(Setup {
             source: opened.source,
             settings: Settings {
                 cutting: Cutting::Never,
@@ -85,7 +85,7 @@ impl Meter {
             silero: opened.silero,
             smart_turn: None,
         });
-        let (ear, mut heard) = match ear {
+        let ear = match listening.map(|(ear, _)| ear) {
             Ok(ear) => ear,
             Err(error) => {
                 let code = format!("capture.{}.source_open_failed", self.name());
@@ -96,10 +96,10 @@ impl Meter {
         let mut level = ear.level();
         loop {
             tokio::select! {
-                sound = heard.recv() => if sound.is_none() {
-                    break;
-                },
-                Ok(()) = level.changed() => {
+                changed = level.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
                     let level = *level.borrow_and_update();
                     self.tell(reading(level));
                 }
