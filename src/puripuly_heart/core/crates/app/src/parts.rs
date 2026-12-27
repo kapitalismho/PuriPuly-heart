@@ -103,29 +103,13 @@ struct Service {
 struct ReadingGuides(ReadingsHandle);
 
 impl Guides for ReadingGuides {
-    fn guide(&self, request: &GuideRequest) -> Guide {
-        match annotated(&self.0, &request.text, &request.language, &request.heard) {
+    fn guide(&self, asked: &GuideRequest) -> Guide {
+        match self.0.annotate(&asked.text, &asked.language, &asked.heard) {
             readings::Answer::Unreadable => Guide::None,
             readings::Answer::Later => Guide::Pending,
             readings::Answer::Now(annotation) => Guide::Ready(spans(&annotation)),
         }
     }
-}
-
-fn annotated(
-    readings: &ReadingsHandle,
-    text: &Arc<str>,
-    language: &str,
-    heard: &[LanguageRun],
-) -> readings::Answer {
-    let runs: Vec<_> = heard
-        .iter()
-        .map(|run| readings::LanguageRun {
-            text: &text[run.text.clone()],
-            language: &run.language,
-        })
-        .collect();
-    readings.annotate(text, language, &runs)
 }
 
 fn spans(annotation: &Annotation) -> Arc<[ReadingSpan]> {
@@ -763,7 +747,7 @@ impl Runtime for Parts {
     }
 
     fn annotate(&self, text: &Arc<str>, language: &str, heard: &[LanguageRun]) -> readings::Answer {
-        annotated(&self.readings, text, language, heard)
+        self.readings.annotate(text, language, heard)
     }
 
     async fn rediscover(&self) -> vrchat::Rediscovery {
