@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use puripuly_base::{FileId, Time};
-use puripuly_messages::photo::{FontHint, LayoutHint, MOST_BLOCKS, PhotoPhase};
+use puripuly_captions::{Programs, steamvr_absent};
+use puripuly_messages::photo::{FontHint, LayoutHint, MOST_BLOCKS, PhotoBackend, PhotoPhase};
 use puripuly_network::{HttpClients, Secret};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -19,6 +20,7 @@ use crate::coordinates::{Coordinates, measured};
 use crate::machine::{Capture, Effect, Event, Machine, Plan, Route};
 use crate::picture::{Picture, Space};
 use crate::problem::Problem;
+use crate::program::{Program, Start};
 use crate::prompt::{Boxes, Detail, contract, prompt};
 use crate::service::custom::{self, Server};
 use crate::service::{Manner, Model, News, Question, Tuning, chatgpt, google, relay, responses};
@@ -531,4 +533,30 @@ fn only_a_photo_vrchat_saved_on_this_computer_is_looked_at() {
     ] {
         assert!(!is_a_photo_here(Path::new(path)), "{path}");
     }
+}
+
+#[test]
+fn only_the_renderer_in_the_headset_needs_steamvr() {
+    let refused = |backend| {
+        let nowhere = PathBuf::from("nowhere");
+        let start = Start {
+            program: Program::Overlay(Programs {
+                directory: nowhere.clone(),
+                checkout: None,
+                window: None,
+            }),
+            backend,
+            runtime: nowhere.clone(),
+            calibration: nowhere.clone(),
+            fonts: nowhere,
+        };
+        start.launch().err().unwrap()
+    };
+    let expected = if steamvr_absent() {
+        "SteamVrNotRunning: vrserver.exe is not running"
+    } else {
+        "MissingExecutable"
+    };
+    assert!(refused(PhotoBackend::Openvr).starts_with(expected));
+    assert!(refused(PhotoBackend::Offscreen).starts_with("MissingExecutable"));
 }
