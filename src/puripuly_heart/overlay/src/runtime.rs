@@ -8,7 +8,6 @@ use futures_util::FutureExt;
 use serde_json::json;
 use puripuly_messages::renderer::Surface;
 use thiserror::Error;
-use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 
 use crate::basic_scroll::{CaptionOutput, Geometry, MAX_MOTION_HZ};
@@ -1329,32 +1328,16 @@ fn frame_content_identity(blocks: &[CaptionBlock], presentation: &CaptionPresent
     hasher.finish()
 }
 
-#[derive(Debug, Clone)]
-pub struct NativePresentationRetryHandle {
-    sender: mpsc::Sender<()>,
-}
-
 pub const NATIVE_FRESH_RETRY_CADENCE: Duration = Duration::from_millis(100);
 pub const NATIVE_FRESH_RETRY_DEADLINE: Duration = Duration::from_millis(500);
 pub const NATIVE_FRESH_RETRY_MAX_COMPLETED: u32 = 5;
 pub const NATIVE_STREAM_RETRY_MAX_COMPLETED: u32 = 4;
 pub const NATIVE_READINESS_NO_PROGRESS_TIMEOUT: Duration = Duration::from_secs(2);
 
-impl NativePresentationRetryHandle {
-    pub fn request(&self) -> bool {
-        match self.sender.try_send(()) {
-            Ok(()) | Err(mpsc::error::TrySendError::Full(())) => true,
-            Err(mpsc::error::TrySendError::Closed(())) => false,
-        }
-    }
-}
-
 pub struct NativePresentationOwner<S: OverlayFrameSubmitter> {
     runtime: PresentationRuntime,
     renderer: Option<CaptionRenderer>,
     openvr: Option<S>,
-    retry_sender: Option<mpsc::Sender<()>>,
-    retry_receiver: mpsc::Receiver<()>,
     retry_policy: NativeFreshRetryPolicy,
     retry_episodes: RetryEpisodes,
     successful_attempt_audit: VecDeque<PresentationCorrelation>,
@@ -1383,15 +1366,12 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         openvr: S,
         profile: QuietTailProfile,
     ) -> Self {
-        let (retry_sender, retry_receiver) = mpsc::channel(1);
         let mut runtime = PresentationRuntime::new(snapshot);
         runtime.configure_retry_profile(profile.id());
         Self {
             runtime,
             renderer: Some(renderer),
             openvr: Some(openvr),
-            retry_sender: Some(retry_sender),
-            retry_receiver,
             retry_policy: NativeFreshRetryPolicy::new(
                 NATIVE_FRESH_RETRY_CADENCE,
                 profile.scheduling_wall(),
@@ -1474,18 +1454,8 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         &self.runtime
     }
 
-    pub fn retry_handle(&self) -> NativePresentationRetryHandle {
-        NativePresentationRetryHandle {
-            sender: self
-                .retry_sender
-                .as_ref()
-                .expect("active native presentation owner")
-                .clone(),
-        }
-    }
-
     pub fn resources_released(&self) -> bool {
-        self.renderer.is_none() && self.openvr.is_none() && self.retry_sender.is_none()
+        self.renderer.is_none() && self.openvr.is_none()
     }
 
     #[doc(hidden)]
@@ -1961,14 +1931,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             .collect()
     }
 
-    fn active_fresh_schedules(&self, now: Instant) -> Vec<NativeFreshSchedule> {
-        self.retry_episodes
-            .schedules()
-            .filter(|schedule| self.fresh_wake(schedule) <= now && now <= schedule.deadline)
-            .cloned()
-            .collect()
-    }
-
     fn submission_eligible_fresh_schedules(
         &self,
         now: Instant,
@@ -2269,8 +2231,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         }
         let stop_result = if let Some(reason) = stop_reason {
             self.runtime_stop_reason = Some(reason);
-            self.retry_sender = None;
-            self.retry_receiver.close();
             self.runtime.shutdown_presentation();
             pipe
                 .stopping(reason)
@@ -2410,47 +2370,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         }
                         None
                     }
-                    retry = self.retry_receiver.recv() => {
-                        if retry.is_none() {
-                            return Ok(());
-                        }
-                        let captured_schedules = self.active_fresh_schedules(Instant::now());
-                        for schedule in &captured_schedules {
-                            self.runtime.pending_presentation_causes.insert(Self::intent_cause(
-                                schedule,
-                                PresentationCauseKind::ActiveRetryIntent,
-                            ));
-                        }
-                        if self.runtime.has_accepted_due_work() {
-                            self.arm_due_deadline();
-                        }
-                        self.runtime.request_native_presentation_retry();
-                        match self.present_due_frame(pipe, logger).await? {
-                            Some(outcome) => {
-                                if matches!(&outcome, FrameCycleOutcome::Submitted) {
-                                    self.capture_successful_attempt();
-                                    self.satisfy_schedules_from_last_submission(
-                                        logger,
-                                        &captured_schedules,
-                                        PresentationCauseKind::ActiveRetryIntent,
-                                    ).await?;
-                                } else {
-                                    for schedule in captured_schedules {
-                                        self.runtime.pending_presentation_causes.remove(Self::intent_cause(
-                                            &schedule,
-                                            PresentationCauseKind::ActiveRetryIntent,
-                                        ));
-                                    }
-                                }
-                                pending_message = outcome.pending_message();
-                            }
-                            None => {
-                                self.remove_temporary_intent_causes(&captured_schedules);
-                                pending_message = None;
-                            }
-                        }
-                        None
-                    }
                     _ = sleep_until(hide_deadline.unwrap_or_else(Instant::now)), if hide_deadline.is_some() => {
                         let openvr = self.openvr.as_mut().expect("active OpenVR session");
                         self.runtime.handle_hide_deadline(openvr).await?;
@@ -2522,8 +2441,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
     }
 
     async fn teardown(&mut self) -> Result<(), RuntimeFailure> {
-        self.retry_sender = None;
-        self.retry_receiver.close();
         for schedule in self.retry_episodes.clear() {
             self.push_fresh_retry_audit(schedule, "teardown");
         }
@@ -3121,16 +3038,12 @@ pub(crate) mod tests {
             .retry_episodes
             .replace_schedule(FreshRetryChannel::Peer, peer_schedule);
         assert!(owner
-            .active_fresh_schedules(now + Duration::from_millis(99))
+            .due_fresh_channels(now + Duration::from_millis(99))
             .is_empty());
-        let due = owner.active_fresh_schedules(now + Duration::from_millis(100));
+        let due = owner.due_fresh_channels(now + Duration::from_millis(100));
         assert_eq!(due.len(), 2);
-        assert!(due
-            .iter()
-            .any(|value| value.channel == FreshRetryChannel::SelfChannel));
-        assert!(due
-            .iter()
-            .any(|value| value.channel == FreshRetryChannel::Peer));
+        assert!(due.contains(&FreshRetryChannel::SelfChannel));
+        assert!(due.contains(&FreshRetryChannel::Peer));
     }
 
     #[test]
@@ -3328,9 +3241,8 @@ pub(crate) mod tests {
         assert_eq!(scheduled.max_completed, 1);
         assert!(!scheduled.expired_at(scheduled.next_due + Duration::from_millis(50)));
         assert_eq!(
-            one.active_fresh_schedules(scheduled.next_due + Duration::from_millis(50))
-                .len(),
-            1
+            one.due_fresh_channels(scheduled.next_due + Duration::from_millis(50)),
+            vec![FreshRetryChannel::SelfChannel]
         );
         one.retry_episodes
             .accounting_mut(FreshRetryChannel::SelfChannel)
@@ -4872,11 +4784,9 @@ pub(crate) mod tests {
                                     releases: releases.clone(),
                                 },
                             );
-                            let retry = owner.retry_handle();
                             let outcome = owner.run(&mut pipe, &logger).await;
                             assert_eq!(outcome.is_ok(), !release_fails && !own_fault);
                             assert!(owner.resources_released());
-                            assert!(!retry.request());
                             assert_eq!(releases.load(Ordering::SeqCst), 1);
                             assert_eq!(
                                 acknowledgements.load(Ordering::SeqCst),

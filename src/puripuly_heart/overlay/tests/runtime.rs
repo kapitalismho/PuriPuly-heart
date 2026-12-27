@@ -2533,7 +2533,11 @@ async fn native_owner_retries_unchanged_caption_with_new_generation() {
 async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
     let (mut pipe, mut parent) = connection();
     let core = tokio::spawn(async move {
-        let first = scene(1, vec![block("self:owner", "self", "stable", "", true)]);
+        let captions = vec![
+            block("self:owner", "self", "stable", "", true),
+            block("peer:owner", "peer", "stable", "", true),
+        ];
+        let first = refreshed(scene(1, captions), Some(refresh(1)), Some(refresh(2)));
         parent.show(first).await;
         parent.ready().await;
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2546,14 +2550,16 @@ async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
         fail_on_submission: None,
         submit_delay: Duration::ZERO,
     };
-    let mut owner = NativePresentationOwner::new(
+    let renderer = CaptionRenderer::new_for_test().unwrap();
+    renderer.set_test_readiness_terminal_outcome_on_call(2, ReadinessOutcome::TimedOut);
+    let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
-        CaptionRenderer::new_for_test().unwrap(),
+        renderer,
         submitter,
+        Duration::from_millis(10),
+        Duration::from_secs(1),
+        1,
     );
-    let retry = owner.retry_handle();
-    assert!(retry.request());
-    assert!(retry.request());
 
     owner
         .run(&mut pipe, &test_logger())
@@ -2561,7 +2567,6 @@ async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
         .unwrap();
 
     assert!(owner.resources_released());
-    assert!(!retry.request());
     assert_eq!(state.drops.load(Ordering::SeqCst), 1);
     assert_eq!(
         state
@@ -2572,6 +2577,28 @@ async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
             .filter(|operation| operation.starts_with("submit"))
             .count(),
         2
+    );
+    let attempts = owner.successful_attempt_audit_for_test();
+    let retry = |kind, channel, trigger_generation| PresentationCause {
+        kind,
+        channel,
+        trigger_generation,
+    };
+    assert_eq!(
+        attempts.last().unwrap().logical_causes.to_vec(),
+        vec![
+            retry(PresentationCauseKind::ExternalRetry, None, None),
+            retry(
+                PresentationCauseKind::NativeFreshRetry,
+                Some(PresentationCauseChannel::SelfChannel),
+                Some(1),
+            ),
+            retry(
+                PresentationCauseKind::NativeFreshRetry,
+                Some(PresentationCauseChannel::Peer),
+                Some(2),
+            ),
+        ]
     );
     assert_eq!(state.operations.lock().unwrap().last(), Some(&"hide"));
     core.await.unwrap();
@@ -3084,7 +3111,6 @@ async fn production_owner_replaces_channel_token_and_empty_snapshot_cancels_sche
         Duration::from_secs(1),
         20,
     );
-    let retry = owner.retry_handle();
 
     owner
         .run(&mut pipe, &test_logger())
@@ -3094,7 +3120,6 @@ async fn production_owner_replaces_channel_token_and_empty_snapshot_cancels_sche
     assert_eq!(owner.runtime().state().snapshot().revision, 3);
     assert!(owner.runtime().state().blocks().is_empty());
     assert!(owner.resources_released());
-    assert!(!retry.request());
     let submit_count = state
         .operations
         .lock()
@@ -3237,7 +3262,6 @@ async fn production_owner_active_schedule_readiness_failure_is_terminal() {
         Duration::from_millis(100),
         2,
     );
-    let retry = owner.retry_handle();
 
     let failure = owner
         .run(&mut pipe, &test_logger())
@@ -3255,7 +3279,6 @@ async fn production_owner_active_schedule_readiness_failure_is_terminal() {
         1
     );
     assert!(owner.resources_released());
-    assert!(!retry.request());
     assert_eq!(
         state
             .operations
@@ -4421,7 +4444,6 @@ async fn production_owner_releases_resources_on_terminal_submission_failure() {
         CaptionRenderer::new_for_test().unwrap(),
         submitter,
     );
-    let retry = owner.retry_handle();
 
     let failure = owner
         .run(&mut pipe, &test_logger())
@@ -4430,7 +4452,6 @@ async fn production_owner_releases_resources_on_terminal_submission_failure() {
 
     assert!(matches!(failure, RuntimeFailure::OpenVr(_)));
     assert!(owner.resources_released());
-    assert!(!retry.request());
     assert_eq!(state.drops.load(Ordering::SeqCst), 1);
     assert_eq!(state.operations.lock().unwrap().last(), Some(&"hide"));
 }
