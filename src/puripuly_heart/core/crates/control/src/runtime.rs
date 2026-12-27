@@ -178,7 +178,7 @@ pub enum Notice {
     Gemma(Arc<gemma::Status>),
     Turn(Arc<Turn>),
     Withdrawn(TurnId),
-    ChatboxSent(Option<TurnId>),
+    ChatboxSent(TurnId),
     Managed(accounts::Status),
     ManagedKeyChanged,
     TrialUsedUp,

@@ -455,7 +455,7 @@ async fn tell_vrchat(
                 continue;
             }
             VrchatEvent::OscDisabled(disabled) => Notice::OscDisabled(disabled),
-            VrchatEvent::Sent(turn) => Notice::ChatboxSent(Some(turn)),
+            VrchatEvent::Sent(turn) => Notice::ChatboxSent(turn),
             VrchatEvent::Failed(incident) => {
                 failures.report_as(
                     &incident.failure,
