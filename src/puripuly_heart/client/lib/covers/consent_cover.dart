@@ -11,30 +11,12 @@ import '../ui/slab.dart';
 import '../ui/tokens.dart';
 
 final class ConsentCover extends CoverPage {
-  ConsentCover({
-    required this.name,
-    required this.body,
-    required this.accept,
-    required this.cancel,
-    required this.then,
-    this.pictures = const (Icons$.headset, Drawn.hand, Drawn.shield),
-  });
+  ConsentCover(this.then);
 
-  factory ConsentCover.listening(VoidCallback then) => ConsentCover(
-    name: 'consent:listening',
-    body: 'peer_translation_eula.body',
-    accept: 'peer_translation_eula.accept',
-    cancel: 'peer_translation_eula.cancel',
-    then: then,
-  );
+  final VoidCallback then;
 
   @override
-  final String name;
-  final String body;
-  final String accept;
-  final String cancel;
-  final VoidCallback then;
-  final (IconData, Drawn, Drawn) pictures;
+  String get name => 'consent:listening';
 
   @override
   bool get once => true;
@@ -50,8 +32,7 @@ final class ConsentCover extends CoverPage {
     final app = context.app;
     final text = app.text;
     final tones = Tones.of(context);
-    final parts = text(body).split('\n\n');
-    final (first, second, third) = pictures;
+    final parts = text('peer_translation_eula.body').split('\n\n');
     return Stack(
       children: [
         Positioned(
@@ -69,7 +50,7 @@ final class ConsentCover extends CoverPage {
               left: 20,
               bottom: 6,
               child: Glyph(
-                first,
+                Icons$.headset,
                 size: 270,
                 color: tones.onActive.withValues(alpha: .4),
               ),
@@ -77,8 +58,8 @@ final class ConsentCover extends CoverPage {
           ),
         ),
         for (final (index, (top, height, icon, size, right, bottom)) in [
-          (16.0, 262.0, second, 120.0, 34.0, 30.0),
-          (294.0, 342.0, third, 130.0, 28.0, 26.0),
+          (16.0, 262.0, Drawn.hand, 120.0, 34.0, 30.0),
+          (294.0, 342.0, Drawn.shield, 130.0, 28.0, 26.0),
         ].indexed)
           Positioned(
             left: 512,
@@ -106,7 +87,7 @@ final class ConsentCover extends CoverPage {
           child: Column(
             children: [
               KeyCap(
-                text(accept),
+                text('peer_translation_eula.accept'),
                 size: KeySize.value,
                 tone: KeyTone.hot,
                 onTap: () {
@@ -116,7 +97,7 @@ final class ConsentCover extends CoverPage {
               ),
               const SizedBox(height: 18),
               KeyCap(
-                text(cancel),
+                text('peer_translation_eula.cancel'),
                 size: KeySize.sub,
                 onTap: () => app.nav.close(page: this),
               ),
