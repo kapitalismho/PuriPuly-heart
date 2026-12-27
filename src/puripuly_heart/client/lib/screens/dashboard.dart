@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
@@ -121,7 +123,7 @@ class PowerTile extends StatelessWidget {
             label: text,
             onTap: () => app.power(power, on: !(on || starting)),
             child: TileFace(
-              icon: starting ? const Ring() : Glyph(icon, size: 80),
+              icon: _PowerIcon(icon, starting: starting),
               label: text,
             ),
           ),
@@ -132,6 +134,68 @@ class PowerTile extends StatelessWidget {
       },
     );
   }
+}
+
+class _PowerIcon extends StatefulWidget {
+  const _PowerIcon(this.icon, {required this.starting});
+
+  final IconData icon;
+  final bool starting;
+
+  @override
+  State<_PowerIcon> createState() => _PowerIconState();
+}
+
+class _PowerIconState extends State<_PowerIcon> {
+  static const _patience = Duration(milliseconds: 800);
+  static final _settle = Tween(
+    begin: .84,
+    end: 1.0,
+  ).chain(CurveTween(curve: Curve$.back));
+  static final _fade = CurveTween(curve: const Interval(.5, 1));
+
+  Timer? _wait;
+  bool _slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _watch();
+  }
+
+  @override
+  void didUpdateWidget(_PowerIcon old) {
+    super.didUpdateWidget(old);
+    if (old.starting != widget.starting) {
+      _watch();
+    }
+  }
+
+  void _watch() {
+    _wait?.cancel();
+    _slow = false;
+    if (widget.starting) {
+      _wait = Timer(_patience, () => setState(() => _slow = true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: Time.turn,
+    transitionBuilder: (child, shown) => FadeTransition(
+      opacity: shown.drive(_fade),
+      child: ScaleTransition(scale: shown.drive(_settle), child: child),
+    ),
+    child: _slow
+        ? const Ring(key: ValueKey('ring'))
+        : Glyph(widget.icon, key: const ValueKey('icon'), size: 80),
+  );
 }
 
 class _WarnShake extends StatefulWidget {
