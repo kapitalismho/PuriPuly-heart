@@ -58,6 +58,33 @@ it.each([['discord', 'resume'], ['qq', 'cron']] as const)('keeps a %s key acknow
   expect(await getManagedOperation(env.BROKER_DB, seeded.operationId)).toMatchObject({ state: 'ACTIVE', current_attempt_index: 2 });
 });
 
+it.each(['discord', 'qq'] as const)('keeps a %s key acknowledged just before a resume takes it back', async (source) => {
+  let acknowledge: (() => Promise<Response>) | null = null;
+  const env = createTestBrokerEnv({
+    beforeRun: async ({ sql }) => {
+      if (!acknowledge || !/UPDATE managed_key_deliveries\s+SET status = 'expired'/u.test(sql)) return;
+      const arrives = acknowledge;
+      acknowledge = null;
+      expect((await arrives()).status).toBe(200);
+    },
+  });
+  const provider = controlledProvider();
+  vi.stubGlobal('fetch', provider.fetchImpl);
+  const seeded = await seedRecoverableOperation(env, source, now);
+  provider.keys.set(seeded.hash, { hash: seeded.hash, name: seeded.keyName, limit: 0.07, disabled: false });
+  const { delivery_id, managed_credential_ref, delivery_ack_token } =
+    await (await workerPost(env, RESUME_PATH, seeded.authority)).json() as Record<string, string>;
+  const send = () => workerPost(env, ACK_PATH, { delivery_id, managed_credential_ref, delivery_ack_token });
+  vi.setSystemTime(now.getTime() + 8_000);
+  acknowledge = send;
+
+  expect(await (await workerPost(env, RESUME_PATH, seeded.authority)).json()).toMatchObject({ state: 'ACTIVE' });
+
+  expect(acknowledge).toBeNull();
+  expect([...provider.keys.keys()]).toEqual([managed_credential_ref]);
+  expect(await (await send()).json()).toEqual({ ok: true, status: 'already_acknowledged' });
+});
+
 it('never cleans an acknowledged key, even when the acknowledgement stopped before the operation was updated', async () => {
   const env = createTestBrokerEnv();
   const provider = controlledProvider();

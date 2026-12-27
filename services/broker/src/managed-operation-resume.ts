@@ -56,14 +56,13 @@ async function resumeStateBody(
 const LOST_DELIVERY_MIN_AGE_MS = 8_000;
 const LOST_DELIVERY_MAX_ATTEMPTS = 5;
 
-async function reclaimLostDiscordDelivery(
+async function reclaimLostDelivery(
   c: Context<BrokerEnv>,
   operation: ManagedOperationRecord,
   delivery: ManagedKeyDeliveryRecord,
   now: Date,
 ): Promise<ManagedOperationRecord | null> {
   if (
-    operation.issue_source !== 'discord' ||
     operation.attempt_count >= LOST_DELIVERY_MAX_ATTEMPTS ||
     now.getTime() - Date.parse(delivery.created_at) < LOST_DELIVERY_MIN_AGE_MS
   ) {
@@ -189,8 +188,8 @@ async function resumeManagedOperation(
       return c.json(await resumeStateBody(db, live));
     }
     if (delivery && delivery.status === 'pending' && delivery.expires_at > now.toISOString()) {
-      const reclaimed = await reclaimLostDiscordDelivery(c, operation, delivery, now);
-      if (reclaimed) {
+      const reclaimed = await reclaimLostDelivery(c, operation, delivery, now);
+      if (reclaimed && operation.issue_source === 'discord') {
         timing.operationId = operation.operation_id;
         timing.mark('reclaim');
       }

@@ -24,7 +24,7 @@ export const ISSUANCE_CHECK_URL = 'https://issuance-check.invalid/';
 
 const CLAIM_WINDOW_MS = 10 * 60_000;
 const ISSUE_ABANDONED_MS = 5 * 60_000;
-const RUNNER_ABANDONED_MS = 45 * 60_000;
+const RUNNER_ABANDONED_MS = 30 * 60_000;
 const REMOVAL_RETRY_MS = 4 * 60_000;
 const SECOND_SEARCH_MS = 60 * 60_000;
 const ALERT_WINDOW_MS = 60 * 60_000;

@@ -51,15 +51,21 @@ function lock(world: OpenRouterWorld, person: Person) {
   ).run(keyName('tracked'), RESERVED, RESERVED);
 }
 
-function setUp(people: Person[] = ['tracked', 'untracked']) {
-  const world = new OpenRouterWorld(NOW);
-  for (let index = 0; index < 130; index += 1) world.addKey({ hash: `other-${index}`, name: `other-${index}` });
+function addControl(world: OpenRouterWorld, hash: string, at: string) {
   world.db.prepare(
     `INSERT INTO managed_entitlements (source, subject_ref, issue_ref, status, managed_credential_ref, budget_usd,
        reserved_at, issued_at, delivered_at, expires_at, created_at, updated_at)
-     VALUES ('qq', 'ph-qq-subject-v1_control', 'control', 'active', 'control-key', 0.07, ?, ?, ?, '2026-12-10T05:00:00.000Z', ?, ?)`,
-  ).run(RESERVED, RESERVED, RESERVED, RESERVED, RESERVED);
-  world.addKey({ hash: 'control-key', name: 'control', usage: 0.02 });
+     VALUES ('qq', 'ph-qq-subject-v1_' || ?, ?, 'active', ?, 0.07, ?, ?, ?, '2027-01-10T05:00:00.000Z', ?, ?)`,
+  ).run(hash, hash, hash, at, at, at, at, at);
+}
+
+function setUp(people: Person[] = ['tracked', 'untracked']) {
+  const world = new OpenRouterWorld(NOW);
+  for (let index = 0; index < 130; index += 1) world.addKey({ hash: `other-${index}`, name: `other-${index}` });
+  for (const [hash, at] of [['before-key', '2026-08-20T05:00:00.000Z'], ['after-key', '2026-10-05T05:00:00.000Z']]) {
+    addControl(world, hash, at);
+    world.addKey({ hash, name: hash, usage: 0.02 });
+  }
   for (const person of people) lock(world, person);
   return world;
 }
@@ -145,6 +151,7 @@ describe('locked Discord accounts', () => {
   it('leaves an account with a used key and its key alone', async () => {
     const world = setUp(['untracked']);
     world.addKey({ hash: 'untracked-key', name: keyName('untracked'), last_used_at: RESERVED });
+    world.keys.delete('before-key');
     const before = dumpTables(world.db, ['broker_daily_summary_deliveries', ...PRIVATE_TABLES]);
 
     const { digest } = await run(world, 'inspect');
@@ -152,6 +159,25 @@ describe('locked Discord accounts', () => {
     expect((await run(world, 'release', digest)).result).toEqual({ left_locked: 1 });
     expect(world.keys.get('untracked-key')?.disabled).toBeUndefined();
     expect(dumpTables(world.db, ['broker_daily_summary_deliveries', ...PRIVATE_TABLES])).toEqual(before);
+  });
+
+  it('accepts deleted keys among the nearest delivered ones, reads each once and ignores farther ones', async () => {
+    const world = setUp();
+    for (const [side, near, far] of [['before', '2026-09-0', '2026-07-01'], ['after', '2026-09-2', '2026-11-01']]) {
+      for (const day of [1, 2, 3]) {
+        addControl(world, `${side}-${day}`, `${near}${day}T05:00:00.000Z`);
+        world.addKey({ hash: `${side}-${day}`, name: `${side}-${day}` });
+      }
+      addControl(world, `${side}-deleted`, `${near}4T05:00:00.000Z`);
+      addControl(world, `${side}-far`, `${far}T05:00:00.000Z`);
+    }
+    world.answer = (_method, path) => path.endsWith('-far') ? Response.json({ error: {} }, { status: 500 }) : undefined;
+
+    await run(world, 'inspect');
+
+    expect(verdicts(world)).toEqual({ tracked: ['no_key', null, null], untracked: ['no_key', null, null] });
+    expect(world.requests.filter((request) => /^GET \/keys\/(before|after)-/u.test(request)))
+      .toEqual(['GET /keys/before-deleted', 'GET /keys/after-deleted']);
   });
 
   it.each<[string, string, (world: OpenRouterWorld) => void]>([
@@ -162,9 +188,29 @@ describe('locked Discord accounts', () => {
     ['a key has no usage fields', 'listing_incomplete', (world) => {
       world.addKey({ hash: 'odd', name: 'odd', byok_usage: undefined });
     }],
-    ['a delivered key of that month is not listed', 'control_key_missing', (world) => { world.keys.delete('control-key'); }],
-    ['no delivered key of that month is known', 'control_key_missing', (world) => {
-      world.db.exec(`DELETE FROM managed_entitlements WHERE source = 'qq'`);
+    ...['before', 'after'].flatMap((side): [string, string, (world: OpenRouterWorld) => void][] => [
+      [`every delivered key ${side} it is absent`, 'control_key_missing', (world) => { world.keys.delete(`${side}-key`); }],
+      [`no delivered key ${side} it is known`, 'control_key_missing', (world) => {
+        world.db.prepare('DELETE FROM managed_entitlements WHERE managed_credential_ref = ?').run(`${side}-key`);
+      }],
+    ]),
+    ['a delivered key near it is hidden from the listings', 'control_key_missing', (world) => {
+      addControl(world, 'hidden', '2026-09-01T05:00:00.000Z');
+      world.answer = (_method, path) => path === '/keys/hidden'
+        ? Response.json({ data: { hash: 'hidden', name: 'hidden', usage: 0, byok_usage: 0, last_used_at: null } }) : undefined;
+    }],
+    ['a delivered key near it cannot be read', 'control_key_missing', (world) => {
+      addControl(world, 'unreadable', '2026-09-20T05:00:00.000Z');
+      world.answer = (_method, path) => path === '/keys/unreadable'
+        ? Response.json({ error: {} }, { status: 500 }) : undefined;
+    }],
+    ['a delivered key near it is in one listing only', 'control_key_missing', (world) => {
+      addControl(world, 'flickering', '2026-09-01T05:00:00.000Z');
+      let listed = 0;
+      world.answer = (_method, path) => {
+        if (path.includes('offset=0') && (listed += 1) === 2) world.addKey({ hash: 'flickering', name: 'flickering' });
+        return undefined;
+      };
     }],
     ['the two listings disagree', 'listings_disagree', (world) => {
       let listed = 0;

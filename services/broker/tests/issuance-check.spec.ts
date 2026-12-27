@@ -61,6 +61,10 @@ describe('production issuance check', () => {
 
     expect(await checkIssuance(ports), lines.join('\n')).toBe(true);
 
+    for (const source of ['Discord', 'QQ']) {
+      expect(lines.filter((line) => line.startsWith(`${source} lost key taken back: `))).toHaveLength(1);
+      expect(lines.filter((line) => line.startsWith(`${source} key after a lost reply: `))).toHaveLength(1);
+    }
     expect(world.created).toBe(4);
     expect([...world.keys.keys()]).toEqual([REAL_KEY.hash]);
     expect(records()).toEqual(before.records);
@@ -105,6 +109,18 @@ describe('production issuance check', () => {
     expect(await checkIssuance(ports)).toBe(false);
 
     expect(lines.filter((line) => line.startsWith('FAILED'))).toEqual([`FAILED: ${label} took 10 s or more`]);
+  });
+
+  it.each([['Discord', 'made-1'], ['QQ', 'made-2']])('fails when only taking back the lost %s key takes 10 seconds', async (source, key) => {
+    const { world, ports, lines } = await setUp();
+    world.answer = (method, path) => {
+      if (method === 'DELETE' && path === `/keys/${key}`) vi.setSystemTime(Date.now() + 10_000);
+      return undefined;
+    };
+
+    expect(await checkIssuance(ports)).toBe(false);
+
+    expect(lines.filter((line) => line.startsWith('FAILED'))).toEqual([`FAILED: ${source} lost key taken back took 10 s or more`]);
   });
 
   it('fails when a deleted key still works', async () => {

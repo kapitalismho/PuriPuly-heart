@@ -15,7 +15,7 @@ These layers answer different questions, not a fixed sequence. For an ordering f
 
 ## Choosing checks
 
-Run `python -m scripts.ci.verify --base origin/dev --list` from the repository root to preview the affected checks. Omit `--list` to run them, or use `--full` instead of `--base origin/dev` for all areas. The [shared runner](../scripts/ci/verify.py) requires `quint` on `PATH` for core replay; plain Cargo tests can skip it. [Model checks](../scripts/ci/check-models.py) test invariants independently of replay.
+Run `python -m scripts.ci.verify --base origin/dev --list` from the repository root to preview the affected checks. Omit `--list` to run them, or use `--full` instead of `--base origin/dev` for all areas. The [shared runner](../scripts/ci/verify.py) requires `quint` on `PATH` to replay the core, Broker and Relay models; plain Cargo and Vitest runs can skip it. [Model checks](../scripts/ci/check-models.py) test invariants independently of replay.
 
 [PR CI](../.github/workflows/pr-ci.yml) selects affected components and Rust consumers, including the [Windows client](../.github/workflows/flutter-client.yml) when needed. Unknown inputs trigger all checks. Merge Gate requires every selected check to pass. [Scheduled CI](../.github/workflows/scheduled-ci.yml) checks `dev` at 18:00 KST on Mondays, Wednesdays and Fridays and avoids repeating a full run on the same commit. Use **PR CI → Run workflow** to run all checks again.
 
