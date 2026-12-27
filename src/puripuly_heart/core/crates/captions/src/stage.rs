@@ -1293,7 +1293,6 @@ impl Caption {
             }
             let request = GuideRequest {
                 turn: self.id,
-                channel: self.channel,
                 line: said.line,
                 text: said.whole.text.clone(),
                 language: said.whole.language.clone(),

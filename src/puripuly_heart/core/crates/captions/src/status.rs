@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use puripuly_base::speech::LanguageRun;
-use puripuly_base::{Channel, Failure, FailureCategory, Seen, TurnId};
+use puripuly_base::{Failure, FailureCategory, Seen, TurnId};
 use puripuly_messages::renderer::{Calibration, ReadingSpan};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -313,7 +313,6 @@ pub enum Line {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GuideRequest {
     pub turn: TurnId,
-    pub channel: Channel,
     pub line: Line,
     pub text: Arc<str>,
     pub language: Arc<str>,
