@@ -8,7 +8,7 @@ mod table;
 mod watch;
 
 pub(crate) use source::ProgramSource;
-pub use table::{processes, supported, supported_on};
+pub use table::{file_name, processes, supported, supported_on};
 pub use watch::{Gone, Watch};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

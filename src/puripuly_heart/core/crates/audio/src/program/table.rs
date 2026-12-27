@@ -66,6 +66,11 @@ pub fn processes() -> Result<Vec<Process>> {
     Ok(processes)
 }
 
+pub fn file_name(pid: u32) -> Option<String> {
+    let path = native_path(pid, &mut vec![0; LONGEST_PATH + 1])?;
+    path.rsplit('\\').next().map(str::to_owned)
+}
+
 pub(super) fn listed(pid: u32) -> Result<bool> {
     let mut found = false;
     each_process(|listed, _| found |= listed == pid)?;

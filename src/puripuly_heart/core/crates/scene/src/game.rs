@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::os::windows::io::AsRawHandle;
 
-use puripuly_audio::program::{Gone, Instance, Process, Watch, processes};
+use puripuly_audio::program::{Gone, Instance, Process, Watch, file_name, processes};
 use puripuly_settings::ProcessTarget;
 use windows::Wdk::Storage::FileSystem::{FILE_INFORMATION_CLASS, NtQueryInformationFile};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
+use windows::Win32::System::ProcessStatus::K32EnumProcesses;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
 use windows::core::Owned;
 
@@ -27,7 +28,13 @@ pub struct Games {
 
 pub struct Scout {
     program: String,
-    known: Option<(BTreeSet<u32>, Games)>,
+    known: Option<Known>,
+}
+
+struct Known {
+    everyone: Vec<u32>,
+    running: BTreeSet<u32>,
+    games: Games,
 }
 
 impl Scout {
@@ -43,29 +50,70 @@ impl Scout {
     }
 
     pub fn look(&mut self) -> windows::core::Result<Games> {
+        let everyone = everyone()?;
+        if let Some(known) = &mut self.known
+            && known.holds(&everyone, &self.program)
+        {
+            known.everyone = everyone;
+            return Ok(known.games.clone());
+        }
         let running = puripuly_vrchat::running(&self.program)?;
-        if running.is_empty() {
-            self.known = None;
-            return Ok(Games::default());
-        }
-        if let Some((_, games)) = self.known.as_ref().filter(|(known, _)| *known == running) {
-            return Ok(games.clone());
-        }
-        let found: Vec<_> = processes()?
-            .into_iter()
-            .filter(|process| running.contains(&process.pid))
-            .collect();
-        let games = Games {
-            count: running.len(),
-            newest: found
-                .iter()
-                .filter_map(game)
-                .max_by_key(|found| found.instance.started),
+        let games = match self.known.take() {
+            Some(known) if known.running == running => known.games,
+            _ if running.is_empty() => Games::default(),
+            _ => {
+                let found: Vec<_> = processes()?
+                    .into_iter()
+                    .filter(|process| running.contains(&process.pid))
+                    .collect();
+                let games = Games {
+                    count: running.len(),
+                    newest: found
+                        .iter()
+                        .filter_map(game)
+                        .max_by_key(|found| found.instance.started),
+                };
+                let whole = |process: &Process| process.path.is_some() && process.started.is_some();
+                if found.len() != running.len() || !found.iter().all(whole) {
+                    return Ok(games);
+                }
+                games
+            }
         };
-        let whole = |process: &Process| process.path.is_some() && process.started.is_some();
-        self.known = (found.len() == running.len() && found.iter().all(whole))
-            .then(|| (running, games.clone()));
+        self.known = Some(Known {
+            everyone,
+            running,
+            games: games.clone(),
+        });
         Ok(games)
+    }
+}
+
+impl Known {
+    fn holds(&self, everyone: &[u32], program: &str) -> bool {
+        let mut before = self.everyone.iter();
+        self.running.iter().all(|pid| everyone.contains(pid))
+            && everyone
+                .iter()
+                .filter(|pid| !before.any(|known| known == *pid))
+                .all(|pid| {
+                    !self.running.contains(pid)
+                        && file_name(*pid).is_some_and(|name| !name.eq_ignore_ascii_case(program))
+                })
+    }
+}
+
+fn everyone() -> windows::core::Result<Vec<u32>> {
+    let mut pids = vec![0; 1024];
+    loop {
+        let size = size_of_val(pids.as_slice()) as u32;
+        let mut used = 0;
+        unsafe { K32EnumProcesses(pids.as_mut_ptr(), size, &mut used).ok()? };
+        if used < size {
+            pids.truncate(used as usize / size_of::<u32>());
+            return Ok(pids);
+        }
+        pids.resize(pids.len() * 2, 0);
     }
 }
 
@@ -123,5 +171,31 @@ impl Game {
         };
         let pid = self.found.instance.pid as usize;
         status.is_ok() && using[1..].iter().take(using[0]).any(|user| *user == pid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_took_over_a_number_is_looked_at() {
+        let me = std::process::id();
+        let program = file_name(me).unwrap();
+        let known = Known {
+            everyone: vec![0, me, 4],
+            running: BTreeSet::new(),
+            games: Games::default(),
+        };
+        assert!(known.holds(&[0, me, 4], &program));
+        assert!(!known.holds(&[0, 4, me], &program));
+        assert!(known.holds(&[0, 4, me], "another.exe"));
+        assert!(!known.holds(&[0, 4, u32::MAX - 3], "another.exe"));
+        let watched = Known {
+            running: BTreeSet::from([me]),
+            ..known
+        };
+        assert!(watched.holds(&[0, me, 4], "another.exe"));
+        assert!(!watched.holds(&[0, 4, me], "another.exe"));
     }
 }
