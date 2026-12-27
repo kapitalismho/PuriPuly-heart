@@ -69,7 +69,6 @@ enum Told {
     Recognized(Turn, Result<Said, Reason>),
     Tried(Turn, Trial),
     Decided(Turn, Decision),
-    Interpreted(u64, Decision),
 }
 
 #[derive(Clone)]
@@ -111,7 +110,6 @@ pub fn start(setup: Setup) -> (VoiceHandle, UnboundedReceiver<Report>) {
         recognizing: None,
         deciding: None,
         asked: None,
-        questions_asked: 0,
         waiting: Vec::new(),
         prepared: false,
         tell,
@@ -150,9 +148,7 @@ impl VoiceHandle {
     pub async fn interpret(&self, transcript: String) -> Decision {
         let (answer, decided) = oneshot::channel();
         self.ask(Request::Interpret(transcript, answer));
-        decided
-            .await
-            .unwrap_or_else(|_| undecided(Verdict::Unavailable("host_stopping".into())))
+        decided.await.unwrap_or_else(|_| undecided(stopping()))
     }
 
     pub fn watch(&self) -> watch::Receiver<Status> {
@@ -168,6 +164,10 @@ impl VoiceHandle {
     fn ask(&self, request: Request) {
         let _ = self.requests.send(request);
     }
+}
+
+fn stopping() -> Verdict {
+    Verdict::Unavailable("host_stopping".into())
 }
 
 fn undecided(verdict: Verdict) -> Decision {
@@ -203,12 +203,6 @@ impl Drop for Listening {
     }
 }
 
-struct Asked {
-    number: u64,
-    answer: oneshot::Sender<Decision>,
-    work: AbortHandle,
-}
-
 struct Owner {
     machine: Machine,
     clock: Clock,
@@ -227,8 +221,7 @@ struct Owner {
     recording: Option<UnboundedReceiver<Piece>>,
     recognizing: Option<AbortHandle>,
     deciding: Option<AbortHandle>,
-    asked: Option<Asked>,
-    questions_asked: u64,
+    asked: Option<oneshot::Sender<Verdict>>,
     waiting: Vec<oneshot::Sender<Status>>,
     prepared: bool,
     tell: UnboundedSender<Told>,
@@ -295,7 +288,7 @@ impl Owner {
     }
 
     fn close(&mut self) {
-        self.answer_asked(Verdict::Unavailable("host_stopping".into()));
+        self.answer_asked(stopping());
         self.handle(Event::Close);
     }
 
@@ -328,25 +321,22 @@ impl Owner {
             return;
         }
         self.answer_asked(Verdict::Cancelled("superseded".into()));
-        self.questions_asked += 1;
-        let number = self.questions_asked;
-        let (decider, tell) = (self.decider.clone(), self.tell.clone());
-        let work = async move {
-            let decision = decider.decide(transcript.into(), &|_| {}).await;
-            let _ = tell.send(Told::Interpreted(number, decision));
-        };
-        let work = tokio::spawn(work).abort_handle();
-        self.asked = Some(Asked {
-            number,
-            answer,
-            work,
+        let (asked, ended) = oneshot::channel();
+        self.asked = Some(asked);
+        let decider = self.decider.clone();
+        tokio::spawn(async move {
+            let decision = tokio::select! {
+                biased;
+                verdict = ended => undecided(verdict.unwrap_or_else(|_| stopping())),
+                decision = decider.decide(transcript.into(), &|_| {}) => decision,
+            };
+            let _ = answer.send(decision);
         });
     }
 
     fn answer_asked(&mut self, verdict: Verdict) {
         if let Some(asked) = self.asked.take() {
-            asked.work.abort();
-            let _ = asked.answer.send(undecided(verdict));
+            let _ = asked.send(verdict);
         }
     }
 
@@ -409,11 +399,6 @@ impl Owner {
             Told::Recognized(turn, result) => self.handle(Event::Recognized(turn, result)),
             Told::Tried(turn, trial) => self.journal.tried(turn, trial),
             Told::Decided(turn, decision) => self.handle(Event::Decided(turn, decision)),
-            Told::Interpreted(number, decision) => {
-                if let Some(asked) = self.asked.take_if(|asked| asked.number == number) {
-                    let _ = asked.answer.send(decision);
-                }
-            }
         }
     }
 
