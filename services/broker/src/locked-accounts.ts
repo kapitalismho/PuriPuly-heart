@@ -16,7 +16,7 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 200;
 const RECENT_MS = 24 * 60 * 60_000;
 const RUN_ABANDONED_MS = 15 * 60_000;
-const CONTROLS_PER_MONTH = 5;
+const CONTROLS_PER_SIDE = 5;
 
 const FINGERPRINT = `json_array(
   e.status, e.revoked, e.installation_id, e.issue_ref, e.managed_credential_ref, e.budget_usd,
@@ -45,7 +45,7 @@ const RESERVATION_KNOWN = `(
 const SELECT_CANDIDATES = `
   SELECT e.subject_ref, e.installation_id, e.issue_ref, e.managed_credential_ref,
          ${RESERVATION_KNOWN} AS reservation_known,
-         substr(COALESCE(e.reserved_at, e.created_at), 1, 7) AS reserved_month, ${FINGERPRINT} AS fingerprint,
+         COALESCE(e.reserved_at, e.created_at) AS reserved_at, ${FINGERPRINT} AS fingerprint,
          MAX(strftime('%Y-%m-%dT%H:%M:%SZ', COALESCE(e.reserved_at, e.created_at)), COALESCE((
            SELECT strftime('%Y-%m-%dT%H:%M:%SZ', MAX(julianday(o.created_at))) FROM managed_operations o
             WHERE o.issue_source = 'discord' AND o.subject_ref = e.subject_ref
@@ -69,7 +69,7 @@ interface Candidate {
   issue_ref: string | null;
   managed_credential_ref: string | null;
   reservation_known: number;
-  reserved_month: string;
+  reserved_at: string;
   fingerprint: string;
   last_started_at: string;
 }
@@ -166,8 +166,8 @@ async function inspect(env: BrokerBindings, run: Run, now: Date): Promise<void> 
 
   const first = await listProviderKeys(env);
   const second = first && await listProviderKeys(env);
-  const unprovenMonths = first && second
-    ? await findUnprovenMonths(db, new Set(candidates.map((row) => row.reserved_month)), [first, second])
+  const unproven = first && second
+    ? await findUnprovenCandidates(env, candidates, first, second)
     : new Set<string>();
 
   const accounts: Account[] = [];
@@ -178,7 +178,7 @@ async function inspect(env: BrokerBindings, run: Run, now: Date): Promise<void> 
       : undetermined('listing_incomplete');
     const blocked =
       delivered.has(candidate.subject_ref) ? 'delivery_recorded'
-      : judged.verdict !== 'used' && unprovenMonths.has(candidate.reserved_month) ? 'control_key_missing'
+      : judged.verdict !== 'used' && unproven.has(candidate.subject_ref) ? 'control_key_missing'
       : null;
     accounts.push({
       subject_ref: candidate.subject_ref,
@@ -327,25 +327,37 @@ async function findOwnKeys(
   return matched.filter((key) => !othersKeys.has(key.hash));
 }
 
-async function findUnprovenMonths(
-  db: D1Database,
-  months: Set<string>,
-  listings: ProviderKey[][],
+async function findUnprovenCandidates(
+  env: BrokerBindings,
+  candidates: Candidate[],
+  first: ProviderKey[],
+  second: ProviderKey[],
 ): Promise<Set<string>> {
-  if (months.size === 0) return new Set();
-  const ordered = [...months];
-  const controls = await runOnEntitlements<{ managed_credential_ref: string }>(db, ordered.map((month) =>
-    db.prepare(
-      `SELECT managed_credential_ref FROM managed_entitlements
-        WHERE counted_at >= ? AND counted_at < ? AND source <> 'trial' AND revoked = 0
-          AND status IN ('active', 'expired') AND delivered_at IS NOT NULL AND managed_credential_ref IS NOT NULL
-        ORDER BY counted_at LIMIT ?`,
-    ).bind(month, `${month}~`, CONTROLS_PER_MONTH)));
-  const listed = listings.map((keys) => new Set(keys.map((key) => key.hash)));
-  return new Set(ordered.filter((_, index) => {
-    const hashes = controls[index].results.map((row) => row.managed_credential_ref);
-    return hashes.length === 0 || !hashes.every((hash) => listed.every((keys) => keys.has(hash)));
-  }));
+  const sides = await runOnEntitlements<{ managed_credential_ref: string }>(env.BROKER_DB, candidates.flatMap((candidate) =>
+    ['counted_at < ? ORDER BY counted_at DESC', 'counted_at >= ? ORDER BY counted_at'].map((nearest) =>
+      env.BROKER_DB.prepare(
+        `SELECT managed_credential_ref FROM managed_entitlements
+          WHERE source <> 'trial' AND revoked = 0 AND status IN ('active', 'expired')
+            AND delivered_at IS NOT NULL AND managed_credential_ref IS NOT NULL AND ${nearest} LIMIT ?`,
+      ).bind(candidate.reserved_at, CONTROLS_PER_SIDE))));
+  const listedBefore = new Set(first.map((key) => key.hash));
+  const listed = new Set(second.map((key) => key.hash).filter((hash) => listedBefore.has(hash)));
+  const reads = new Map<string, ProviderKey | 'absent' | null>();
+  const isProven = async (hashes: string[]): Promise<boolean> => {
+    if (!hashes.some((hash) => listed.has(hash))) return false;
+    for (const hash of hashes) {
+      if (listed.has(hash)) continue;
+      if (!reads.has(hash)) reads.set(hash, await readProviderKey(env, hash));
+      if (reads.get(hash) !== 'absent') return false;
+    }
+    return true;
+  };
+  const unproven = new Set<string>();
+  for (const [index, side] of sides.entries()) {
+    const proven = await isProven(side.results.map((row) => row.managed_credential_ref));
+    if (!proven) unproven.add(candidates[Math.floor(index / 2)].subject_ref);
+  }
+  return unproven;
 }
 
 async function listProviderKeys(env: BrokerBindings): Promise<ProviderKey[] | null> {
