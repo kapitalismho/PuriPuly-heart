@@ -4,8 +4,11 @@ import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
 import '../core/protocol.dart';
+import '../ui/fit_text.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/slab.dart';
+import '../ui/spoken_text.dart';
 import '../ui/tokens.dart';
 import 'asking.dart';
 
@@ -18,7 +21,74 @@ Future<String?> revealKey(AppModel app, String credential) async {
   return app.report(reply) ? reply.result!['value']! as String : null;
 }
 
-String breakable(String key) => key.characters.join('\u200B');
+class KeyText extends StatefulWidget {
+  KeyText(
+    this.value, {
+    required this.size,
+    required this.height,
+    this.lines,
+    this.color,
+  }) : super(key: ValueKey(value));
+
+  final String value;
+  final double size;
+  final double height;
+  final int? lines;
+  final Color? color;
+
+  @override
+  State<KeyText> createState() => _KeyTextState();
+}
+
+class _KeyTextState extends State<KeyText> {
+  late final _app = context.app;
+  bool _picked = false;
+
+  void _pick(String? text, VoidCallback clear) {
+    final picked = text?.replaceAll('\u200B', '');
+    _picked = picked != null && picked.isNotEmpty;
+    _app.pick(picked, clear, secret: true);
+  }
+
+  @override
+  void dispose() {
+    if (_picked) {
+      _pick(null, () {});
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final words = widget.value.characters.join('\u200B');
+    final style = DefaultTextStyle.of(context).style.copyWith(
+      color: widget.color ?? Ink.of(context),
+      height: widget.height,
+    );
+    return PickableText(
+      onPicked: _pick,
+      child: LayoutBuilder(
+        builder: (context, box) => Text(
+          words,
+          style: style.copyWith(
+            fontSize: fittedSize(
+              (size) => TextSpan(
+                text: words,
+                style: style.copyWith(fontSize: size),
+              ),
+              from: widget.size,
+              maxWidth: box.maxWidth,
+              maxHeight: box.maxHeight,
+              lines: widget.lines,
+            ),
+          ),
+          textWidthBasis: TextWidthBasis.longestLine,
+          semanticsLabel: widget.value,
+        ),
+      ),
+    );
+  }
+}
 
 class RevealEye extends StatefulWidget {
   const RevealEye({
@@ -198,7 +268,15 @@ class _KeptFieldState extends State<KeptField> {
               ? ''
               : value == null
               ? hiddenKey
-              : breakable(value),
+              : '',
+          shown: asking || value == null
+              ? null
+              : KeyText(
+                  value,
+                  size: 27,
+                  height: 1.15,
+                  color: Tones.of(context).on,
+                ),
           multiline: widget.multiline,
           height: widget.multiline ? null : 108,
           maxLength: widget.maxLength,

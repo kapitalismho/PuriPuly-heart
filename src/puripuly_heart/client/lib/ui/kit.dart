@@ -816,6 +816,7 @@ class LabelField extends StatefulWidget {
     this.onChanged,
     this.onLeft,
     this.stored,
+    this.shown,
     this.trailing,
     this.maxLength,
     this.height = 108,
@@ -832,6 +833,7 @@ class LabelField extends StatefulWidget {
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onLeft;
   final String? stored;
+  final Widget? shown;
   final Widget? trailing;
   final int? maxLength;
   final double? height;
@@ -944,6 +946,14 @@ class _LabelFieldState extends State<LabelField> {
                   child: entry,
                 ),
               ),
+              if (widget.shown case final shown? when value.text.isEmpty)
+                Positioned(
+                  left: 30,
+                  right: 20,
+                  top: 46,
+                  height: 46,
+                  child: Align(alignment: Alignment.centerLeft, child: shown),
+                ),
             ],
           );
           return Row(

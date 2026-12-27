@@ -716,18 +716,24 @@ final class AppModel {
 
   String? _picked;
   VoidCallback? _unpick;
+  bool _secret = false;
 
   bool get hasPick => _picked != null;
 
-  void pick(String? text, VoidCallback clear) {
+  void pick(String? text, VoidCallback clear, {bool secret = false}) {
     _picked = text == null || text.isEmpty ? null : text;
     _unpick = clear;
+    _secret = secret;
   }
 
   void copyPick() {
     final picked = _picked;
     if (picked != null) {
-      unawaited(Clipboard.setData(ClipboardData(text: picked)));
+      unawaited(
+        _secret
+            ? window.copySecret(picked)
+            : Clipboard.setData(ClipboardData(text: picked)),
+      );
       _picked = null;
       _unpick?.call();
     }
