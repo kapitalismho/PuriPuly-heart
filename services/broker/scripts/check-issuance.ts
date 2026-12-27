@@ -13,7 +13,6 @@ const POLL_MS = 10_000;
 const CLAIM_WAIT_MS = 12 * 60_000;
 const REMOVAL_WAIT_MS = 8 * 60_000;
 const LOST_REPLY_WAIT_MS = 8_000;
-const EXPIRY_MARGIN_MS = 5_000;
 const REPORT_WINDOW_START_MINUTE = 22 * 60;
 const REPORT_WINDOW_END_MINUTE = 10;
 const MINUTES_PER_DAY = 24 * 60;
@@ -133,7 +132,7 @@ export async function checkIssuance(ports: CheckPorts): Promise<boolean> {
     const recovered = await retry(6, 5_000, async () => {
       const { body, ms } = await askForKey(operation, `${OPERATION_PATH}/resume`, credentials(operation));
       if (typeof body.openrouter_api_key !== 'string') {
-        if (ms >= CLIENT_LIMIT_MS) reportTime(`${operation.label} recovery`, ms);
+        reportTime(`${operation.label} ${body.state === 'RETRY_READY' ? 'lost key taken back' : 'recovery'}`, ms);
         return null;
       }
       reportTime(`${operation.label} key after a lost reply`, ms);
@@ -229,8 +228,6 @@ export async function checkIssuance(ports: CheckPorts): Promise<boolean> {
     finished.add(discord);
     if (await remove(discord)) await expectRejectedKey('Discord key', discordKey);
 
-    const expiresAt = Date.parse(String(qqFirst.body.delivery_ack_expires_at));
-    await ports.sleep(Math.max(0, expiresAt + EXPIRY_MARGIN_MS - now()));
     const qqDelivery = await recoverLostReply(qq);
     await expectRejectedKey('QQ first key', qqFirstKey);
     const qqKey = String(qqDelivery.openrouter_api_key);

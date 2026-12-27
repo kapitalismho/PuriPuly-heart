@@ -191,6 +191,46 @@ describe('QQ auth assertion route', () => {
     }
   });
 
+  it.each([
+    ['too early', 7_999, 1, false],
+    ['after eight seconds', 8_000, 1, true],
+    ['on the fifth attempt', 8_000, 5, false],
+  ])('takes back an unacknowledged key on resume: %s', async (_name, elapsed, attempts, reclaimed) => {
+    const env = createTestBrokerEnv();
+    const provider = openRouter();
+    const binding = { operation_id: buildManagedOperationId(), resume_token: buildManagedOperationResumeToken() };
+    expect((await assertQq(env, binding)).status).toBe(200);
+    env.__db.prepare('UPDATE managed_operations SET attempt_count = ?').run(attempts);
+    vi.setSystemTime(new Date(Date.parse(NOW) + elapsed));
+
+    const answer = await (await resume(env, binding)).json();
+
+    expect(answer).toMatchObject({ state: reclaimed ? 'RETRY_READY' : 'DELIVERY_PENDING' });
+    expect([...provider.keys]).toEqual(reclaimed ? [] : [KEY_HASH]);
+    expect(entitlement(env)?.status).toBe(reclaimed ? undefined : 'delivery_pending');
+  });
+
+  it('replaces a key whose reply was lost and keeps the replacement once it is acknowledged', async () => {
+    const env = createTestBrokerEnv();
+    const provider = openRouter();
+    const binding = { operation_id: buildManagedOperationId(), resume_token: buildManagedOperationResumeToken() };
+    const lost = await (await assertQq(env, binding)).json() as Record<string, string>;
+    vi.setSystemTime(new Date(Date.parse(NOW) + 8_000));
+
+    expect(await (await resume(env, binding)).json()).toMatchObject({ state: 'RETRY_READY', client_action: 'retry_authorized' });
+    expect((await acknowledge(env, lost)).status).toBe(410);
+    const replacement = await (await resume(env, binding)).json() as Record<string, string>;
+    expect(replacement).toMatchObject({ openrouter_api_key: `${RAW_KEY}-2`, managed_credential_ref: `${KEY_HASH}_2` });
+    expect((await acknowledge(env, replacement)).status).toBe(200);
+    vi.setSystemTime(new Date(Date.parse(NOW) + 60_000));
+
+    expect(await (await resume(env, binding)).json()).toMatchObject({ state: 'ACTIVE' });
+    expect([...provider.keys]).toEqual([`${KEY_HASH}_2`]);
+    expect(entitlement(env)).toMatchObject({ status: 'active', managed_credential_ref: `${KEY_HASH}_2` });
+    expect(successes(env)).toEqual([expect.objectContaining({ managed_credential_ref: `${KEY_HASH}_2` })]);
+    expect(env.__db.prepare(`SELECT 1 FROM broker_abuse_runtime_audit WHERE event_kind = 'managed_issue_timing'`).all()).toEqual([]);
+  });
+
   it('acknowledges the key and logs no private values when delivery monitoring fails', async () => {
     const env = createTestBrokerEnv({
       beforeFirst: ({ sql }) => {
@@ -390,7 +430,7 @@ describe('QQ auth assertion route', () => {
     const provider = openRouter();
     armed = true;
 
-    const resumed = await post(env, RESUME_PATH, JSON.stringify({ ...binding, installation_id: 'install-qq' }));
+    const resumed = await resume(env, binding);
 
     expect(await resumed.json()).toMatchObject({ ok: true, state: 'RETRY_READY' });
     expect(armed).toBe(false);
@@ -518,6 +558,10 @@ function assertQq(env: TestBrokerEnv, body: Record<string, unknown> = {}, header
   }), headers);
 }
 
+function resume(env: TestBrokerEnv, binding: { operation_id: string; resume_token: string }) {
+  return post(env, RESUME_PATH, JSON.stringify({ ...binding, installation_id: 'install-qq' }));
+}
+
 function acknowledge(env: TestBrokerEnv, offer: Record<string, string>, headers?: Record<string, string>) {
   return post(env, ACK_PATH, JSON.stringify({
     delivery_id: offer.delivery_id,
@@ -569,6 +613,7 @@ function openRouter(answers: {
   const calls: Array<[string, string, unknown]> = [];
   const alerts: string[] = [];
   const keys = new Set<string>();
+  let made = 0;
   const message = `upstream repeats ${PRIVATE.join(' ')}`;
   const failure = (status: number) => Response.json({ error: { message } }, { status });
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -582,16 +627,19 @@ function openRouter(answers: {
     if (url === KEYS_URL && method === 'POST') {
       if (answers.creation === 'lost') throw new TypeError(message);
       if (answers.creation) return failure(answers.creation === 'refused' ? 400 : 503);
-      keys.add(KEY_HASH);
-      return Response.json({ key: RAW_KEY, data: { hash: KEY_HASH } }, { status: 201 });
+      made += 1;
+      const hash = made === 1 ? KEY_HASH : `${KEY_HASH}_${made}`;
+      keys.add(hash);
+      return Response.json({ key: made === 1 ? RAW_KEY : `${RAW_KEY}-${made}`, data: { hash } }, { status: 201 });
     }
     if (url === GUARDRAIL_URL) return answers.guardrail ? failure(503) : Response.json({ assigned_count: 1 });
     if (answers.cleanup) return failure(503);
     if (url.startsWith(`${KEYS_URL}?`)) return Response.json({ data: [] });
-    if (url !== `${KEYS_URL}/${KEY_HASH}`) throw new Error(`Nothing answers ${method} ${url}`);
-    if (!keys.has(KEY_HASH)) return failure(404);
-    if (method === 'DELETE') return Response.json({ deleted: keys.delete(KEY_HASH) });
-    return Response.json({ data: { hash: KEY_HASH, disabled: true } });
+    const hash = url.slice(KEYS_URL.length + 1);
+    if (!hash.startsWith(KEY_HASH)) throw new Error(`Nothing answers ${method} ${url}`);
+    if (!keys.has(hash)) return failure(404);
+    if (method === 'DELETE') return Response.json({ deleted: keys.delete(hash) });
+    return Response.json({ data: { hash, disabled: true } });
   });
   return { calls, alerts, keys };
 }

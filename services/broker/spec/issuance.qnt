@@ -571,9 +571,7 @@ module issuance {
         ...was, state: "CREATE_UNKNOWN", touched: at, offer: if (was.offer == "pending") "expired" else was.offer,
       }
       else was)
-    val lost = and {
-      op.person.isDiscord(), op.attempt < MOST_ATTEMPTS, at - op.offeredAt >= LOST,
-    }
+    val lost = op.attempt < MOST_ATTEMPTS and at - op.offeredAt >= LOST
     if (op.state == "FAILED") opened.tells(r)
     else if (op.hasExpired(at)) {
       val expired = opened.expires(o, at)
@@ -786,9 +784,10 @@ module issuance {
 
   action appReturns = {
     nondet seconds = Set(0, 10).oneOf()
+    nondet person = Set("dave", "quinn").oneOf()
     all {
       w.runs.keys().size() == 0,
-      if (w.ops.keys().size() == 0) becomes(w.asks(1, "dave", "work"))
+      if (w.ops.keys().size() == 0) becomes(w.asks(1, person, "work"))
       else becomes({ ...w, now: w.now + seconds }.resumes(1)),
     }
   }

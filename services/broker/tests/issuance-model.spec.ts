@@ -22,7 +22,7 @@ describe.skipIf(!hasQuint)('Issuance follows its model', () => {
     { step: 'slowStep', traces: 80, steps: 50 },
     { step: 'offeredStep', traces: 80, steps: 40 },
     { step: 'nightStep', traces: 200, steps: 30 },
-    { step: 'lostStep', traces: 20, steps: 80 },
+    { step: 'lostStep', traces: 40, steps: 80 },
   ])('$step', async ({ step, traces, steps }) => {
     await followTraces<IssuanceWorld>(
       { spec: new URL('../spec/issuance.qnt', import.meta.url), main: 'issuance', step, traces, steps },
