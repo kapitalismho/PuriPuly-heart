@@ -107,7 +107,6 @@ pub fn start(setup: Setup) -> (VoiceHandle, UnboundedReceiver<Report>) {
         child: None,
         hold: None,
         listening: None,
-        sound: None,
         recording: None,
         recognizing: None,
         deciding: None,
@@ -192,7 +191,7 @@ fn counter_ms() -> i64 {
 }
 
 struct Listening {
-    turn: Turn,
+    sound: UnboundedSender<Piece>,
     over: Arc<AtomicBool>,
     opening: AbortHandle,
 }
@@ -225,9 +224,8 @@ struct Owner {
     child: Option<(Uuid, Child<&'static str>)>,
     hold: Option<Hold>,
     listening: Option<Listening>,
-    sound: Option<(Turn, UnboundedSender<Piece>)>,
-    recording: Option<(Turn, UnboundedReceiver<Piece>)>,
-    recognizing: Option<(Turn, AbortHandle)>,
+    recording: Option<UnboundedReceiver<Piece>>,
+    recognizing: Option<AbortHandle>,
     deciding: Option<AbortHandle>,
     asked: Option<Asked>,
     questions_asked: u64,
@@ -403,8 +401,8 @@ impl Owner {
                     self.journal.sound(turn, &piece.samples);
                     let samples = piece.samples.len();
                     self.handle(Event::Microphone(turn, Microphone::Sound(samples)));
-                    if let Some((_, sound)) = self.sound.as_ref().filter(|(of, _)| *of == turn) {
-                        let _ = sound.send(piece);
+                    if let Some(listening) = &self.listening {
+                        let _ = listening.sound.send(piece);
                     }
                 }
             }
@@ -481,7 +479,7 @@ impl Owner {
             Effect::GiveBackMicrophone => self.hold = None,
             Effect::Record(turn) => self.record(turn),
             Effect::Recognize(turn) => {
-                if let Some((_, recording)) = self.recording.take_if(|(of, _)| *of == turn) {
+                if let Some(recording) = self.recording.take() {
                     let settings = self.settings.borrow().clone();
                     self.journal
                         .recognizer(turn, settings.intent.stt.provider.as_str());
@@ -495,18 +493,14 @@ impl Owner {
                     let work = async move {
                         let _ = tell.send(Told::Recognized(turn, recognizing.await));
                     };
-                    self.recognizing = Some((turn, tokio::spawn(work).abort_handle()));
+                    self.recognizing = Some(tokio::spawn(work).abort_handle());
                 }
             }
-            Effect::SoundComplete(turn) => {
-                self.sound.take_if(|(of, _)| *of == turn);
-                self.listening.take_if(|listening| listening.turn == turn);
-            }
-            Effect::Forget(turn) => {
-                self.sound.take_if(|(of, _)| *of == turn);
-                self.listening.take_if(|listening| listening.turn == turn);
-                self.recording.take_if(|(of, _)| *of == turn);
-                if let Some((_, work)) = self.recognizing.take_if(|(of, _)| *of == turn) {
+            Effect::SoundComplete(_) => self.listening = None,
+            Effect::Forget(_) => {
+                self.listening = None;
+                self.recording = None;
+                if let Some(work) = self.recognizing.take() {
                     work.abort();
                 }
             }
@@ -568,8 +562,7 @@ impl Owner {
 
     fn record(&mut self, turn: Turn) {
         let (sound, recording) = mpsc::unbounded_channel();
-        self.sound = Some((turn, sound));
-        self.recording = Some((turn, recording));
+        self.recording = Some(recording);
         let over = Arc::new(AtomicBool::new(false));
         let (microphone, tell) = (self.tools.microphone.clone(), self.tell.clone());
         let ended = over.clone();
@@ -586,7 +579,7 @@ impl Owner {
             }
         };
         self.listening = Some(Listening {
-            turn,
+            sound,
             over,
             opening: tokio::spawn(opening).abort_handle(),
         });
