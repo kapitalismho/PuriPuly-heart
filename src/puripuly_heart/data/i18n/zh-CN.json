@@ -647,7 +647,7 @@
   "settings.chatgpt_account.reopen": "重新打开浏览器",
   "settings.chatgpt_account.manage_usage": "管理用量",
   "settings.chatgpt_account.sign_out": "退出登录",
-  "chatgpt_auth.body": "使用 ChatGPT 账号来使用 GPT-6 Luna。\n会计入 ChatGPT Plus 或 Pro 套餐的用量，无需 API 密钥。\n\n用量上限可以在 ChatGPT 设置中管理。",
+  "chatgpt_auth.body": "使用 ChatGPT 账号登录。\n用量计入当前使用的套餐。",
   "chatgpt_auth.continue": "使用 ChatGPT 登录",
   "chatgpt_auth.waiting_body": "在浏览器中完成 ChatGPT 登录后，PuriPuly 会自动继续。",
   "chatgpt_auth.retrying": "正在重新检查 ChatGPT 连接。如果浏览器要求确认，请按提示操作。",

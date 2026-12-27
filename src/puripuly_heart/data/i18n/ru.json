@@ -647,7 +647,7 @@
   "settings.chatgpt_account.reopen": "Открыть браузер снова",
   "settings.chatgpt_account.manage_usage": "Управлять использованием",
   "settings.chatgpt_account.sign_out": "Выйти",
-  "chatgpt_auth.body": "GPT-6 Luna будет работать через ваш аккаунт ChatGPT.\nИспользование списывается с лимитов плана ChatGPT Plus или Pro. API-ключ не нужен.\n\nЛимиты можно настроить в параметрах ChatGPT.",
+  "chatgpt_auth.body": "Вход через ваш аккаунт ChatGPT.\nИспользование списывается с вашего плана.",
   "chatgpt_auth.continue": "Войти через ChatGPT",
   "chatgpt_auth.waiting_body": "Завершите вход в ChatGPT в браузере — PuriPuly продолжит автоматически.",
   "chatgpt_auth.retrying": "Повторно проверяем подключение к ChatGPT. Если браузер попросит подтверждение, следуйте инструкциям.",
