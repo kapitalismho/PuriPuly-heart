@@ -254,6 +254,10 @@ pub fn ask(service: Service, transcript: &str, slots: &[Slot]) -> Asked {
 macro_rules! rules {
     ($($name:ident = $rule:expr;)+) => {
         $(static $name: LazyLock<Regex> = LazyLock::new(|| part($rule));)+
+
+        pub fn prepare() {
+            $(LazyLock::force(&$name);)+
+        }
     };
 }
 
@@ -440,24 +444,4 @@ pub fn decode(transcript: &str, slots: &[Slot], answers: &Answers) -> Result<Wan
         .filter(|omission| answers.get(omission.as_str()) == "yes")
         .collect();
     Wanted::new(goals, omissions)
-}
-
-pub fn prepare() {
-    for rule in [
-        &ALL,
-        &OWN,
-        &PEER,
-        &LISTEN,
-        &SHARED_LISTEN,
-        &EXPLICIT_LISTEN,
-        &GUARDED,
-        &START,
-        &RECOGNIZE,
-        &STOP,
-        &OBSERVATION,
-        &SIMPLIFIED,
-        &TRADITIONAL,
-    ] {
-        LazyLock::force(rule);
-    }
 }
