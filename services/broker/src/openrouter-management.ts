@@ -563,11 +563,7 @@ export async function findManagedChildKeyByName(input: {
           return { found: true, keyHash: entry.hash as string, keyName: input.keyName, limitUsd };
         }
       }
-      if (entries.length < 100) {
-        return offset === 0
-          ? { found: false, complete: true }
-          : { found: false, complete: false, nextOffset: 0 };
-      }
+      if (entries.length < 100) return { found: false, complete: true };
       offset += entries.length;
     }
   } catch {

@@ -22,9 +22,12 @@ import {
   resolveRequestNetworkIdentitySecrets,
 } from './abuse-controls';
 import { discordLegacyCleanupRequired, errorResponse as publicErrorResponse, installationUpgradeRequired } from './broker-error';
+import { runOnEntitlements } from './managed-entitlements';
 import {
+  getInstallationEntitlementRecord,
   normalizeManagedState,
   normalizeTrialStatusResponse,
+  RELEASABLE,
 } from './managed-state';
 import {
   MANAGED_TRIAL_BUDGET_POLICY,
@@ -141,7 +144,7 @@ export async function handleTrialChallenge(
 
   const existingInstallation = await getInstallation(c.env.BROKER_DB, installationId);
   const entitlement = existingInstallation
-    ? await getEntitlement(c.env.BROKER_DB, installationId)
+    ? await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId)
     : null;
   const trustedInstallationId =
     existingInstallation && existingInstallation.device_public_key !== devicePublicKey
@@ -159,7 +162,7 @@ export async function handleTrialChallenge(
   const subjectHook = await matchSubjectHook(c.env.BROKER_DB, requestContext);
   if (subjectHook) {
     const hookEntitlement = existingInstallation
-      ? await getEntitlement(c.env.BROKER_DB, installationId)
+      ? await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId)
       : null;
     return publicErrorResponse(c, subjectHook.status, {
       code: subjectHook.code,
@@ -374,7 +377,7 @@ export async function handleTrialChallenge(
     }
   }
 
-  const responseEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
+  const responseEntitlement = await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId);
 
   return c.json({
     challenge: responseChallenge,
@@ -467,11 +470,11 @@ export async function handleTrialChallengeVerify(
     installationId,
     hardwareHash,
   };
-  const currentEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
+  const currentEntitlement = await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId);
 
   const subjectHook = await matchSubjectHook(c.env.BROKER_DB, requestContext);
   if (subjectHook) {
-    const hookEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
+    const hookEntitlement = await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId);
     return publicErrorResponse(c, subjectHook.status, {
       code: subjectHook.code,
       class: subjectHook.class,
@@ -695,24 +698,23 @@ export async function handleTrialChallengeVerify(
 
   const publishRelease = entitlement
     ? c.env.BROKER_DB.prepare(
-      `UPDATE openrouter_entitlements
+      `UPDATE managed_entitlements
           SET release_session_ref = ?,
               release_token_hash = ?,
               release_token_expires_at = ?,
-              verified_hardware_hash = ?,
-              verified_hardware_hash_salt_version = ?
+              hardware_hash = ?,
+              hardware_hash_salt_version = ?,
+              updated_at = ?
         WHERE installation_id = ?
-          AND status = ?
+          AND budget_usd IS NOT NULL
+          AND ${RELEASABLE}
           AND changes() = 1
           AND (managed_credential_ref IS NULL OR managed_credential_ref NOT GLOB '__issue_lock__:*')
           AND NOT EXISTS (
             SELECT 1 FROM installation_issue_finalizations
-             WHERE installation_id = openrouter_entitlements.installation_id AND managed_credential_ref IS NOT NULL
+             WHERE installation_id = managed_entitlements.installation_id AND managed_credential_ref IS NOT NULL
           )
-          AND (
-            discord_issue_status IS NULL
-            OR discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
-          )`,
+        RETURNING entitlement_id`,
     )
       .bind(
         releaseSessionRef,
@@ -720,40 +722,41 @@ export async function handleTrialChallengeVerify(
         releaseTokenExpiresAt,
         hardwareHash,
         installation.challenge_salt_version,
+        now.toISOString(),
         installationId,
-        'pending_release',
       )
     : c.env.BROKER_DB.prepare(
-      `INSERT INTO openrouter_entitlements (
+      `INSERT INTO managed_entitlements (
+          source,
+          subject_ref,
           installation_id,
           status,
           budget_usd,
-          managed_credential_ref,
-          issued_at,
-          expires_at,
           release_session_ref,
           release_token_hash,
           release_token_expires_at,
-          verified_hardware_hash,
-          verified_hardware_hash_salt_version
-        ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1
-          ON CONFLICT(installation_id) DO NOTHING`,
+          hardware_hash,
+          hardware_hash_salt_version,
+          created_at,
+          updated_at
+        ) SELECT 'trial', ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1
+          ON CONFLICT DO NOTHING
+        RETURNING entitlement_id`,
     )
       .bind(
         installationId,
-        'pending_release',
+        installationId,
         MANAGED_TRIAL_BUDGET_POLICY.hardLimit,
-        null,
-        null,
-        null,
         releaseSessionRef,
         releaseTokenHash,
         releaseTokenExpiresAt,
         hardwareHash,
         installation.challenge_salt_version,
+        now.toISOString(),
+        now.toISOString(),
       );
 
-  const [consumed, published] = await c.env.BROKER_DB.batch([consume, publishRelease]);
+  const [consumed, published] = await runOnEntitlements(c.env.BROKER_DB, [consume, publishRelease]);
   if ((consumed.meta.changes ?? 0) !== 1) {
     return respondVerifyFailure(
       errorResponse(
@@ -765,8 +768,8 @@ export async function handleTrialChallengeVerify(
     );
   }
 
-  const nextEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
-  if ((published.meta.changes ?? 0) !== 1) {
+  const nextEntitlement = await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId);
+  if (published.results.length !== 1) {
     if (nextEntitlement) {
       return respondVerifyFailure(releaseNotAllowedResponse(c, nextEntitlement));
     }
@@ -854,7 +857,7 @@ export async function handleTrialStatus(c: Context<BrokerEnv>): Promise<Response
     installationId,
     hardwareHash: null,
   };
-  const currentEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
+  const currentEntitlement = await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId);
 
   const subjectHook = await matchSubjectHook(c.env.BROKER_DB, requestContext);
   if (subjectHook && subjectHook.hookKind !== 'revocation') {
@@ -911,7 +914,7 @@ export async function handleTrialStatus(c: Context<BrokerEnv>): Promise<Response
     );
   }
 
-  const entitlement = await getEntitlement(c.env.BROKER_DB, installationId);
+  const entitlement = await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId);
 
   await recordRequestEvent(c.env.BROKER_DB, requestContext);
 
@@ -1175,58 +1178,57 @@ async function clearPendingReleaseSessionTokenState(
     return;
   }
 
-  await db
+  const clearing = db
     .prepare(
-      `UPDATE openrouter_entitlements
+      `UPDATE managed_entitlements
           SET release_session_ref = NULL,
               release_token_hash = NULL,
               release_token_expires_at = NULL,
               managed_credential_ref = NULL,
-              verified_hardware_hash = COALESCE(
-                verified_hardware_hash,
+              hardware_hash = COALESCE(
+                hardware_hash,
                 (
-                  SELECT hardware_hash
+                  SELECT installations.hardware_hash
                     FROM installations
-                   WHERE installations.installation_id = openrouter_entitlements.installation_id
+                   WHERE installations.installation_id = managed_entitlements.installation_id
                 )
               ),
-              verified_hardware_hash_salt_version = COALESCE(
-                verified_hardware_hash_salt_version,
+              hardware_hash_salt_version = COALESCE(
+                hardware_hash_salt_version,
                 (
-                  SELECT hardware_hash_salt_version
+                  SELECT installations.hardware_hash_salt_version
                     FROM installations
-                   WHERE installations.installation_id = openrouter_entitlements.installation_id
-               )
-               )
+                   WHERE installations.installation_id = managed_entitlements.installation_id
+                )
+              ),
+              updated_at = ?
         WHERE installation_id = ?
-          AND status = 'pending_release'
-          AND (
-            discord_issue_status IS NULL
-            OR discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
-          )
+          AND budget_usd IS NOT NULL
+          AND ${RELEASABLE}
           AND release_session_ref IS ?
           AND release_token_hash IS ?
           AND release_token_expires_at IS ?
           AND managed_credential_ref IS ?
           AND NOT EXISTS (
             SELECT 1 FROM installation_issue_finalizations
-             WHERE installation_id = openrouter_entitlements.installation_id AND managed_credential_ref IS NOT NULL
+             WHERE installation_id = managed_entitlements.installation_id AND managed_credential_ref IS NOT NULL
           )
           AND EXISTS (
             SELECT 1 FROM installations
-             WHERE installation_id = openrouter_entitlements.installation_id
+             WHERE installation_id = managed_entitlements.installation_id
                AND device_public_key = ?
           )`,
     )
     .bind(
+      new Date().toISOString(),
       entitlement.installation_id,
       entitlement.release_session_ref,
       entitlement.release_token_hash,
       entitlement.release_token_expires_at,
       entitlement.managed_credential_ref,
       devicePublicKey,
-    )
-    .run();
+    );
+  await runOnEntitlements(db, [clearing]);
 }
 
 async function resolveExistingInstallationChallengeReissue(
@@ -1265,7 +1267,7 @@ async function resolveExistingInstallationChallengeReissue(
     return null;
   }
 
-  const latestEntitlement = await getEntitlement(db, input.installationId);
+  const latestEntitlement = await getInstallationEntitlementRecord(db, input.installationId);
   if (latestEntitlement?.status === 'pending_release') {
     await clearPendingReleaseSessionTokenState(db, latestEntitlement, input.devicePublicKey);
   }
@@ -1363,24 +1365,6 @@ async function getInstallation(
     )
     .bind(installationId)
     .first<InstallationRecord>();
-}
-
-async function getEntitlement(
-  db: D1Database,
-  installationId: string,
-): Promise<OpenRouterEntitlementRecord | null> {
-  return db
-    .prepare(
-      `SELECT installation_id, status, budget_usd, managed_credential_ref, issued_at,
-              expires_at, release_session_ref, release_token_hash, release_token_expires_at,
-              verified_hardware_hash, verified_hardware_hash_salt_version,
-              discord_user_ref, discord_issue_status, discord_issue_reserved_at,
-              discord_issue_delivered_at, discord_legacy_quarantined_at
-         FROM openrouter_entitlements
-         WHERE installation_id = ?`,
-    )
-    .bind(installationId)
-    .first<OpenRouterEntitlementRecord>();
 }
 
 async function getInstallationByPublicKey(

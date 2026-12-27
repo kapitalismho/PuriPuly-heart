@@ -17,8 +17,8 @@ const brokerRoot = fileURLToPath(new URL('../../', import.meta.url));
 const relayRoot = fileURLToPath(new URL('../../../agent-relay/', import.meta.url));
 const workflow = readFileSync(new URL('../../../../.github/workflows/deploy-broker-direct.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const applyMigrationsDefault = String(parse(workflow).on.workflow_dispatch.inputs.apply_migrations.default ?? false);
-const shellPath = (path: string) => path.replaceAll('\\', '/');
-const bash = process.platform === 'win32'
+export const shellPath = (path: string) => path.replaceAll('\\', '/');
+export const bash = process.platform === 'win32'
   ? join(dirname(dirname(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/u)[0]!)), 'bin', 'bash.exe')
   : 'bash';
 
@@ -28,7 +28,7 @@ function workflowSteps(source: string): WorkflowStep[] {
   const steps: WorkflowStep[] = [];
   for (const block of source.split(/(?=^      - name: )/mu).slice(1)) {
     const name = block.match(/^      - name: (.+)/u)![1];
-    if (block.includes('\n        uses:') || name === 'Install workspace dependencies') continue;
+    if (block.includes('\n        uses:') || ['Install workspace dependencies', 'Check production key issuance'].includes(name)) continue;
     const condition = block.match(/^        if: (.+)$/mu)?.[1];
     if (condition && condition !== 'inputs.apply_migrations') throw new Error(`Unsupported workflow condition: ${condition}`);
     const match = block.match(/^        run: (.*)\n?/mu);
@@ -44,6 +44,7 @@ function workflowSteps(source: string): WorkflowStep[] {
 }
 
 const steps = workflowSteps(workflow);
+export const pendingMigrations = BROKER_MIGRATION_FILENAMES.filter((name) => name >= '0034_');
 const brokerMigrationSql = new Map(
   BROKER_MIGRATION_FILENAMES.map((name) => [name, readFileSync(join(brokerRoot, 'migrations', name), 'utf8')] as const),
 );
@@ -132,12 +133,12 @@ function writeBrokerDatabase(databasePath: string, pendingMigration: boolean) {
     `);
     for (const name of BROKER_MIGRATION_FILENAMES) {
       if (name <= '0024_allow_unattributed_request_events.sql' || name.startsWith('0025_')
-        || name.startsWith('0027_') || (pendingMigration && name.startsWith('0031_'))) continue;
+        || name.startsWith('0027_') || (pendingMigration && pendingMigrations.includes(name))) continue;
       db.exec(brokerMigrationSql.get(name)!);
     }
     db.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT DEFAULT CURRENT_TIMESTAMP)');
     for (const name of BROKER_MIGRATION_FILENAMES) {
-      if (name.startsWith('0025_') || name.startsWith('0027_') || (pendingMigration && name.startsWith('0031_'))) continue;
+      if (name.startsWith('0025_') || name.startsWith('0027_') || (pendingMigration && pendingMigrations.includes(name))) continue;
       db.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
     }
     db.prepare("UPDATE broker_config SET value = ? WHERE key = 'fingerprint_salt'").run(JSON.stringify({ current: { salt: 'synthetic-initialized-salt', version: 1 }, previous: null, rotated_at: null }));
@@ -197,6 +198,7 @@ export function createDeployScenario(options: {
       CONFIRM_PRODUCTION_DEPLOY: 'deploy puripuly-heart-broker from dev',
       CLOUDFLARE_API_TOKEN: 'synthetic-cloudflare-token',
       CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
+      QQ_AUTH_HMAC_PSK: 'synthetic-qq-secret',
       BROKER_D1_DATABASE_ID_PRODUCTION: '22222222-2222-4222-8222-222222222222',
       AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: '11111111-1111-4111-8111-111111111111',
       BROKER_CANONICAL_WORKERS_DEV_URL: 'https://puripuly-heart-broker.kapitalismho.workers.dev',
@@ -320,7 +322,6 @@ if (args[2] === 'd1' && args[3] === 'migrations') {
 const databasePath = join(root, 'synthetic.sqlite');
 if (args[2] === 'types') {
   event({ event: 'validate' });
-  if (process.env.MODE === 'config-failure') process.exit(31);
 } else if (args[2] === 'd1' && args[3] === 'execute') {
   const usageRead = args[4] === 'puripuly-heart-agent-usage';
   if (!usageRead && args[4] !== 'puripuly-heart-broker') forbidden();
@@ -330,16 +331,10 @@ if (args[2] === 'types') {
   event({ event: usageRead ? 'relay-read' : 'read' });
   if (usageRead) {
     assert(sql.includes('pragma_table_info') && sql.includes('usage_daily') && sql.includes('photo_admissions'));
-    if (process.env.MODE === 'relay-read-failure') process.exit(32);
-    if (process.env.MODE === 'relay-malformed-read') { process.stdout.write('{}'); process.exit(0); }
     if (process.env.MODE === 'relay-malformed-rows') { process.stdout.write(JSON.stringify([{ success: true, results: [null] }])); process.exit(0); }
-  } else {
-    if (process.env.MODE === 'read-failure') process.exit(32);
-    if (process.env.MODE === 'final-read-failure' && sql.includes("'migration' AS kind")) process.exit(32);
-    if (process.env.MODE === 'malformed-read') { process.stdout.write('{}'); process.exit(0); }
-  }
+  } else if (process.env.MODE === 'final-read-failure' && sql.includes("'migration' AS kind")) process.exit(32);
   const db = new DatabaseSync(usageRead ? join(root, 'synthetic-usage.sqlite') : databasePath, { readOnly: true });
-  try { process.stdout.write(JSON.stringify([{ success: process.env.MODE !== (usageRead ? 'relay-unsuccessful-read' : 'unsuccessful-read'), results: db.prepare(sql).all() }])); }
+  try { process.stdout.write(JSON.stringify([{ success: true, results: db.prepare(sql).all() }])); }
   finally { db.close(); }
 } else if (args[2] === 'd1' && args[3] === 'migrations' && args[4] === 'apply') {
   assert.equal(process.env.APPLY_MIGRATIONS, 'true');

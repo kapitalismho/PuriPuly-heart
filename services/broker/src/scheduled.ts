@@ -13,6 +13,7 @@ import {
   markManagedKeyDeliveryAcknowledged,
   STALE_DELIVERY_CLEANUP_CLAIM_REASON,
 } from './managed-key-delivery';
+import { runOnEntitlements } from './managed-entitlements';
 import { cleanupManagedChildKey } from './openrouter-management';
 import type {
   BrokerAbuseControlsConfigValue,
@@ -21,11 +22,14 @@ import type {
 
 import {
   hasOtherLiveOperation,
+  KEEP_IDENTITY_ONLY,
   markOperationActiveOnAck,
   releaseFailedDiscordReservations,
   sweepStaleManagedOperations,
 } from './managed-operation';
 import { MANAGED_ISSUE_TIMING_EVENT_KIND } from './issue-timing';
+import { continueIssuanceChecks } from './issuance-check';
+import { continueLockedAccounts } from './locked-accounts';
 import { runNetworkIdentityBackfill } from './network-identity-migration';
 import { resolveNetworkIdentitySecrets } from './network-identity';
 import { deleteExpiredInstallationRotationState } from './installation-rotation';
@@ -82,6 +86,7 @@ export async function handleScheduled(
     | 'DISCORD_DAILY_REPORT_WEBHOOK_URL'
     | 'DISCORD_IMMEDIATE_ALERT_WEBHOOK_URL'
     | 'OPENROUTER_MANAGEMENT_API_KEY'
+    | 'US_EGRESS'
   >,
   _ctx: ExecutionContextLike,
 ): Promise<void> {
@@ -116,6 +121,8 @@ export async function handleScheduled(
   if (now.getUTCMinutes() === 0) {
     await runScheduledPhase(failures, () => applyScheduledRetention(env.BROKER_DB, now));
   }
+  await runScheduledPhase(failures, () => continueIssuanceChecks(env));
+  await runScheduledPhase(failures, () => continueLockedAccounts(env));
   throwFirstScheduledFailure(failures);
 }
 
@@ -277,115 +284,54 @@ export async function reconcileStaleManagedKeyDeliveries(
   return { expired, cleanupRequired };
 }
 
+const OWNS_DELIVERY_CLEANUP = `EXISTS (
+  SELECT 1 FROM managed_key_deliveries
+   WHERE delivery_id = ? AND status = 'expired' AND failure_reason = ? AND failed_at = ?
+)`;
+
 async function completeDeliveryCleanup(
   db: D1Database,
   delivery: ManagedKeyDeliveryRecord,
   nowIso: string,
 ): Promise<boolean> {
-  if (delivery.issue_source === 'discord') {
-    const sharedIdentity = await hasOtherLiveOperation(db, {
+  const sharedIdentity =
+    delivery.issue_source === 'discord' &&
+    (await hasOtherLiveOperation(db, {
       issueSource: 'discord',
       subjectRef: delivery.subject_ref ?? '',
       installationId: delivery.installation_id ?? null,
       excludeOperationId: delivery.operation_id ?? null,
-    });
-    const statements = [
-      db.prepare(
-        `DELETE FROM openrouter_entitlements
-          WHERE managed_credential_ref = ?
-            AND status IN ('pending_release', 'active')
-            AND discord_issue_status IN ('delivery_pending', 'active', 'cleanup_required')
-            AND EXISTS (
-              SELECT 1 FROM managed_key_deliveries
-               WHERE delivery_id = ?
-                 AND status = 'expired'
-                 AND failure_reason = ?
-                 AND failed_at = ?
-            )`,
-      ).bind(
-        delivery.managed_credential_ref,
-        delivery.delivery_id,
-        STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-        nowIso,
-      ),
-    ];
-    if (!sharedIdentity) {
-      statements.push(
-        db.prepare(
-          `DELETE FROM discord_identities
-            WHERE discord_user_ref = ?
-              AND entitlement_installation_id = ?
-              AND status IN ('issuing', 'active', 'cleanup_required')
-              AND EXISTS (
-                SELECT 1 FROM managed_key_deliveries
-                 WHERE delivery_id = ?
-                   AND status = 'expired'
-                   AND failure_reason = ?
-                   AND failed_at = ?
-              )`,
+    }));
+  const claim = [delivery.delivery_id, STALE_DELIVERY_CLEANUP_CLAIM_REASON, nowIso];
+  const results = await runOnEntitlements(db, [
+    sharedIdentity
+      ? db.prepare(
+          `UPDATE managed_entitlements SET ${KEEP_IDENTITY_ONLY}
+            WHERE source = 'discord' AND managed_credential_ref = ? AND revoked = 0
+              AND status IN ('delivery_pending', 'active', 'cleanup_required')
+              AND ${OWNS_DELIVERY_CLEANUP}`,
+        ).bind(delivery.managed_credential_ref, ...claim)
+      : db.prepare(
+          `DELETE FROM managed_entitlements
+            WHERE source = ? AND revoked = 0
+              AND ((managed_credential_ref = ? AND status IN ('delivery_pending', 'active', 'cleanup_required'))
+                OR (subject_ref = ? AND installation_id = ? AND budget_usd IS NULL
+                  AND status IN ('issuing', 'active', 'cleanup_required')))
+              AND ${OWNS_DELIVERY_CLEANUP}`,
         ).bind(
-          delivery.subject_ref ?? '',
-          delivery.installation_id ?? '',
-          delivery.delivery_id,
-          STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-          nowIso,
+          delivery.issue_source,
+          delivery.managed_credential_ref,
+          delivery.subject_ref,
+          delivery.installation_id,
+          ...claim,
         ),
-      );
-    }
-    const results = await db.batch([
-      ...statements,
-      db.prepare(
-        `UPDATE managed_key_deliveries
-            SET failed_at = ?, failure_reason = 'ack_expired_child_key_cleaned'
-          WHERE delivery_id = ?
-            AND status = 'expired'
-            AND failure_reason = ?
-            AND failed_at = ?`,
-      ).bind(
-        nowIso,
-        delivery.delivery_id,
-        STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-        nowIso,
-      ),
-    ]);
-    return Number(results.at(-1)?.meta.changes ?? 0) === 1;
-  }
-  if (delivery.issue_source === 'qq') {
-    const results = await db.batch([
-      db.prepare(
-        `DELETE FROM qq_managed_entitlements
-          WHERE managed_credential_ref = ?
-            AND status IN ('delivery_pending', 'active', 'cleanup_required')
-            AND EXISTS (
-              SELECT 1 FROM managed_key_deliveries
-               WHERE delivery_id = ?
-                 AND status = 'expired'
-                 AND failure_reason = ?
-                 AND failed_at = ?
-            )`,
-      ).bind(
-        delivery.managed_credential_ref,
-        delivery.delivery_id,
-        STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-        nowIso,
-      ),
-      db.prepare(
-        `UPDATE managed_key_deliveries
-            SET failed_at = ?, failure_reason = 'ack_expired_child_key_cleaned'
-          WHERE delivery_id = ?
-            AND status = 'expired'
-            AND failure_reason = ?
-            AND failed_at = ?`,
-      ).bind(
-        nowIso,
-        delivery.delivery_id,
-        STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-        nowIso,
-      ),
-    ]);
-    return Number(results.at(-1)?.meta.changes ?? 0) === 1;
-  }
-  return false;
+    db.prepare(
+      `UPDATE managed_key_deliveries
+          SET failed_at = ?, failure_reason = 'ack_expired_child_key_cleaned'
+        WHERE delivery_id = ? AND status = 'expired' AND failure_reason = ? AND failed_at = ?`,
+    ).bind(nowIso, ...claim),
+  ]);
+  return Number(results[1]?.meta.changes ?? 0) === 1;
 }
 
 async function markDeliveryCleanupRequired(
@@ -393,166 +339,53 @@ async function markDeliveryCleanupRequired(
   delivery: ManagedKeyDeliveryRecord,
   nowIso: string,
 ): Promise<{ incidentRecorded: boolean; ownerRecorded: boolean }> {
-  if (delivery.issue_source === 'discord') {
-    const results = await db.batch([
-      db.prepare(
-        `UPDATE openrouter_entitlements
-            SET status = 'pending_release',
-                discord_issue_status = 'cleanup_required',
-                discord_issue_delivered_at = NULL
-          WHERE managed_credential_ref = ?
-            AND status IN ('pending_release', 'active')
-            AND discord_issue_status IN ('delivery_pending', 'active')
-            AND EXISTS (
-              SELECT 1 FROM managed_key_deliveries
-               WHERE delivery_id = ?
-                 AND status = 'expired'
-                 AND failure_reason = ?
-                 AND failed_at = ?
-            )`,
-      ).bind(
-        delivery.managed_credential_ref,
-        delivery.delivery_id,
-        STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-        nowIso,
-      ),
-      db.prepare(
-        `UPDATE discord_identities
-            SET status = 'cleanup_required', updated_at = ?
-          WHERE discord_user_ref = ?
-            AND entitlement_installation_id = ?
-            AND status IN ('issuing', 'active')
-            AND EXISTS (
-              SELECT 1 FROM managed_key_deliveries
-               WHERE delivery_id = ?
-                 AND status = 'expired'
-                 AND failure_reason = ?
-                 AND failed_at = ?
-            )`,
-      ).bind(
-        nowIso,
-        delivery.subject_ref ?? '',
-        delivery.installation_id ?? '',
-        delivery.delivery_id,
-        STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-        nowIso,
-      ),
-      db.prepare(
-        `UPDATE managed_key_deliveries
-            SET status = 'cleanup_required',
-                failed_at = ?,
-                failure_reason = 'managed_child_key_cleanup_failed'
-          WHERE delivery_id = ?
-            AND status = 'expired'
-            AND failure_reason = ?
-            AND failed_at = ?`,
-      ).bind(
-        nowIso,
-        delivery.delivery_id,
-        STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-        nowIso,
-      ),
-    ]);
-    return {
-      incidentRecorded: Number(results[2]?.meta.changes ?? 0) === 1,
-      ownerRecorded:
-        Number(results[0]?.meta.changes ?? 0) === 1 &&
-        Number(results[1]?.meta.changes ?? 0) === 1,
-    };
-  }
-  if (delivery.issue_source === 'qq') {
-    const results = await db.batch([
-      db.prepare(
-        `UPDATE qq_managed_entitlements
-            SET status = 'cleanup_required', delivered_at = NULL, updated_at = ?
-          WHERE managed_credential_ref = ?
-            AND status IN ('delivery_pending', 'active')
-            AND EXISTS (
-              SELECT 1 FROM managed_key_deliveries
-               WHERE delivery_id = ?
-                 AND status = 'expired'
-                 AND failure_reason = ?
-                 AND failed_at = ?
-            )`,
-      ).bind(
-        nowIso,
-        delivery.managed_credential_ref,
-        delivery.delivery_id,
-        STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-        nowIso,
-      ),
-      db.prepare(
-        `UPDATE managed_key_deliveries
-            SET status = 'cleanup_required',
-                failed_at = ?,
-                failure_reason = 'managed_child_key_cleanup_failed'
-          WHERE delivery_id = ?
-            AND status = 'expired'
-            AND failure_reason = ?
-            AND failed_at = ?`,
-      ).bind(
-        nowIso,
-        delivery.delivery_id,
-        STALE_DELIVERY_CLEANUP_CLAIM_REASON,
-        nowIso,
-      ),
-    ]);
-    return {
-      incidentRecorded: Number(results[1]?.meta.changes ?? 0) === 1,
-      ownerRecorded: Number(results[0]?.meta.changes ?? 0) === 1,
-    };
-  }
-  return { incidentRecorded: false, ownerRecorded: false };
+  const claim = [delivery.delivery_id, STALE_DELIVERY_CLEANUP_CLAIM_REASON, nowIso];
+  const [owners, recorded] = await runOnEntitlements<{ managed_credential_ref: string | null }>(db, [
+    db.prepare(
+      `UPDATE managed_entitlements
+          SET status = 'cleanup_required', delivered_at = NULL, updated_at = ?
+        WHERE source = ? AND revoked = 0
+          AND ((managed_credential_ref = ? AND status IN ('delivery_pending', 'active'))
+            OR (subject_ref = ? AND installation_id = ? AND budget_usd IS NULL AND status IN ('issuing', 'active')))
+          AND ${OWNS_DELIVERY_CLEANUP}
+        RETURNING managed_credential_ref`,
+    ).bind(
+      nowIso,
+      delivery.issue_source,
+      delivery.managed_credential_ref,
+      delivery.subject_ref,
+      delivery.installation_id,
+      ...claim,
+    ),
+    db.prepare(
+      `UPDATE managed_key_deliveries
+          SET status = 'cleanup_required', failed_at = ?, failure_reason = 'managed_child_key_cleanup_failed'
+        WHERE delivery_id = ? AND status = 'expired' AND failure_reason = ? AND failed_at = ?`,
+    ).bind(nowIso, ...claim),
+  ]);
+  return {
+    incidentRecorded: Number(recorded?.meta.changes ?? 0) === 1,
+    ownerRecorded: owners?.results.some((owner) => owner.managed_credential_ref !== null) ?? false,
+  };
 }
 
 async function isManagedKeyDeliveryFinalized(
   db: D1Database,
   delivery: ManagedKeyDeliveryRecord,
 ): Promise<boolean> {
-  if (delivery.issue_source === 'discord') {
-    const row = await db
-      .prepare(
-        `SELECT 1 AS finalized
-           FROM openrouter_entitlements AS entitlement
-           JOIN discord_identities AS identity
-             ON identity.entitlement_installation_id = entitlement.installation_id
-            AND identity.discord_user_ref = entitlement.discord_user_ref
-          WHERE entitlement.managed_credential_ref = ?
-            AND entitlement.status = 'active'
-            AND entitlement.discord_issue_status = 'active'
-            AND entitlement.discord_issue_delivered_at IS NOT NULL
-            AND identity.status = 'active'
-            AND EXISTS (
-              SELECT 1
-                FROM broker_issue_success_events AS event
-               WHERE event.issue_source = 'discord'
-                 AND event.managed_credential_ref = entitlement.managed_credential_ref
-            )
-          LIMIT 1`,
-      )
-      .bind(delivery.managed_credential_ref)
-      .first<{ finalized: number }>();
-    return Number(row?.finalized ?? 0) === 1;
-  }
-
-  const row = await db
-    .prepare(
-      `SELECT 1 AS finalized
-         FROM qq_managed_entitlements AS entitlement
-        WHERE entitlement.managed_credential_ref = ?
-          AND entitlement.status = 'active'
-          AND entitlement.delivered_at IS NOT NULL
+  const [finalized] = await runOnEntitlements(db, [
+    db.prepare(
+      `SELECT 1 FROM managed_entitlements entitlement
+        WHERE entitlement.managed_credential_ref = ? AND entitlement.source = ?
+          AND entitlement.status = 'active' AND entitlement.revoked = 0 AND entitlement.delivered_at IS NOT NULL
           AND EXISTS (
-            SELECT 1
-              FROM broker_issue_success_events AS event
-             WHERE event.issue_source = 'qq'
+            SELECT 1 FROM broker_issue_success_events event
+             WHERE event.issue_source = entitlement.source
                AND event.managed_credential_ref = entitlement.managed_credential_ref
-          )
-        LIMIT 1`,
-    )
-    .bind(delivery.managed_credential_ref)
-    .first<{ finalized: number }>();
-  return Number(row?.finalized ?? 0) === 1;
+          )`,
+    ).bind(delivery.managed_credential_ref, delivery.issue_source),
+  ]);
+  return finalized?.results.length === 1;
 }
 
 export function resolveDailyReportWindow(now: Date): DailyReportWindow {
@@ -652,8 +485,7 @@ async function buildDailySummaryPacketForWindow(
                   ELSE 'managed-credential:' || managed_credential_ref
                 END) AS count
            FROM broker_issue_success_events
-          WHERE julianday(observed_at) >= julianday(?)
-            AND julianday(observed_at) < julianday(?)
+          WHERE observed_at >= date(?) AND observed_at < date(?)
           GROUP BY issue_source`,
       )
       .bind(window.windowStart, window.windowEnd)

@@ -1,3 +1,5 @@
+import { runOnEntitlements } from './managed-entitlements';
+
 const CHALLENGE_PREFLIGHT_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export async function deleteExpiredChallengePreflightInstallations(
@@ -12,7 +14,7 @@ export async function deleteExpiredChallengePreflightInstallations(
     input.now.getTime() - CHALLENGE_PREFLIGHT_RETENTION_MS,
   ).toISOString();
 
-  await db
+  const removal = db
     .prepare(
       `DELETE FROM installations
          WHERE (? IS NULL OR installation_id = ? OR (? IS NOT NULL AND device_public_key = ?))
@@ -28,8 +30,9 @@ export async function deleteExpiredChallengePreflightInstallations(
            )
            AND NOT EXISTS (
              SELECT 1
-               FROM openrouter_entitlements
-              WHERE openrouter_entitlements.installation_id = installations.installation_id
+               FROM managed_entitlements
+              WHERE managed_entitlements.installation_id = installations.installation_id
+                AND managed_entitlements.budget_usd IS NOT NULL
            )
            AND max(julianday(last_seen_at), julianday(challenge_expires_at)) < julianday(?)`,
     )
@@ -39,6 +42,6 @@ export async function deleteExpiredChallengePreflightInstallations(
       input.devicePublicKey ?? null,
       input.devicePublicKey ?? null,
       cutoffIso,
-    )
-    .run();
+    );
+  await runOnEntitlements(db, [removal]);
 }

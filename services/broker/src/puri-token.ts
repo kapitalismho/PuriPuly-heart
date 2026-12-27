@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 
 import {
   getBrokerAbuseControlsConfig,
-  matchPuriTokenSubjectHook,
+  matchSubjectHook,
   resolveClientIp,
   resolveRequestNetworkIdentitySecrets,
 } from './abuse-controls';
@@ -128,7 +128,7 @@ export async function handlePuriToken(c: Context<BrokerEnv>): Promise<Response> 
     return invalidProof(c);
   }
 
-  const subjectHook = await matchPuriTokenSubjectHook(c.env.BROKER_DB, {
+  const subjectHook = await matchSubjectHook(c.env.BROKER_DB, {
     endpoint: `POST ${TOKEN_PATH}`, now, ip,
     installationId: request.installation_id, hardwareHash: null, networkIdentitySecrets,
   });

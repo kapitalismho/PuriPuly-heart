@@ -2,12 +2,12 @@ import type { Context } from 'hono';
 
 import type { BrokerEnv } from './contract';
 import { readJsonBody } from './public-input';
-import { executeDiscordResumeIssuance } from './discord-managed-issue';
+import { resumeDiscordManagedEntitlement } from './discord-entitlement';
 import { withManagedIssueTiming, type ManagedIssueTiming } from './issue-timing';
 import {
   authenticateManagedOperationRequest,
-  authorizeManagedOperationRequest,
   buildManagedOperationStatusBodyWithDelivery,
+  checkManagedOperationAuthorization,
   getDiscordOperationDevicePublicKey,
   getManagedOperation,
   isManagedOperationId,
@@ -24,7 +24,7 @@ import {
 } from './managed-operation';
 import { instrumentPublicPostRoute } from './abuse-controls';
 import type { ManagedKeyDeliveryRecord } from './persistence';
-import { executeQqResumeIssuance } from './qq-managed-issue';
+import { resumeQqManagedEntitlement } from './qq-managed-issue';
 
 async function getLatestOperationDelivery(
   db: D1Database,
@@ -73,11 +73,10 @@ async function reclaimLostDiscordDelivery(
   if (!(await expireOperationDelivery(db, delivery, now, 'resume_lost_delivery_reclaimed'))) {
     return null;
   }
-  await transitionManagedOperation(db, operation.operation_id, 'CREATE_UNKNOWN', now, {
+  const unknown = await transitionManagedOperation(db, operation.operation_id, 'CREATE_UNKNOWN', now, {
     from: ['DELIVERY_PENDING'],
     attemptIndex: operation.current_attempt_index,
   });
-  const unknown = await getManagedOperation(db, operation.operation_id);
   if (unknown?.state !== 'CREATE_UNKNOWN') return unknown;
   return reconcileUnknownAttempt(db, c.env.OPENROUTER_MANAGEMENT_API_KEY, unknown, now);
 }
@@ -143,7 +142,7 @@ async function resumeManagedOperation(
   if (authenticated.operation.state === 'FAILED') {
     return c.json(await resumeStateBody(db, authenticated.operation));
   }
-  const auth = await authorizeManagedOperationRequest(db, { operationId, resumeToken, installationId, now });
+  const auth = await checkManagedOperationAuthorization(db, authenticated.operation, now);
   if (!auth.ok) {
     if (auth.reason === 'expired') {
       const terminal = await getManagedOperation(db, operationId);
@@ -201,11 +200,10 @@ async function resumeManagedOperation(
     if (delivery && delivery.status === 'pending') {
       await expireOperationDelivery(db, delivery, now, 'resume_stale_delivery_expired');
     }
-    await transitionManagedOperation(db, operation.operation_id, 'CREATE_UNKNOWN', now, {
+    const afterStale = await transitionManagedOperation(db, operation.operation_id, 'CREATE_UNKNOWN', now, {
       from: ['DELIVERY_PENDING'],
       attemptIndex: operation.current_attempt_index,
     });
-    const afterStale = await getManagedOperation(db, operation.operation_id);
     if (afterStale) {
       operation = afterStale;
     }
@@ -259,31 +257,17 @@ async function resumeManagedOperation(
   }
   const attempt: ManagedOperationAttemptRecord = started.attempt;
   operation = { ...operation, current_attempt_index: attempt.attempt_index, attempt_count: attempt.attempt_index };
-  const nowIso = now.toISOString();
   if (!hasLiveDelivery) {
     const latest = await getLatestOperationDelivery(db, operation.operation_id);
     hasLiveDelivery = !!latest && latest.status === 'pending' && latest.expires_at > now.toISOString();
   }
-  if (operation.issue_source === 'discord' && devicePublicKey) {
-    return executeDiscordResumeIssuance(c, {
-      timing,
-      operation,
-      devicePublicKey,
-      attemptIndex: attempt.attempt_index,
-      previousAttemptCount,
-      previousCurrentAttemptIndex,
-      hasLiveDelivery,
-      now,
-      nowIso,
-    });
-  }
-  return executeQqResumeIssuance(c, {
+  const resumed = {
     operation,
     attemptIndex: attempt.attempt_index,
     previousAttemptCount,
     previousCurrentAttemptIndex,
-    hasLiveDelivery,
-    now,
-    nowIso,
-  });
+  };
+  return devicePublicKey
+    ? resumeDiscordManagedEntitlement(c, { attempt: resumed, devicePublicKey, hasLiveDelivery, timing, now })
+    : resumeQqManagedEntitlement(c, { attempt: resumed, hasLiveDelivery, now });
 }

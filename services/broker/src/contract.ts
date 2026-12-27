@@ -101,6 +101,8 @@ export interface BrokerBindings {
   PHOTO_OPENROUTER_LIMIT_USD?: string;
   OPENROUTER_PHOTO_GUARDRAIL_ID?: string;
   US_EGRESS?: DurableObjectNamespace;
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
+  DISCORD_FETCH?: typeof fetch;
 }
 
 export type BrokerEnv = {

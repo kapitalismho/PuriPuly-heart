@@ -91,8 +91,6 @@ def check(job: str, packages: list[str]) -> None:
                 "vitest",
                 "run",
                 "services/broker/tests",
-                "--exclude",
-                "services/broker/tests/deploy-smoke/**",
             )
             run("pnpm", "--filter", "@puripuly-heart/agent-relay", "test")
             os.environ.update(

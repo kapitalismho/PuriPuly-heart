@@ -11,6 +11,7 @@ const DISCORD_STATES = [
   ['pending_release', 'issuing', 'issuing'],
   ['pending_release', 'delivery_pending', 'issuing'],
   ['pending_release', 'cleanup_required', 'cleanup_required'],
+  ['pending_release', 'failed', 'failed'],
   ['active', 'active', 'active'],
   ['revoked', 'active', 'active'],
   ['revoked', 'delivery_pending', 'issuing'],
@@ -40,7 +41,7 @@ function addInstallations(db: DatabaseSync): void {
   for (const id of INSTALLATIONS) {
     db.prepare(
       `INSERT INTO installations (installation_id, device_public_key, hardware_hash, hardware_hash_salt_version, app_version)
-       VALUES (?, ?, ?, 1, '2.14.0')`,
+       VALUES (?, ?, ?, 1, '2.14.0') ON CONFLICT DO NOTHING`,
     ).run(id, `key-${id}`, `hardware-${id}`);
   }
 }
@@ -50,7 +51,7 @@ function writeAsOldWorker(db: DatabaseSync, { next, pick }: Choices, step: numbe
   const installation = pick(INSTALLATIONS);
   const person = pick(PEOPLE);
   const qq = pick(QQ);
-  const action = next(8);
+  const action = next(9);
   if (action === 0) {
     db.prepare('DELETE FROM openrouter_entitlements WHERE installation_id = ?').run(installation);
   } else if (action === 1) {
@@ -60,6 +61,12 @@ function writeAsOldWorker(db: DatabaseSync, { next, pick }: Choices, step: numbe
     ).run(person);
   } else if (action === 2) {
     db.prepare('DELETE FROM qq_managed_entitlements WHERE qq_subject_ref = ?').run(qq);
+  } else if (action === 8) {
+    db.prepare(
+      `DELETE FROM installations WHERE installation_id = ?
+         AND NOT EXISTS (SELECT 1 FROM openrouter_entitlements e WHERE e.installation_id = installations.installation_id)`,
+    ).run(installation);
+    addInstallations(db);
   } else if (action === 3) {
     const token = next(2) === 0 ? null : `token-${step}`;
     db.prepare(
@@ -103,6 +110,7 @@ function writeAsOldWorker(db: DatabaseSync, { next, pick }: Choices, step: numbe
           AND NOT EXISTS (
             SELECT 1 FROM openrouter_entitlements e
              WHERE e.installation_id = i.entitlement_installation_id AND e.discord_user_ref <> i.discord_user_ref
+               AND e.discord_issue_status <> 'failed'
           )
        ON CONFLICT(installation_id) DO UPDATE SET status = excluded.status,
          managed_credential_ref = excluded.managed_credential_ref, issued_at = excluded.issued_at,
@@ -168,5 +176,38 @@ describe('Handover between the old entitlement tables and the new one', () => {
       }
       env.__db.close();
     }
+  }, 30_000);
+
+  it('brings in a key that cleanup took over meanwhile, and still refuses to activate it', async () => {
+    const env = createTestBrokerEnv();
+    const at = '2026-12-01T00:00:00.000Z';
+    addInstallations(env.__db);
+    env.__db.exec(`
+      INSERT INTO managed_entitlements (
+        source, subject_ref, subject_version, installation_id, status, budget_usd, reserved_at, created_at, updated_at
+      ) VALUES ('discord', 'ph-discord-user-v1_1', 1, 'install-a', 'issuing', 0.07, '${at}', '${at}', '${at}');
+      INSERT INTO managed_operations (
+        operation_id, issue_source, subject_ref, installation_id, state, attempt_count, current_attempt_index,
+        resume_token_hash, auth_expires_at, client_action
+      ) VALUES ('ph-mop-v1_taken', 'discord', 'ph-discord-user-v1_1', 'install-a', 'DELIVERY_PENDING', 1, 1,
+        'ph-mop-resume-v1_${'0'.repeat(64)}', '2026-12-01T01:00:00.000Z', 'acknowledge_delivery');
+      INSERT INTO managed_operation_attempts (operation_id, attempt_index, provider_key_name, managed_credential_ref, outcome)
+        VALUES ('ph-mop-v1_taken', 1, 'taken:a1', 'key-1', 'created');
+      UPDATE openrouter_entitlements SET managed_credential_ref = 'key-1', discord_issue_status = 'delivery_pending'
+        WHERE installation_id = 'install-a';
+      UPDATE managed_operations SET state = 'RECONCILING';
+      UPDATE managed_operation_attempts SET cleanup_token = 'cleanup-1';
+    `);
+
+    await adopt(env);
+
+    expect(differences(env.__db)).toEqual([]);
+    expect(env.__db.prepare('SELECT status, managed_credential_ref FROM managed_entitlements').all()).toEqual([
+      { status: 'delivery_pending', managed_credential_ref: 'key-1' },
+    ]);
+    expect(() => env.__db.exec(`UPDATE managed_entitlements SET status = 'active'`)).toThrow(
+      'managed delivery cleanup owns attempt',
+    );
+    env.__db.close();
   });
 });

@@ -114,6 +114,8 @@ class SqliteD1PreparedStatement {
 }
 
 class SqliteD1Database {
+  private last: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly hooks: SqliteD1Hooks = {},
@@ -123,7 +125,13 @@ class SqliteD1Database {
     return new SqliteD1PreparedStatement(this.db, sql, [], this.hooks);
   }
 
-  async batch(statements: SqliteD1PreparedStatement[]): Promise<D1Result[]> {
+  batch(statements: SqliteD1PreparedStatement[]): Promise<D1Result[]> {
+    const run = this.last.then(() => this.runBatch(statements));
+    this.last = run.catch((): void => undefined);
+    return run;
+  }
+
+  private async runBatch(statements: SqliteD1PreparedStatement[]): Promise<D1Result[]> {
     const results: D1Result[] = [];
 
     this.db.exec('BEGIN');

@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 
 import type { PublicErrorClass, PublicErrorCode } from './broker-error';
 import type { BrokerEnv } from './contract';
+import { countIssuedInWindow, isTrialHardwareUsed, runOnEntitlements } from './managed-entitlements';
 import type { ManagedIssueMetadata } from './managed-issuance';
 import {
   deriveStableNetworkIdentityDigest,
@@ -33,6 +34,7 @@ export interface RequestAbuseContext {
   installationId: string | null;
   hardwareHash: string | null;
   networkIdentitySecrets?: NetworkIdentitySecrets | null;
+  networkIdentityMode?: NetworkIdentityWriteMode;
 }
 
 export interface AbuseDecision {
@@ -60,6 +62,7 @@ export interface ManagedDailyIssuanceCapOptions {
   excludeCurrent?: ManagedIssueMetadata;
 }
 export interface RequestNetworkMetadata {
+  mode: NetworkIdentityWriteMode;
   legacyIp: string | null;
   legacyIpHash: string | null;
   legacyIpPrefixHash: string | null;
@@ -315,6 +318,7 @@ export async function extractRequestNetworkMetadata(
   const mode = await resolveNetworkIdentityWriteMode(c.env.BROKER_DB);
   const identity = mode === 'legacy' ? null : await resolveRequestNetworkIdentity(ip, input.secrets, input.now);
   return {
+    mode,
     legacyIp: mode === 'keyed' ? null : (ip ?? null),
     legacyIpHash: mode === 'keyed' || !ip ? null : await legacyNetworkValueHash(ip),
     legacyIpPrefixHash: mode === 'keyed' || !ip ? null : await legacyNetworkValueHash(legacyIpPrefix(ip)),
@@ -352,6 +356,16 @@ export async function instrumentPublicPostRoute(
   return checkEndpointRateLimit(db, context);
 }
 
+async function requestNetworkIdentityMode(
+  db: D1Database,
+  context: RequestAbuseContext,
+): Promise<NetworkIdentityWriteMode> {
+  if (context.networkIdentityMode) return context.networkIdentityMode;
+  const mode = await resolveNetworkIdentityWriteMode(db);
+  if (mode !== 'legacy') context.networkIdentityMode = mode;
+  return mode;
+}
+
 export async function recordRequestEvent(
   db: D1Database,
   context: RequestAbuseContext,
@@ -359,7 +373,7 @@ export async function recordRequestEvent(
   if (!context.ip && !context.installationId) {
     return;
   }
-  const mode = await resolveNetworkIdentityWriteMode(db);
+  const mode = await requestNetworkIdentityMode(db, context);
   const identity =
     mode === 'legacy'
       ? null
@@ -444,7 +458,7 @@ async function resolveRequestEventIpMatch(
   windowStart: Date,
   hookSubjectValue?: string,
 ): Promise<{ predicate: string; binds: string[] } | null> {
-  const mode: NetworkIdentityWriteMode = await resolveNetworkIdentityWriteMode(db);
+  const mode = await requestNetworkIdentityMode(db, context);
   const candidates =
     mode === 'legacy'
       ? []
@@ -484,63 +498,19 @@ export async function checkEndpointRateLimit(
 ): Promise<AbuseDecision | null> {
   const controls = await getBrokerAbuseControlsConfig(db);
   const endpointConfigs = getEndpointRateLimitConfigs(controls, context.endpoint);
-  if (endpointConfigs.length === 0) {
+  const limits: { endpointConfig: BrokerEndpointRateLimitConfig; requests: D1PreparedStatement }[] = [];
+  for (const endpointConfig of endpointConfigs) {
+    const requests = await prepareEndpointRequestCount(db, context, endpointConfig);
+    if (requests) limits.push({ endpointConfig, requests });
+  }
+  if (limits.length === 0) {
     return null;
   }
-  for (const endpointConfig of endpointConfigs) {
-    const windowStart = new Date(context.now.getTime() - endpointConfig.windowMinutes * 60_000);
-    const windowStartIso = windowStart.toISOString();
-    let row: { count: number; oldest: string | null } | null = null;
-    if (endpointConfig.scope === 'ip') {
-      const match = await resolveRequestEventIpMatch(
-        db,
-        context,
-        windowStart,
-      );
-      if (match) {
-        row = await db
-          .prepare(
-            `SELECT COUNT(*) AS count, MIN(observed_at) AS oldest
-               FROM broker_request_events
-              WHERE endpoint = ?
-                AND (${match.predicate})
-                AND observed_at >= ?`,
-          )
-          .bind(context.endpoint, ...match.binds, windowStartIso)
-          .first<{ count: number; oldest: string | null }>();
-      } else {
-        if (context.ip) {
-          console.warn('broker_rate_limit_identity_unavailable', {
-            endpoint: context.endpoint,
-            scope: endpointConfig.scope,
-            broker_timestamp: context.now.toISOString(),
-          });
-        }
-        row = await db
-          .prepare(
-            `SELECT COUNT(*) AS count, MIN(observed_at) AS oldest
-               FROM broker_request_events
-              WHERE endpoint = ?
-                AND observed_at >= ?`,
-          )
-          .bind(context.endpoint, windowStartIso)
-          .first<{ count: number; oldest: string | null }>();
-      }
-    } else {
-      if (!context.installationId) {
-        continue;
-      }
-      row = await db
-        .prepare(
-          `SELECT COUNT(*) AS count, MIN(observed_at) AS oldest
-             FROM broker_request_events
-            WHERE endpoint = ?
-              AND installation_id = ?
-              AND observed_at >= ?`,
-        )
-        .bind(context.endpoint, context.installationId, windowStartIso)
-        .first<{ count: number; oldest: string | null }>();
-    }
+  const counted = await db.batch<{ count: number; oldest: string | null }>(
+    limits.map(({ requests }) => requests),
+  );
+  for (const [index, { endpointConfig }] of limits.entries()) {
+    const row = counted[index]?.results[0];
     const count = Number(row?.count ?? 0);
     if (count <= endpointConfig.maxRequests) {
       continue;
@@ -563,6 +533,45 @@ export async function checkEndpointRateLimit(
   }
   return null;
 }
+
+async function prepareEndpointRequestCount(
+  db: D1Database,
+  context: RequestAbuseContext,
+  endpointConfig: BrokerEndpointRateLimitConfig,
+): Promise<D1PreparedStatement | null> {
+  const windowStart = new Date(context.now.getTime() - endpointConfig.windowMinutes * 60_000);
+  let subject = '';
+  let binds: string[] = [];
+  if (endpointConfig.scope === 'ip') {
+    const match = await resolveRequestEventIpMatch(db, context, windowStart);
+    if (match) {
+      subject = `AND (${match.predicate})`;
+      binds = match.binds;
+    } else if (context.ip) {
+      console.warn('broker_rate_limit_identity_unavailable', {
+        endpoint: context.endpoint,
+        scope: endpointConfig.scope,
+        broker_timestamp: context.now.toISOString(),
+      });
+    }
+  } else {
+    if (!context.installationId) {
+      return null;
+    }
+    subject = 'AND installation_id = ?';
+    binds = [context.installationId];
+  }
+  return db
+    .prepare(
+      `SELECT COUNT(*) AS count, MIN(observed_at) AS oldest
+         FROM broker_request_events
+        WHERE endpoint = ?
+          ${subject}
+          AND observed_at >= ?`,
+    )
+    .bind(context.endpoint, ...binds, windowStart.toISOString());
+}
+
 export async function checkVelocityCapHook(
   db: D1Database,
   context: RequestAbuseContext,
@@ -634,39 +643,30 @@ export async function matchSubjectHook(
   db: D1Database,
   context: RequestAbuseContext,
 ): Promise<SubjectHookMatch | null> {
-  const ipValues = await resolveHookMatchValues(db, context);
-  return applySubjectHook(db, context.now, await findSubjectHook(db, context, ipValues));
-}
-
-export async function matchPuriTokenSubjectHook(
-  db: D1Database,
-  context: RequestAbuseContext & { installationId: string },
-): Promise<SubjectHookMatch | null> {
   if (!context.ip) {
-    return matchSubjectHook(db, context);
+    return applySubjectHook(db, context.now, await findSubjectHook(db, context, []));
   }
 
   const keyedValues = await resolveHookMatchDigests(context);
-  let snapshot: D1Result[];
-  try {
-    snapshot = await db.batch([
-      networkIdentityMigrationStateStatement(db),
-      subjectHookStatement(db, context, keyedValues)!,
-    ]);
-  } catch {
-    return matchSubjectHook(db, context);
-  }
+  const keyedHook = subjectHookStatement(db, context, keyedValues);
+  const read = () => db.batch([
+    networkIdentityMigrationStateStatement(db),
+    ...(keyedHook ? [keyedHook] : []),
+  ]);
+  const [migrationResult, hookResult] = await read().catch(read);
 
-  const [migrationResult, hookResult] = snapshot;
-  const migration = migrationResult.results[0] as { value: string } | undefined;
+  const migration = migrationResult?.results[0] as { value: string } | undefined;
   const state = parseNetworkIdentityMigrationState(migration?.value);
-  if (state?.phase === 'keyed_only') {
-    const hook = hookResult.results[0] as SubjectHookRow | undefined;
-    return applySubjectHook(db, context.now, hook ?? null);
+  if (state) {
+    context.networkIdentityMode = state.phase === 'keyed_only' ? 'keyed' : 'dual';
   }
-
-  const ipValues = state ? [context.ip, ...keyedValues] : [context.ip];
-  return applySubjectHook(db, context.now, await findSubjectHook(db, context, ipValues));
+  const hook = state?.phase === 'dual_write'
+    ? await findSubjectHook(db, context, [context.ip, ...keyedValues])
+    : (hookResult?.results[0] as SubjectHookRow | undefined) ?? null;
+  if (!state && !hook) {
+    throw new Error('network identity migration state is missing');
+  }
+  return applySubjectHook(db, context.now, hook);
 }
 
 async function applySubjectHook(
@@ -738,7 +738,14 @@ export async function getManagedDailyIssuanceCapState(
     now,
     controls.newActiveEntitlementsPerDay.windowDays,
   );
-  const count = await countManagedDailyIssuances(db, window, options.excludeCurrent);
+  const { excludeCurrent } = options;
+  const count = await countIssuedInWindow(
+    db,
+    window,
+    excludeCurrent?.issueSource === 'discord'
+      ? { installationId: excludeCurrent.subjectRef }
+      : excludeCurrent && { source: 'qq', subjectRef: excludeCurrent.subjectRef, issueRef: excludeCurrent.issueRef },
+  );
   const reached = count >= maxCount;
   return {
     reached,
@@ -748,72 +755,7 @@ export async function getManagedDailyIssuanceCapState(
   };
 }
 
-async function countManagedDailyIssuances(
-  db: D1Database,
-  window: { startIso: string; endIso: string },
-  excludeCurrent?: ManagedIssueMetadata,
-): Promise<number> {
-  const openRouterExcludeClause =
-    excludeCurrent?.issueSource === 'discord'
-      ? 'AND capped.installation_id <> ?'
-      : '';
-  const openRouterExcludeParams =
-    excludeCurrent?.issueSource === 'discord' ? [excludeCurrent.subjectRef] : [];
-  const qqExcludeClause =
-    excludeCurrent?.issueSource === 'qq'
-      ? 'AND NOT (qq_capped.qq_subject_ref = ? AND qq_capped.issue_ref = ?)'
-      : '';
-  const qqExcludeParams =
-    excludeCurrent?.issueSource === 'qq'
-      ? [excludeCurrent.subjectRef, excludeCurrent.issueRef]
-      : [];
-
-  const row = await db
-    .prepare(
-      `SELECT (
-          SELECT COUNT(*)
-            FROM openrouter_entitlements capped
-           WHERE COALESCE(
-                   capped.issued_at,
-                   capped.discord_issue_reserved_at,
-                   capped.discord_issue_delivered_at
-                 ) >= ?
-             AND COALESCE(
-                   capped.issued_at,
-                   capped.discord_issue_reserved_at,
-                   capped.discord_issue_delivered_at
-                 ) < ?
-           ${openRouterExcludeClause}
-        ) + (
-          SELECT COUNT(*)
-            FROM qq_managed_entitlements qq_capped
-           WHERE COALESCE(
-                   qq_capped.issued_at,
-                   qq_capped.reserved_at,
-                   qq_capped.delivered_at
-                 ) >= ?
-             AND COALESCE(
-                   qq_capped.issued_at,
-                   qq_capped.reserved_at,
-                   qq_capped.delivered_at
-                 ) < ?
-           ${qqExcludeClause}
-        ) AS count`,
-    )
-    .bind(
-      window.startIso,
-      window.endIso,
-      ...openRouterExcludeParams,
-      window.startIso,
-      window.endIso,
-      ...qqExcludeParams,
-    )
-    .first<{ count: number }>();
-
-  return Number(row?.count ?? 0);
-}
-
-function getManagedDailyIssuanceCapWindow(
+export function getManagedDailyIssuanceCapWindow(
   now: Date,
   windowDays: number,
 ): { startIso: string; endIso: string; end: Date } {
@@ -844,49 +786,11 @@ export async function hasConflictingHardwareDuplicate(
     return false;
   }
 
-  const row = await db
-    .prepare(
-      `SELECT installation_id
-         FROM openrouter_entitlements
-        WHERE verified_hardware_hash = ?
-          AND verified_hardware_hash_salt_version = ?
-          AND status IN ('pending_release', 'active', 'expired', 'revoked')
-          AND installation_id <> ?
-        LIMIT 1`,
-    )
-    .bind(
-      input.hardwareHash,
-      input.challengeSaltVersion,
-      input.installationId,
-    )
-    .first<{ installation_id: string }>();
-
-  if (row !== null) {
-    return true;
-  }
-
-  const legacyReservedRow = await db
-    .prepare(
-      `SELECT e.installation_id
-         FROM openrouter_entitlements e
-         JOIN installations i
-            ON i.installation_id = e.installation_id
-        WHERE e.status IN ('pending_release', 'active', 'expired', 'revoked')
-          AND e.verified_hardware_hash IS NULL
-          AND e.verified_hardware_hash_salt_version IS NULL
-          AND i.hardware_hash = ?
-          AND i.hardware_hash_salt_version = ?
-          AND e.installation_id <> ?
-        LIMIT 1`,
-    )
-    .bind(
-      input.hardwareHash,
-      input.challengeSaltVersion,
-      input.installationId,
-    )
-    .first<{ installation_id: string }>();
-
-  return legacyReservedRow !== null;
+  return isTrialHardwareUsed(
+    db,
+    { hash: input.hardwareHash, saltVersion: input.challengeSaltVersion },
+    input.installationId,
+  );
 }
 
 function getEndpointRateLimitConfigs(
@@ -1012,7 +916,7 @@ async function resolveHookMatchValues(db: D1Database, context: RequestAbuseConte
   if (!context.ip) {
     return [];
   }
-  const mode: NetworkIdentityWriteMode = await resolveNetworkIdentityWriteMode(db);
+  const mode = await requestNetworkIdentityMode(db, context);
   const values: string[] = [];
   if (mode !== 'keyed') {
     values.push(context.ip);
@@ -1068,18 +972,19 @@ async function applyRevocationHook(
   }
 
   for (const installationId of installationIds) {
-    await db
+    const revocation = db
       .prepare(
-        `UPDATE openrouter_entitlements
-            SET status = 'revoked',
+        `UPDATE managed_entitlements
+            SET revoked = 1,
                 release_session_ref = NULL,
                 release_token_hash = NULL,
                 release_token_expires_at = NULL
           WHERE installation_id = ?
-            AND status <> 'revoked'`,
+            AND budget_usd IS NOT NULL
+            AND revoked = 0`,
       )
-      .bind(installationId)
-      .run();
+      .bind(installationId);
+    await runOnEntitlements(db, [revocation]);
   }
 }
 

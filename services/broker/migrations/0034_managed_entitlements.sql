@@ -37,14 +37,23 @@ CREATE TABLE managed_entitlements (
 
 CREATE UNIQUE INDEX idx_managed_entitlements_installation
   ON managed_entitlements(installation_id) WHERE installation_id IS NOT NULL AND budget_usd IS NOT NULL;
+CREATE INDEX idx_managed_entitlements_installation_id ON managed_entitlements(installation_id);
 CREATE UNIQUE INDEX idx_managed_entitlements_release_token
   ON managed_entitlements(release_token_hash) WHERE release_token_hash IS NOT NULL;
 CREATE INDEX idx_managed_entitlements_counted_at
   ON managed_entitlements(counted_at) WHERE counted_at IS NOT NULL;
 CREATE INDEX idx_managed_entitlements_hardware
   ON managed_entitlements(hardware_hash, hardware_hash_salt_version) WHERE hardware_hash IS NOT NULL;
+CREATE INDEX idx_managed_entitlements_unfinished
+  ON managed_entitlements(source, subject_ref) WHERE status IN ('issuing', 'cleanup_required');
+CREATE INDEX idx_managed_operation_attempts_credential
+  ON managed_operation_attempts(managed_credential_ref) WHERE managed_credential_ref IS NOT NULL;
 CREATE INDEX idx_installations_hardware
   ON installations(hardware_hash, hardware_hash_salt_version);
+DROP INDEX idx_installations_hardware_hash;
+DROP INDEX idx_installations_hardware_hash_salt_version;
+DROP INDEX idx_installations_challenge_expires_at;
+DROP INDEX idx_installations_last_seen_at;
 
 ALTER TABLE openrouter_entitlements ADD COLUMN copied TEXT;
 ALTER TABLE discord_identities ADD COLUMN copied TEXT;
@@ -67,26 +76,30 @@ CREATE INDEX idx_qq_managed_entitlements_changed ON qq_managed_entitlements(qq_s
 
 CREATE TABLE deleted_old_entitlements (
   old_table TEXT NOT NULL CHECK (old_table IN ('openrouter_entitlements', 'discord_identities', 'qq_managed_entitlements')),
-  old_key TEXT NOT NULL,
-  PRIMARY KEY (old_table, old_key)
+  entitlement_id INTEGER NOT NULL,
+  PRIMARY KEY (old_table, entitlement_id)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TRIGGER openrouter_entitlements_deleted AFTER DELETE ON openrouter_entitlements
-WHEN EXISTS (
-  SELECT 1 FROM managed_entitlements WHERE installation_id = OLD.installation_id AND budget_usd IS NOT NULL
-)
 BEGIN
-  INSERT INTO deleted_old_entitlements VALUES ('openrouter_entitlements', OLD.installation_id) ON CONFLICT DO NOTHING;
+  INSERT INTO deleted_old_entitlements
+  SELECT 'openrouter_entitlements', entitlement_id FROM managed_entitlements
+   WHERE installation_id = OLD.installation_id AND budget_usd IS NOT NULL
+  ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER discord_identities_deleted AFTER DELETE ON discord_identities
-WHEN EXISTS (SELECT 1 FROM managed_entitlements WHERE source = 'discord' AND subject_ref = OLD.discord_user_ref)
 BEGIN
-  INSERT INTO deleted_old_entitlements VALUES ('discord_identities', OLD.discord_user_ref) ON CONFLICT DO NOTHING;
+  INSERT INTO deleted_old_entitlements
+  SELECT 'discord_identities', entitlement_id FROM managed_entitlements
+   WHERE source = 'discord' AND subject_ref = OLD.discord_user_ref
+  ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER qq_managed_entitlements_deleted AFTER DELETE ON qq_managed_entitlements
-WHEN EXISTS (SELECT 1 FROM managed_entitlements WHERE source = 'qq' AND subject_ref = OLD.qq_subject_ref)
 BEGIN
-  INSERT INTO deleted_old_entitlements VALUES ('qq_managed_entitlements', OLD.qq_subject_ref) ON CONFLICT DO NOTHING;
+  INSERT INTO deleted_old_entitlements
+  SELECT 'qq_managed_entitlements', entitlement_id FROM managed_entitlements
+   WHERE source = 'qq' AND subject_ref = OLD.qq_subject_ref
+  ON CONFLICT DO NOTHING;
 END;
 
 CREATE VIEW changed_old_entitlements AS
@@ -110,8 +123,7 @@ WITH touched(installation_id, discord_user_ref) AS (
   UNION
   SELECT NULL, entitlement.subject_ref
     FROM deleted_old_entitlements deleted
-    CROSS JOIN managed_entitlements entitlement
-      ON entitlement.installation_id = deleted.old_key AND entitlement.budget_usd IS NOT NULL
+    CROSS JOIN managed_entitlements entitlement ON entitlement.entitlement_id = deleted.entitlement_id
     CROSS JOIN discord_identities identity ON identity.discord_user_ref = entitlement.subject_ref
    WHERE deleted.old_table = 'openrouter_entitlements' AND entitlement.source = 'discord'
      AND NOT EXISTS (
@@ -212,24 +224,6 @@ SELECT *, json_array(
       FROM managed_entitlements WHERE source = 'qq'
   );
 
-CREATE TRIGGER managed_entitlements_cleanup_guard
-BEFORE UPDATE OF status, managed_credential_ref ON managed_entitlements
-WHEN NEW.managed_credential_ref IS NOT NULL
-  AND NEW.status IN ('active', 'delivery_pending')
-  AND (NEW.status IS NOT OLD.status OR NEW.managed_credential_ref IS NOT OLD.managed_credential_ref)
-  AND EXISTS (SELECT 1 FROM managed_operation_attempts WHERE managed_credential_ref = NEW.managed_credential_ref)
-  AND NOT EXISTS (
-    SELECT 1 FROM managed_operation_attempts attempt
-      JOIN managed_operations operation ON operation.operation_id = attempt.operation_id
-     WHERE attempt.managed_credential_ref = NEW.managed_credential_ref
-       AND operation.current_attempt_index = attempt.attempt_index
-       AND operation.state IN ('CREATING', 'DELIVERY_PENDING', 'ACTIVE', 'FAILED')
-       AND attempt.outcome = 'created' AND attempt.cleanup_token IS NULL
-  )
-BEGIN
-  SELECT RAISE(ABORT, 'managed delivery cleanup owns attempt');
-END;
-
 CREATE TRIGGER managed_entitlements_inserted AFTER INSERT ON managed_entitlements
 BEGIN
   INSERT INTO discord_identities (
@@ -317,6 +311,7 @@ BEGIN
       IS NOT excluded.copied;
   DELETE FROM openrouter_entitlements
    WHERE OLD.source <> 'qq' AND installation_id = OLD.installation_id
+     AND discord_user_ref IS CASE WHEN OLD.source = 'discord' THEN OLD.subject_ref END
      AND NOT EXISTS (SELECT 1 FROM openrouter_entitlement_copies WHERE installation_id = OLD.installation_id);
   INSERT INTO openrouter_entitlements (
     installation_id, status, budget_usd, managed_credential_ref, issued_at, expires_at, release_session_ref,

@@ -5,7 +5,6 @@ import {
   type RequestNetworkMetadata,
 } from './abuse-controls';
 import type { BrokerBindings, BrokerIssueSuccessSource } from './contract';
-import { resolveNetworkIdentityWriteMode, type NetworkIdentityWriteMode } from './network-identity';
 import { sendDiscordEmbed } from './discord-alerts';
 
 type IssuanceIncidentKind = 'issuance_spike_warning' | 'automatic_issuance_brake';
@@ -64,14 +63,14 @@ export async function recordIssueSuccess(
   db: D1Database,
   input: RecordIssueSuccessInput,
 ): Promise<void> {
-  await prepareIssueSuccessInsert(db, input, await resolveNetworkIdentityWriteMode(db)).run();
+  await prepareIssueSuccessInsert(db, input).run();
 }
 
 export function prepareIssueSuccessInsert(
   db: D1Database,
   input: RecordIssueSuccessInput,
-  mode: NetworkIdentityWriteMode = 'keyed',
 ): D1PreparedStatement {
+  const { mode } = input.network;
   const issueSubject = normalizeIssueSuccessSubject(input);
   const deliveryGuard = input.deliveryId
     ? `AND EXISTS (
@@ -180,10 +179,11 @@ export async function evaluateImmediateAbuseState(
     .prepare(
       `SELECT COUNT(*) AS count
          FROM broker_issue_success_events
-        WHERE julianday(observed_at) >= julianday(?)
+        WHERE observed_at >= date(?)
+          AND julianday(observed_at) >= julianday(?)
           AND julianday(observed_at) <= julianday(?)`,
     )
-    .bind(windowStart, nowIso)
+    .bind(windowStart, windowStart, nowIso)
     .first<{ count: number }>();
   const issueSuccess60m = Number(row?.count ?? 0);
   const runtimeUpdate = await applyImmediateRuntimeStateChanges({
@@ -538,9 +538,10 @@ async function deleteIssueSuccessRowsOlderThan(
   const result = await db
     .prepare(
       `DELETE FROM broker_issue_success_events
-        WHERE julianday(observed_at) < julianday(?)`,
+        WHERE observed_at < date(?, '+1 day')
+          AND julianday(observed_at) < julianday(?)`,
     )
-    .bind(cutoffIso)
+    .bind(cutoffIso, cutoffIso)
     .run();
   return Number(result.meta.changes ?? 0);
 }

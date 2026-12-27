@@ -40,6 +40,7 @@ jobs:
         shell: bash
         env:
           CONFIRM_PRODUCTION_DEPLOY: ${{ inputs.confirm_production_deploy }}
+          QQ_AUTH_HMAC_PSK: ${{ secrets.QQ_AUTH_HMAC_PSK_PRODUCTION }}
         run: |
           if [[ "$GITHUB_REF" != 'refs/heads/dev' ]]; then
             echo 'Direct production broker deploys must be launched from refs/heads/dev.' >&2
@@ -53,7 +54,7 @@ jobs:
             ''|'false'|'true') ;;
             *) echo 'apply_migrations must be false or true.' >&2; exit 1 ;;
           esac
-          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID BROKER_D1_DATABASE_ID_PRODUCTION AGENT_USAGE_D1_DATABASE_ID_PRODUCTION; do
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID BROKER_D1_DATABASE_ID_PRODUCTION AGENT_USAGE_D1_DATABASE_ID_PRODUCTION QQ_AUTH_HMAC_PSK; do
             value="${!name}"
             if [[ -z "${value//[[:space:]]/}" ]]; then
               echo "$name is required and must not be blank." >&2
@@ -259,6 +260,8 @@ jobs:
 
       - name: Deploy canonical broker worker
         working-directory: services/broker
+        env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/broker-deploy.ndjson
         run: pnpm exec wrangler deploy --keep-vars --config wrangler.production.jsonc
 
       - name: Verify deployed health and public foundation on both origins
@@ -315,3 +318,11 @@ jobs:
           }
           verify_origin 'https://puripuly-broker.salee.sarl'
           verify_origin "${BROKER_CANONICAL_WORKERS_DEV_URL%/}"
+
+      - name: Check production key issuance
+        timeout-minutes: 90
+        working-directory: services/broker
+        env:
+          QQ_AUTH_HMAC_PSK: ${{ secrets.QQ_AUTH_HMAC_PSK_PRODUCTION }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/broker-deploy.ndjson
+        run: node scripts/check-issuance.ts
