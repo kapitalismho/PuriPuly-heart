@@ -52,32 +52,40 @@ class SqliteD1PreparedStatement {
     return row as T;
   }
 
-  async run(collectRows = false): Promise<D1Result> {
+  async run(): Promise<D1Result> {
     await this.hooks.beforeRun?.({
       sql: this.sql,
       params: this.params,
     });
 
     const statement = this.db.prepare(this.sql);
-    if (collectRows && statement.columns().length > 0) {
-      return this.readAll(statement);
+    const before = this.totalChanges();
+    if (statement.columns().length > 0) {
+      const read = await this.readAll(statement);
+      const changes = this.totalChanges() - before;
+      return { ...read, meta: { ...read.meta, changes, rows_written: changes } };
     }
     const result = statement.run(...this.params);
+    const changes = this.totalChanges() - before;
 
     return {
       results: [],
       success: true,
       meta: {
         changed_db: false,
-        changes: Number(result.changes),
+        changes,
         duration: 0,
         last_row_id: Number(result.lastInsertRowid),
         rows_read: 0,
-        rows_written: Number(result.changes),
+        rows_written: changes,
         served_by: 'sqlite-test-double',
         size_after: 0,
       },
     };
+  }
+
+  private totalChanges(): number {
+    return Number(this.db.prepare('SELECT total_changes() AS total').get()?.total);
   }
 
   async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
@@ -106,6 +114,8 @@ class SqliteD1PreparedStatement {
 }
 
 class SqliteD1Database {
+  private last: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly hooks: SqliteD1Hooks = {},
@@ -115,13 +125,19 @@ class SqliteD1Database {
     return new SqliteD1PreparedStatement(this.db, sql, [], this.hooks);
   }
 
-  async batch(statements: SqliteD1PreparedStatement[]): Promise<D1Result[]> {
+  batch(statements: SqliteD1PreparedStatement[]): Promise<D1Result[]> {
+    const run = this.last.then(() => this.runBatch(statements));
+    this.last = run.catch((): void => undefined);
+    return run;
+  }
+
+  private async runBatch(statements: SqliteD1PreparedStatement[]): Promise<D1Result[]> {
     const results: D1Result[] = [];
 
     this.db.exec('BEGIN');
     try {
       for (const statement of statements) {
-        results.push(await statement.run(true));
+        results.push(await statement.run());
       }
       this.db.exec('COMMIT');
       return results;

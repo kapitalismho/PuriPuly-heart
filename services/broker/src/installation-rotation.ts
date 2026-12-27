@@ -14,6 +14,7 @@ import {
   validInstallationSignature,
   verifyRawInstallationSignature,
 } from './crypto';
+import { runOnEntitlements } from './managed-entitlements';
 import { MANAGED_OPERATION_AUTH_TTL_MS } from './managed-operation';
 import { resolveRequestNetworkIdentityCandidates } from './network-identity';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
@@ -25,26 +26,26 @@ const OPERATION_ID_DOMAIN = 'puripuly-heart:installation-rotation-id:v1';
 const MAX_SKEW_MS = 60_000;
 const NONCE_RETENTION_MS = 300_000;
 const abandonedUntrackedDiscordIssueSql = `
-  e.discord_issue_status = 'issuing' AND e.managed_credential_ref IS NULL
-  AND e.discord_user_ref IS NOT NULL AND julianday(e.discord_issue_reserved_at) IS NOT NULL
-  AND julianday(e.discord_issue_reserved_at) < julianday(?)
+  e.status = 'issuing' AND e.managed_credential_ref IS NULL
+  AND e.source = 'discord' AND julianday(e.reserved_at) IS NOT NULL
+  AND julianday(e.reserved_at) < julianday(?)
   AND NOT EXISTS (
     SELECT 1 FROM managed_operations o
-     WHERE o.installation_id = e.installation_id AND o.subject_ref = e.discord_user_ref AND o.issue_source = 'discord'
+     WHERE o.installation_id = e.installation_id AND o.subject_ref = e.subject_ref AND o.issue_source = 'discord'
        AND (
-         (o.state NOT IN ('ACTIVE', 'FAILED') AND julianday(o.created_at) >= julianday(e.discord_issue_reserved_at)
+         (o.state NOT IN ('ACTIVE', 'FAILED') AND julianday(o.created_at) >= julianday(e.reserved_at)
            AND (julianday(o.auth_expires_at) >= julianday(?)
              OR o.state IN ('CREATING', 'CREATE_UNKNOWN', 'RECONCILING', 'CLEANUP_REQUIRED', 'DELIVERY_PENDING')))
          OR EXISTS (
            SELECT 1 FROM managed_operation_attempts a
-            WHERE a.operation_id = o.operation_id AND julianday(a.created_at) >= julianday(e.discord_issue_reserved_at)
+            WHERE a.operation_id = o.operation_id AND julianday(a.created_at) >= julianday(e.reserved_at)
               AND (a.outcome <> 'cleaned' OR a.create_in_flight = 1 OR a.cleanup_token IS NOT NULL OR a.legacy_cleanup_state = 'pending')
          )
        )
   )
   AND NOT EXISTS (
     SELECT 1 FROM managed_key_deliveries d
-     WHERE d.installation_id = e.installation_id AND d.subject_ref = e.discord_user_ref AND d.issue_source = 'discord'
+     WHERE d.installation_id = e.installation_id AND d.subject_ref = e.subject_ref AND d.issue_source = 'discord'
        AND d.status IN ('pending', 'cleanup_required')
   )`;
 const encoder = new TextEncoder();
@@ -127,7 +128,7 @@ export async function handleInstallationRotate(c: Context<BrokerEnv>): Promise<R
   const abandonedBefore = new Date(now.getTime() - MANAGED_OPERATION_AUTH_TTL_MS).toISOString();
   const bindings = [installation_id, old_public_key, new_public_key, operation_id] as const;
   const requestBindings = [...bindings, Number(canonicalBase64Url(old_public_key, 32))] as const;
-  const results = await db.batch<{ status: RotationStatus }>([
+  const results = await runOnEntitlements<{ status: RotationStatus }>(db, [
     db.prepare(`${ROTATION_STATE}
       INSERT INTO installation_rotation_nonces (installation_id, nonce, expires_at)
       SELECT request.installation_id, ?, ? FROM request, rotation_state
@@ -143,13 +144,13 @@ export async function handleInstallationRotate(c: Context<BrokerEnv>): Promise<R
             AND (f.managed_credential_ref IS NOT NULL OR julianday(f.expires_at) >= julianday(?))
         )
         AND NOT EXISTS (
-          SELECT 1 FROM openrouter_entitlements e WHERE e.installation_id = i.installation_id
-            AND e.status = 'pending_release' AND (
+          SELECT 1 FROM managed_entitlements e WHERE e.installation_id = i.installation_id
+            AND e.budget_usd IS NOT NULL AND e.revoked = 0 AND e.status NOT IN ('active', 'expired') AND (
               (e.release_session_ref IS NOT NULL AND e.release_token_hash IS NOT NULL
                 AND julianday(e.release_token_expires_at) >= julianday(?))
-              OR e.discord_issue_status = 'delivery_pending'
-              OR (e.discord_issue_status = 'cleanup_required' AND e.discord_legacy_quarantined_at IS NULL)
-              OR (e.discord_issue_status = 'issuing' AND NOT (${abandonedUntrackedDiscordIssueSql}))
+              OR e.status = 'delivery_pending'
+              OR (e.status = 'cleanup_required' AND e.quarantined_at IS NULL)
+              OR (e.status = 'issuing' AND NOT (${abandonedUntrackedDiscordIssueSql}))
             )
         )
         AND NOT EXISTS (
@@ -173,22 +174,14 @@ export async function handleInstallationRotate(c: Context<BrokerEnv>): Promise<R
     db.prepare(`INSERT INTO installation_key_rotations (
       installation_id, old_public_key, new_public_key, operation_id, committed_at
     ) SELECT ?, ?, ?, ?, ? WHERE changes() = 1`).bind(...bindings, nowIso),
-    db.prepare(`UPDATE openrouter_entitlements AS e
-        SET discord_issue_status = 'cleanup_required', discord_legacy_quarantined_at = ?
-      WHERE changes() = 1 AND e.installation_id = ? AND e.status = 'pending_release'
+    db.prepare(`UPDATE managed_entitlements AS e
+        SET status = 'cleanup_required', quarantined_at = ?, updated_at = ?
+      WHERE changes() = 1 AND e.installation_id = ? AND e.budget_usd IS NOT NULL AND e.revoked = 0
         AND ${abandonedUntrackedDiscordIssueSql}`,
-    ).bind(nowIso, installation_id, abandonedBefore, nowIso),
-    db.prepare(`UPDATE discord_identities AS d SET status = 'cleanup_required', updated_at = ?
-      WHERE changes() = 1 AND d.entitlement_installation_id = ? AND d.status = 'issuing'
-        AND EXISTS (
-          SELECT 1 FROM openrouter_entitlements e
-           WHERE e.installation_id = d.entitlement_installation_id AND e.discord_user_ref = d.discord_user_ref
-             AND e.discord_legacy_quarantined_at = ?
-        )`,
-    ).bind(nowIso, installation_id, nowIso),
+    ).bind(nowIso, nowIso, installation_id, abandonedBefore, nowIso),
     db.prepare(`${ROTATION_STATE} SELECT status FROM rotation_state`).bind(...requestBindings),
   ]);
-  const { status } = results[5].results[0];
+  const { status } = results[4].results[0];
   if (status === 'conflict') {
     return errorResponse(c, 409, {
       code: 'invalid_request', class: 'security_fail', subcode: 'installation_binding_mismatch',

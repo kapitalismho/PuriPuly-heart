@@ -106,24 +106,6 @@ export async function postIssue(
   );
 }
 
-export async function postIssueWithExecutionContext(
-  env: TestBrokerEnv,
-  body: object | string,
-  executionCtx: TestExecutionContext,
-): Promise<Response> {
-  return app.fetch(
-    new Request('http://broker.test/v1/providers/openrouter/issue', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-      },
-      body: typeof body === 'string' ? body : JSON.stringify(body),
-    }),
-    env,
-    executionCtx,
-  );
-}
-
 export async function postDiscordStart(
   env: TestBrokerEnv,
   body: object | string,

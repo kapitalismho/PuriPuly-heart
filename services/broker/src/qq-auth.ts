@@ -135,22 +135,11 @@ export async function handleQqAuthAssert(
   ) {
     return invalidQqOperationIdResponse(c);
   }
-  if (
-    (input.value.operationId === null) !== (input.value.resumeToken === null)
-  ) {
+  const { installationId, operationId, resumeToken, deliveryAckSupported } = input.value;
+  if (operationId === null || resumeToken === null || installationId === null || !deliveryAckSupported) {
     return invalidQqOperationBindingResponse(c);
   }
-  if (input.value.operationId !== null && input.value.installationId === null) {
-    return invalidQqOperationBindingResponse(c);
-  }
-  return issueQqManagedEntitlement(c, {
-    qqSubjectRef,
-    now,
-    deliveryAckSupported: input.value.deliveryAckSupported,
-    installationId: input.value.installationId,
-    operationId: input.value.operationId,
-    resumeToken: input.value.resumeToken,
-  });
+  return issueQqManagedEntitlement(c, { qqSubjectRef, installationId, operationId, resumeToken, now });
 }
 
 

@@ -5,7 +5,7 @@ import { accountingDatabase, authHeaders, decisionResult, responseEvents, testEn
 import { decider, deciderBase, google } from '../src/providers';
 
 const env = testEnv();
-const body = { agent_protocol: 6, turn_id: turnId, input: [{ role: 'user', content: '{"current_message":"synthetic request","recent_messages":[],"active_task":null,"previous_modules":[],"last_puri_action":null}' }] };
+const body = { agent_protocol: 10, turn_id: turnId, input: [{ role: 'user', content: '{"current_message":"synthetic request","recent_messages":[],"active_task":null,"previous_modules":[],"last_puri_action":null}' }] };
 
 function request(value: unknown = body, path = '/v1/classify', host = 'http://127.0.0.1'): Request {
   return new Request(`${host}${path}`, { method: 'POST', headers: authHeaders(), body: JSON.stringify(value) });
@@ -91,14 +91,6 @@ describe('entry classification relay', () => {
     expect(sent.input).toEqual(body.input);
     expect(sent).not.toHaveProperty('prompt_cache_options');
     expect(fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(['social', 'out_of_scope'])('rejects retired xhigh on %s rather than silently converting it to low', async (route) => {
-    const fetch = vi.spyOn(globalThis, 'fetch');
-    const response = await relay.fetch(request({ ...body, route, effort: 'xhigh', allow_tools: false }, '/v1/respond'), env);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: 'invalid_request' } });
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each([

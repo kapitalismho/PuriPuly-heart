@@ -2,6 +2,7 @@ import { deliverManagedCleanupIncident } from './abuse-monitoring';
 import type { BrokerBindings } from './contract';
 import { randomBase64Url } from './crypto';
 import { MANAGED_CLEANUP_CLAIM_TTL_MS, MANAGED_CLEANUP_RETRY_MS, SCHEDULED_MANAGED_DELIVERY_LIMIT, type ManagedCleanupBudget } from './managed-cleanup';
+import { runOnEntitlements } from './managed-entitlements';
 import { cleanupManagedChildKey } from './openrouter-management';
 
 const FINALIZATION_TTL_MS = 5 * 60_000;
@@ -51,17 +52,14 @@ export const installationIssueFinalizationOwnerSql = `EXISTS (
 export function prepareInstallationIssueCredentialCustody(
   db: D1Database,
   claim: InstallationIssueFinalization,
-  credential: { ref: string; discordUserRef?: string; operationId?: string | null; attemptIndex?: number | null },
+  credentialRef: string,
 ): D1PreparedStatement {
   return db.prepare(
     `UPDATE installation_issue_finalizations
-        SET managed_credential_ref = ?, discord_user_ref = ?, operation_id = ?, attempt_index = ?
+        SET managed_credential_ref = ?
       WHERE changes() = 1
         AND installation_id = ? AND device_public_key = ? AND claim_id = ? AND cleanup_token IS NULL`,
-  ).bind(
-    credential.ref, credential.discordUserRef ?? null, credential.operationId ?? null, credential.attemptIndex ?? null,
-    claim.installationId, claim.devicePublicKey, claim.claimId,
-  );
+  ).bind(credentialRef, claim.installationId, claim.devicePublicKey, claim.claimId);
 }
 
 export async function hasInstallationIssueCustody(
@@ -78,10 +76,10 @@ export async function commitInstallationIssueResponse(
 ): Promise<boolean> {
   const binding = [claim.installationId, claim.devicePublicKey, claim.claimId, credentialRef] as const;
   try {
-    const [, released] = await db.batch([
+    const [, released] = await runOnEntitlements(db, [
       db.prepare(
-        `UPDATE openrouter_entitlements SET no_ack_response_claim_id = ?
-          WHERE installation_id = ? AND managed_credential_ref = ? AND status = 'active'
+        `UPDATE managed_entitlements SET response_claim_id = ?
+          WHERE installation_id = ? AND managed_credential_ref = ? AND revoked = 0 AND status = 'active'
             AND EXISTS (
               SELECT 1 FROM installation_issue_finalizations f JOIN installations i USING (installation_id)
                WHERE f.installation_id = ? AND f.device_public_key = ? AND i.device_public_key = f.device_public_key
@@ -95,11 +93,14 @@ export async function commitInstallationIssueResponse(
     ]);
     return released.meta.changes === 1;
   } catch (error) {
-    const committed = await db.prepare(
-      `SELECT 1 FROM openrouter_entitlements
-        WHERE installation_id = ? AND managed_credential_ref = ? AND no_ack_response_claim_id = ? AND status = 'active'`,
-    ).bind(claim.installationId, credentialRef, claim.claimId).first();
-    if (!committed) throw error;
+    const [committed] = await runOnEntitlements(db, [
+      db.prepare(
+        `SELECT 1 FROM managed_entitlements
+          WHERE installation_id = ? AND managed_credential_ref = ? AND response_claim_id = ?
+            AND revoked = 0 AND status = 'active'`,
+      ).bind(claim.installationId, credentialRef, claim.claimId),
+    ]);
+    if (committed.results.length === 0) throw error;
     return true;
   }
 }
@@ -112,39 +113,6 @@ export async function releaseUnpreparedInstallationIssue(
       WHERE installation_id = ? AND device_public_key = ? AND claim_id = ?
         AND managed_credential_ref IS NULL AND cleanup_token IS NULL`,
   ).bind(claim.installationId, claim.devicePublicKey, claim.claimId).run();
-}
-
-export async function adoptQuarantinedDiscordCredential(
-  db: D1Database,
-  input: { installationId: string; discordUserRef: string; sessionHash: string; credentialRef: string },
-  now: Date,
-): Promise<InstallationIssueFinalization | null> {
-  const [custody, recorded] = await db.batch<{ device_public_key: string }>([
-    db.prepare(
-      `INSERT INTO installation_issue_finalizations (
-         installation_id, device_public_key, claim_id, expires_at, managed_credential_ref, discord_user_ref
-       ) SELECT i.installation_id, i.device_public_key, ?, ?, ?, e.discord_user_ref
-          FROM installations i JOIN openrouter_entitlements e USING (installation_id)
-         WHERE i.installation_id = ? AND e.discord_user_ref = ? AND e.discord_issue_session_hash = ?
-           AND e.status = 'pending_release' AND e.discord_issue_status = 'cleanup_required'
-           AND e.discord_legacy_quarantined_at IS NOT NULL
-           AND (e.managed_credential_ref IS NULL OR e.managed_credential_ref = ?)
-       ON CONFLICT(installation_id) DO UPDATE SET
-         device_public_key = excluded.device_public_key, expires_at = excluded.expires_at,
-         managed_credential_ref = excluded.managed_credential_ref, discord_user_ref = excluded.discord_user_ref
-        WHERE installation_issue_finalizations.claim_id = excluded.claim_id
-          AND installation_issue_finalizations.managed_credential_ref IS NULL
-          AND installation_issue_finalizations.cleanup_token IS NULL
-       RETURNING device_public_key`,
-    ).bind(input.sessionHash, now.toISOString(), input.credentialRef, input.installationId, input.discordUserRef, input.sessionHash, input.credentialRef),
-    db.prepare(
-      `UPDATE openrouter_entitlements SET managed_credential_ref = ?
-        WHERE changes() = 1 AND installation_id = ? AND discord_issue_session_hash = ?`,
-    ).bind(input.credentialRef, input.installationId, input.sessionHash),
-  ]);
-  return recorded.meta.changes === 1
-    ? { installationId: input.installationId, claimId: input.sessionHash, devicePublicKey: custody.results[0].device_public_key }
-    : null;
 }
 
 type CleanupEnv = Pick<BrokerBindings, 'BROKER_DB' | 'OPENROUTER_MANAGEMENT_API_KEY' | 'DISCORD_IMMEDIATE_ALERT_WEBHOOK_URL'>;
@@ -207,45 +175,28 @@ export async function cleanupUndeliveredInstallationIssue(
       `UPDATE discord_oauth_sessions SET status = 'failed', pkce_code_verifier = NULL
         WHERE state_hash = ? AND installation_id = ? AND status IN ('processing', 'consumed') AND ${owned}`,
     ).bind(issue.claim_id, installationId, ...ownership));
-    if (cleanup.ok) {
-      statements.push(
-        db.prepare(
-          `DELETE FROM openrouter_entitlements
-            WHERE installation_id = ? AND discord_user_ref = ? AND managed_credential_ref = ?
-              AND discord_issue_session_hash = ?
-              AND status IN ('active', 'pending_release') AND ${owned}`,
-        ).bind(installationId, issue.discord_user_ref, issue.managed_credential_ref, issue.claim_id, ...ownership),
-        db.prepare(
-          `DELETE FROM discord_identities
-            WHERE changes() = 1 AND discord_user_ref = ? AND entitlement_installation_id = ?
-              AND status IN ('issuing', 'active', 'cleanup_required')
-              AND NOT EXISTS (SELECT 1 FROM openrouter_entitlements WHERE discord_user_ref = discord_identities.discord_user_ref)`,
-        ).bind(issue.discord_user_ref, installationId),
-      );
-    } else {
-      statements.push(
-        db.prepare(
-          `UPDATE openrouter_entitlements SET status = 'pending_release', discord_issue_status = 'cleanup_required',
-                  discord_issue_delivered_at = NULL, issued_at = NULL, expires_at = NULL
-            WHERE installation_id = ? AND discord_user_ref = ? AND managed_credential_ref = ?
-              AND discord_issue_session_hash = ?
-              AND status IN ('active', 'pending_release') AND ${owned}`,
-        ).bind(installationId, issue.discord_user_ref, issue.managed_credential_ref, issue.claim_id, ...ownership),
-        db.prepare(
-          `UPDATE discord_identities SET status = 'cleanup_required', updated_at = ?
-            WHERE changes() = 1 AND discord_user_ref = ? AND entitlement_installation_id = ?
-              AND status IN ('issuing', 'active')`,
-        ).bind(now.toISOString(), issue.discord_user_ref, installationId),
-      );
-    }
+    const reservation = `source = 'discord' AND subject_ref = ? AND installation_id = ? AND managed_credential_ref = ?
+              AND issue_ref = ? AND revoked = 0 AND status <> 'expired' AND ${owned}`;
+    const reserved = [issue.discord_user_ref, installationId, issue.managed_credential_ref, issue.claim_id, ...ownership] as const;
+    statements.push(cleanup.ok
+      ? db.prepare(`DELETE FROM managed_entitlements WHERE ${reservation}`).bind(...reserved)
+      : db.prepare(
+          `UPDATE managed_entitlements SET status = 'cleanup_required',
+                  delivered_at = NULL, issued_at = NULL, expires_at = NULL,
+                  updated_at = CASE status WHEN 'cleanup_required' THEN updated_at ELSE ? END
+            WHERE ${reservation}`,
+        ).bind(now.toISOString(), ...reserved));
   } else {
     statements.push(db.prepare(
-      `UPDATE openrouter_entitlements SET status = 'pending_release', managed_credential_ref = ?,
+      `UPDATE managed_entitlements SET status = 'available', managed_credential_ref = ?,
               issued_at = NULL, expires_at = NULL, release_session_ref = NULL,
-              release_token_hash = NULL, release_token_expires_at = NULL
+              release_token_hash = NULL, release_token_expires_at = NULL, updated_at = ?
         WHERE installation_id = ? AND managed_credential_ref = ?
-          AND status IN ('active', 'pending_release') AND ${owned}`,
-    ).bind(cleanup.ok ? null : issue.managed_credential_ref, installationId, issue.managed_credential_ref, ...ownership));
+          AND revoked = 0 AND status <> 'expired' AND ${owned}`,
+    ).bind(
+      cleanup.ok ? null : issue.managed_credential_ref, now.toISOString(),
+      installationId, issue.managed_credential_ref, ...ownership,
+    ));
   }
   if (cleanup.ok && issue.operation_id && issue.attempt_index !== null) {
     statements.push(
@@ -269,7 +220,7 @@ export async function cleanupUndeliveredInstallationIssue(
         `UPDATE installation_issue_finalizations SET expires_at = ?
           WHERE installation_id = ? AND managed_credential_ref = ? AND cleanup_token = ?`,
       ).bind(new Date(now.getTime() + MANAGED_CLEANUP_RETRY_MS).toISOString(), ...ownership));
-  const results = await db.batch(statements);
+  const results = await runOnEntitlements(db, statements);
   if (!cleanup.ok && results.at(-1)?.meta.changes === 1) {
     await deliverManagedCleanupIncident(env, {
       issueSource: 'discord', managedCredentialRef: issue.managed_credential_ref,

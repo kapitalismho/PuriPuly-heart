@@ -4,6 +4,7 @@ import { instrumentPublicPostRoute } from './abuse-controls';
 import type { BrokerBindings, BrokerEnv } from './contract';
 import { sha256Base64Url } from './crypto';
 import { existingOrNewInstallationBindingParameters, existingOrNewInstallationBindingSql } from './installation-binding';
+import { IN_PROGRESS, runOnEntitlements } from './managed-entitlements';
 import { readJsonBody } from './public-input';
 import {
   createManagedCleanupBudget,
@@ -199,6 +200,10 @@ export async function createManagedOperation(
   db: D1Database,
   input: ManagedOperationCreationInput,
 ): Promise<{ created: boolean; operation: ManagedOperationRecord }> {
+  const existing = await getManagedOperation(db, input.operationId);
+  if (existing) {
+    return { created: false, operation: existing };
+  }
   const result = await insertManagedOperation(db, input);
   if (!result) {
     throw new Error('managed operation insert failed');
@@ -213,10 +218,6 @@ async function insertManagedOperation(
 ): Promise<{ created: boolean; operation: ManagedOperationRecord } | null> {
   const nowIso = input.now.toISOString();
   const authExpiresAt = new Date(input.now.getTime() + MANAGED_OPERATION_AUTH_TTL_MS).toISOString();
-  const existing = await getManagedOperation(db, input.operationId);
-  if (existing) {
-    return { created: false, operation: existing };
-  }
   const photo = input.issueSource === 'photo';
   const photoColumns = photo ? ', photo_period_start, photo_limit_usd' : '';
   const photoValues = photo ? ', ?, ?' : '';
@@ -237,12 +238,14 @@ async function insertManagedOperation(
           failure_reason, client_action,
           created_at, updated_at, last_reconciled_at, cleanup_attempts${photoColumns}
         ) SELECT ?, ?, ?, ?, ?, 'AUTHENTICATED', 0, 0, ?, ?, NULL, 'wait', ?, ?, NULL, 0${photoValues}
-          ${requiredBinding ? `WHERE ${existingOrNewInstallationBindingSql}` : ''}`,
+          ${requiredBinding ? `WHERE ${existingOrNewInstallationBindingSql}` : ''}
+        RETURNING *`,
     )
     .bind(...parameters)
-    .run();
-  const operation = await getManagedOperation(db, input.operationId);
-  return operation ? { created: inserted.meta.changes === 1, operation } : null;
+    .run<ManagedOperationRecord>();
+  const created = inserted.results[0];
+  const operation = created ?? (await getManagedOperation(db, input.operationId));
+  return operation ? { created: created !== undefined, operation } : null;
 }
 
 export async function getManagedOperation(db: D1Database, operationId: string): Promise<ManagedOperationRecord | null> {
@@ -257,17 +260,20 @@ export async function authenticateManagedOperationRequest(
   input: { operationId: string; resumeToken: string; installationId: string | null },
 ): Promise<{ ok: true; operation: ManagedOperationRecord } | { ok: false; reason: 'invalid' }> {
   const operation = await getManagedOperation(db, input.operationId);
-  if (!operation || operation.issue_source === 'photo') {
-    return { ok: false, reason: 'invalid' };
-  }
-  const candidateHash = await hashManagedOperationResumeToken(input.resumeToken);
-  if (!(await timingSafeEqual(operation.resume_token_hash, candidateHash))) {
-    return { ok: false, reason: 'invalid' };
-  }
-  if (operation.installation_id !== null && input.installationId !== operation.installation_id) {
-    return { ok: false, reason: 'invalid' };
-  }
-  return { ok: true, operation };
+  return operation && (await ownsManagedOperation(operation, input))
+    ? { ok: true, operation }
+    : { ok: false, reason: 'invalid' };
+}
+
+async function ownsManagedOperation(
+  operation: ManagedOperationRecord,
+  input: { resumeToken: string; installationId: string | null },
+): Promise<boolean> {
+  return (
+    operation.issue_source !== 'photo' &&
+    (await timingSafeEqual(operation.resume_token_hash, await hashManagedOperationResumeToken(input.resumeToken))) &&
+    (operation.installation_id === null || input.installationId === operation.installation_id)
+  );
 }
 
 export async function authorizeManagedOperationRequest(
@@ -275,20 +281,24 @@ export async function authorizeManagedOperationRequest(
   input: { operationId: string; resumeToken: string; installationId: string | null; now: Date },
 ): Promise<{ ok: true; operation: ManagedOperationRecord } | { ok: false; reason: 'invalid' | 'expired' }> {
   const authenticated = await authenticateManagedOperationRequest(db, input);
-  if (!authenticated.ok) {
-    return authenticated;
-  }
-  const operation = authenticated.operation;
+  return authenticated.ok ? checkManagedOperationAuthorization(db, authenticated.operation, input.now) : authenticated;
+}
+
+export async function checkManagedOperationAuthorization(
+  db: D1Database,
+  operation: ManagedOperationRecord,
+  now: Date,
+): Promise<{ ok: true; operation: ManagedOperationRecord } | { ok: false; reason: 'invalid' | 'expired' }> {
   if (operation.state === 'FAILED') {
     return operation.failure_reason === 'authorization_expired' ? { ok: false, reason: 'expired' } : { ok: false, reason: 'invalid' };
   }
-  if (input.now.toISOString() >= operation.auth_expires_at) {
+  if (now.toISOString() >= operation.auth_expires_at) {
     if (operation.state !== 'ACTIVE') {
-      await expireManagedOperation(db, operation, input.now);
+      await expireManagedOperation(db, operation, now);
     }
     return { ok: false, reason: 'expired' };
   }
-  return { ok: true, operation: (await getManagedOperation(db, input.operationId)) ?? operation };
+  return { ok: true, operation };
 }
 
 export async function rejectUnboundQqOperation(
@@ -367,8 +377,8 @@ export async function transitionManagedOperation(
     sql += ` AND current_attempt_index = ? AND NOT EXISTS (SELECT 1 FROM managed_operation_attempts WHERE operation_id = managed_operations.operation_id AND attempt_index = ? AND cleanup_token IS NOT NULL)`;
     binds.push(options.attemptIndex, options.attemptIndex);
   }
-  await db.prepare(sql).bind(...(binds as string[])).run();
-  return getManagedOperation(db, operationId);
+  const { results } = await db.prepare(`${sql} RETURNING *`).bind(...(binds as string[])).run<ManagedOperationRecord>();
+  return results[0] ?? getManagedOperation(db, operationId);
 }
 export async function transitionOperationToPostCreateState(
   db: D1Database,
@@ -379,8 +389,7 @@ export async function transitionOperationToPostCreateState(
   now: Date,
   fetchImpl?: typeof fetch,
 ): Promise<ManagedOperationRecord | null> {
-  await transitionManagedOperation(db, operationId, to, now, { from: ['CREATING'], attemptIndex });
-  const settled = await getManagedOperation(db, operationId);
+  const settled = await transitionManagedOperation(db, operationId, to, now, { from: ['CREATING'], attemptIndex });
   if (settled && settled.current_attempt_index === attemptIndex && settled.state === to) {
     return settled;
   }
@@ -468,9 +477,9 @@ export async function startManagedOperationAttempt(
   const bindingParameters = installationBinding
     ? existingOrNewInstallationBindingParameters(installationBinding.installationId, installationBinding.devicePublicKey)
     : [];
-  let claimed = false;
+  let attempt: ManagedOperationAttemptRecord | undefined;
   try {
-    const batchResult = await db.batch([
+    const [, started] = await db.batch<ManagedOperationAttemptRecord>([
       db
         .prepare(
           `UPDATE managed_operations
@@ -513,7 +522,8 @@ export async function startManagedOperationAttempt(
             )
             AND NOT EXISTS (
               SELECT 1 FROM managed_operation_attempts WHERE operation_id = ? AND attempt_index = ?
-            )`,
+            )
+           RETURNING *`,
         )
         .bind(
           operation.operation_id, nextIndex, providerKeyName, nowIso, nowIso,
@@ -521,18 +531,10 @@ export async function startManagedOperationAttempt(
           operation.operation_id, nextIndex,
         ),
     ]);
-    const claimedChanges = Number(batchResult[0]?.meta?.changes ?? 0);
-    claimed = claimedChanges === 1;
+    attempt = started?.results[0];
   } catch {
-    claimed = false;
-  }
-  if (!claimed) {
     return { ok: false, reason: 'not_retry_ready' };
   }
-  const attempt = await db
-    .prepare(`SELECT * FROM managed_operation_attempts WHERE operation_id = ? AND attempt_index = ?`)
-    .bind(operation.operation_id, nextIndex)
-    .first<ManagedOperationAttemptRecord>();
   if (!attempt) {
     return { ok: false, reason: 'not_retry_ready' };
   }
@@ -597,36 +599,6 @@ export async function markAttemptUnknown(db: D1Database, operationId: string, at
     .bind(nowIso, operationId, attemptIndex)
     .run();
   await transitionManagedOperation(db, operationId, 'CREATE_UNKNOWN', now, { from: ['CREATING'], attemptIndex });
-}
-
-export async function releaseUnstartedOperationAttempt(
-  db: D1Database,
-  operationId: string,
-  attemptIndex: number,
-  now: Date,
-): Promise<boolean> {
-  const cleaned = await db
-    .prepare(
-      `UPDATE managed_operation_attempts
-          SET outcome = 'cleaned', legacy_cleanup_state = 'resolved', updated_at = ?
-        WHERE operation_id = ?
-          AND attempt_index = ?
-          AND outcome = 'unknown'
-          AND managed_credential_ref IS NULL AND cleanup_token IS NULL AND create_in_flight = 0
-          AND EXISTS (SELECT 1 FROM managed_operations WHERE operation_id = managed_operation_attempts.operation_id AND current_attempt_index = managed_operation_attempts.attempt_index AND state IN ('CREATING', 'CREATE_UNKNOWN'))
-          AND NOT EXISTS (SELECT 1 FROM managed_key_deliveries WHERE operation_id = ? AND attempt_index = ?)`,
-    )
-    .bind(now.toISOString(), operationId, attemptIndex, operationId, attemptIndex)
-    .run()
-    .catch(() => null);
-  if (Number(cleaned?.meta.changes ?? 0) !== 1) {
-    return false;
-  }
-  const released = await transitionManagedOperation(db, operationId, 'RETRY_READY', now, {
-    from: ['CREATING', 'CREATE_UNKNOWN'],
-    attemptIndex,
-  });
-  return released?.state === 'RETRY_READY';
 }
 
 export async function restoreUnstartedOperationAttempt(
@@ -779,7 +751,7 @@ export async function reconcileUnknownAttempt(
        FROM managed_operations WHERE operation_id = ? AND current_attempt_index = ?
         AND state IN ('CREATE_UNKNOWN', 'RECONCILING', 'CLEANUP_REQUIRED', 'CLEAN', 'DELIVERY_PENDING', 'FAILED')`,
   ).bind(providerName, nowIso, nowIso, operationId, attemptIndex).run();
-  const claimed = await db.batch([
+  const claimed = await runOnEntitlements(db, [
     db.prepare(
       `UPDATE managed_operation_attempts SET cleanup_token = ?, cleanup_started_at = ?, legacy_cleanup_checked_at = ?, updated_at = ?
         WHERE operation_id = ? AND attempt_index = ? AND outcome <> 'cleaned'
@@ -798,12 +770,7 @@ export async function reconcileUnknownAttempt(
                AND (delivery.status = 'acknowledged' OR (delivery.status = 'pending' AND delivery.expires_at >= ?))
           )
           AND NOT EXISTS (
-            SELECT 1 FROM openrouter_entitlements entitlement
-             WHERE entitlement.managed_credential_ref = managed_operation_attempts.managed_credential_ref
-               AND entitlement.discord_issue_delivered_at IS NOT NULL AND entitlement.discord_issue_status = 'active'
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM qq_managed_entitlements entitlement
+            SELECT 1 FROM managed_entitlements entitlement
              WHERE entitlement.managed_credential_ref = managed_operation_attempts.managed_credential_ref
                AND entitlement.status = 'active' AND entitlement.delivered_at IS NOT NULL
           )`,
@@ -859,25 +826,14 @@ export async function reconcileUnknownAttempt(
       clean = cleanup.ok && await verifyManagedChildKeyAbsent({ managementApiKey, keyHash: credentialRef, fetchImpl });
     }
     if (clean) {
-      await db.batch([
+      await runOnEntitlements(db, [
         db.prepare(
-          `DELETE FROM openrouter_entitlements WHERE managed_credential_ref = ?
-            AND status = 'pending_release'
-            AND discord_issue_status IN ('issuing', 'delivery_pending', 'cleanup_required')
-            AND discord_issue_delivered_at IS NULL
+          `DELETE FROM managed_entitlements
+            WHERE source = ? AND subject_ref = ? AND revoked = 0 AND delivered_at IS NULL AND ${IN_PROGRESS}
+            AND (managed_credential_ref = ?
+              OR (managed_credential_ref IS NULL AND (source = 'qq' OR budget_usd IS NULL)))
             AND EXISTS (SELECT 1 FROM managed_operation_attempts WHERE operation_id = ? AND attempt_index = ? AND cleanup_token = ?)`,
-        ).bind(credentialRef, operationId, attemptIndex, token),
-        db.prepare(
-          `DELETE FROM discord_identities WHERE discord_user_ref = ? AND status IN ('issuing', 'cleanup_required')
-            AND NOT EXISTS (SELECT 1 FROM openrouter_entitlements WHERE discord_user_ref = ?)
-            AND EXISTS (SELECT 1 FROM managed_operation_attempts WHERE operation_id = ? AND attempt_index = ? AND cleanup_token = ?)`,
-        ).bind(operation.subject_ref, operation.subject_ref, operationId, attemptIndex, token),
-        db.prepare(
-          `DELETE FROM qq_managed_entitlements WHERE qq_subject_ref = ?
-            AND (managed_credential_ref = ? OR (managed_credential_ref IS NULL AND status IN ('issuing', 'cleanup_required')))
-            AND status IN ('issuing', 'delivery_pending', 'cleanup_required') AND delivered_at IS NULL
-            AND EXISTS (SELECT 1 FROM managed_operation_attempts WHERE operation_id = ? AND attempt_index = ? AND cleanup_token = ?)`,
-        ).bind(operation.subject_ref, credentialRef, operationId, attemptIndex, token),
+        ).bind(operation.issue_source, operation.subject_ref, credentialRef, operationId, attemptIndex, token),
         db.prepare(
           `UPDATE managed_key_deliveries SET status = 'expired', failed_at = ?, failure_reason = 'ack_expired_child_key_cleaned'
             WHERE operation_id = ? AND attempt_index = ? AND status <> 'acknowledged'
@@ -1008,24 +964,23 @@ async function cleanLegacyManagedAttempt(
       }
       hash = found.keyHash;
     }
-    const pinned = await db.prepare(
+    const [pinned] = await runOnEntitlements(db, [db.prepare(
       `UPDATE managed_operation_attempts SET managed_credential_ref = ?, create_in_flight = 0
         WHERE id = ? AND cleanup_token = ? AND legacy_cleanup_state = 'pending'
           AND NOT EXISTS (SELECT 1 FROM managed_key_deliveries delivery
             WHERE delivery.managed_credential_ref = ?
               AND (delivery.status = 'acknowledged' OR (delivery.status = 'pending' AND delivery.expires_at >= ?)))
-          AND NOT EXISTS (SELECT 1 FROM openrouter_entitlements entitlement
-            WHERE entitlement.managed_credential_ref = ? AND (entitlement.status = 'active' OR entitlement.discord_issue_delivered_at IS NOT NULL))
-          AND NOT EXISTS (SELECT 1 FROM qq_managed_entitlements entitlement
-            WHERE entitlement.managed_credential_ref = ? AND (entitlement.status = 'active' OR entitlement.delivered_at IS NOT NULL))
+          AND NOT EXISTS (SELECT 1 FROM managed_entitlements entitlement
+            WHERE entitlement.managed_credential_ref = ?
+              AND ((entitlement.status = 'active' AND entitlement.revoked = 0) OR entitlement.delivered_at IS NOT NULL))
           AND NOT EXISTS (
             SELECT 1 FROM managed_operation_attempts other
             JOIN managed_operations operation ON operation.operation_id = other.operation_id
             WHERE other.managed_credential_ref = ? AND operation.current_attempt_index = other.attempt_index
               AND other.id <> managed_operation_attempts.id
           )`,
-    ).bind(hash, target.id, token, hash, nowIso, hash, hash, hash).run();
-    if (Number(pinned.meta.changes ?? 0) !== 1) return;
+    ).bind(hash, target.id, token, hash, nowIso, hash, hash)]);
+    if (Number(pinned?.meta.changes ?? 0) !== 1) return;
     const cleanup = await cleanupManagedChildKey({ managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY, keyHash: hash, fetchImpl });
     if (!cleanup.ok || !(await verifyManagedChildKeyAbsent({ managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY, keyHash: hash, fetchImpl }))) return;
     await db.batch([
@@ -1049,42 +1004,41 @@ async function cleanLegacyManagedAttempt(
   }
 }
 
+export const KEEP_IDENTITY_ONLY = `
+  status = CASE status WHEN 'delivery_pending' THEN 'issuing' ELSE status END, revoked = 0,
+  budget_usd = NULL, issue_ref = NULL, managed_credential_ref = NULL, reserved_at = NULL,
+  creation_started_at = NULL, issued_at = NULL, expires_at = NULL, delivered_at = NULL, quarantined_at = NULL,
+  hardware_hash = NULL, hardware_hash_salt_version = NULL, release_session_ref = NULL, release_token_hash = NULL,
+  release_token_expires_at = NULL, response_claim_id = NULL`;
+
+const RELEASABLE_DISCORD_ACCOUNT = `
+  source = 'discord' AND status IN ('issuing', 'cleanup_required')
+  AND NOT EXISTS (
+    SELECT 1 FROM managed_operations o
+      LEFT JOIN managed_operation_attempts a ON a.operation_id = o.operation_id
+     WHERE o.issue_source = 'discord' AND o.subject_ref = managed_entitlements.subject_ref
+       AND (o.state <> 'FAILED' OR a.outcome <> 'cleaned' OR a.create_in_flight = 1
+         OR a.cleanup_token IS NOT NULL OR a.legacy_cleanup_state <> 'resolved')
+  )`;
+
 export async function releaseFailedDiscordReservations(db: D1Database, now: Date): Promise<void> {
-  await db.batch([
+  await runOnEntitlements(db, [
     db.prepare(
-      `DELETE FROM openrouter_entitlements AS e
-        WHERE e.status = 'pending_release'
-          AND e.discord_issue_status IN ('issuing', 'cleanup_required')
-          AND e.managed_credential_ref IS NULL
-          AND e.discord_issue_delivered_at IS NULL
-          AND e.discord_legacy_quarantined_at IS NULL
+      `UPDATE managed_entitlements INDEXED BY idx_managed_entitlements_unfinished SET ${KEEP_IDENTITY_ONLY}
+        WHERE ${RELEASABLE_DISCORD_ACCOUNT}
+          AND budget_usd IS NOT NULL AND revoked = 0 AND managed_credential_ref IS NULL
+          AND delivered_at IS NULL AND quarantined_at IS NULL
           AND EXISTS (
             SELECT 1 FROM managed_operations o
-             WHERE o.issue_source = 'discord' AND o.subject_ref = e.discord_user_ref
-               AND o.installation_id = e.installation_id AND o.state = 'FAILED' AND o.attempt_count > 0
-               AND julianday(o.created_at) <= julianday(e.discord_issue_reserved_at)
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM managed_operations o
-              LEFT JOIN managed_operation_attempts a ON a.operation_id = o.operation_id
-             WHERE o.issue_source = 'discord' AND o.subject_ref = e.discord_user_ref
-               AND (o.state <> 'FAILED' OR a.outcome <> 'cleaned' OR a.create_in_flight = 1
-                 OR a.cleanup_token IS NOT NULL OR a.legacy_cleanup_state <> 'resolved')
+             WHERE o.issue_source = 'discord' AND o.subject_ref = managed_entitlements.subject_ref
+               AND o.installation_id = managed_entitlements.installation_id
+               AND o.state = 'FAILED' AND o.attempt_count > 0
+               AND julianday(o.created_at) <= julianday(managed_entitlements.reserved_at)
           )`,
     ),
     db.prepare(
-      `DELETE FROM discord_identities
-        WHERE status IN ('issuing', 'cleanup_required') AND updated_at < ?
-          AND NOT EXISTS (
-            SELECT 1 FROM openrouter_entitlements e WHERE e.discord_user_ref = discord_identities.discord_user_ref
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM managed_operations o
-              LEFT JOIN managed_operation_attempts a ON a.operation_id = o.operation_id
-             WHERE o.issue_source = 'discord' AND o.subject_ref = discord_identities.discord_user_ref
-               AND (o.state <> 'FAILED' OR a.outcome <> 'cleaned' OR a.create_in_flight = 1
-                 OR a.cleanup_token IS NOT NULL OR a.legacy_cleanup_state <> 'resolved')
-          )`,
+      `DELETE FROM managed_entitlements
+        WHERE ${RELEASABLE_DISCORD_ACCOUNT} AND budget_usd IS NULL AND updated_at < ?`,
     ).bind(new Date(now.getTime() - STALE_CREATING_THRESHOLD_MS).toISOString()),
   ]);
 }
@@ -1293,7 +1247,7 @@ export async function handleManagedOperationStatus(c: Context<BrokerEnv>): Promi
     const attempts = await listManagedOperationAttempts(c.env.BROKER_DB, operationId);
     return c.json(await buildManagedOperationStatusBodyWithDelivery(c.env.BROKER_DB, authenticated.operation, attempts));
   }
-  const auth = await authorizeManagedOperationRequest(c.env.BROKER_DB, { operationId, resumeToken, installationId, now: new Date() });
+  const auth = await checkManagedOperationAuthorization(c.env.BROKER_DB, authenticated.operation, new Date());
   if (!auth.ok) {
     if (auth.reason === 'expired') {
       const terminal = await getManagedOperation(c.env.BROKER_DB, operationId);
@@ -1363,19 +1317,13 @@ export async function bindOperationForIssue(
   ) {
     return { status: 'invalid', reason: 'binding_mismatch' };
   }
-  if (existing.issue_source === 'qq' && existing.installation_id === null && existing.state !== 'ACTIVE') {
-    const authenticated = await authenticateManagedOperationRequest(db, {
-      operationId: input.operationId, resumeToken: input.resumeToken, installationId: input.installationId,
-    });
-    if (!authenticated.ok) return { status: 'invalid', reason: 'unknown' };
-    return { status: 'failed', operation: await rejectUnboundQqOperation(db, authenticated.operation, input.now) };
+  if (!(await ownsManagedOperation(existing, { resumeToken: input.resumeToken, installationId: input.installationId }))) {
+    return { status: 'invalid', reason: 'unknown' };
   }
-  const auth = await authorizeManagedOperationRequest(db, {
-    operationId: input.operationId,
-    resumeToken: input.resumeToken,
-    installationId: input.installationId,
-    now: input.now,
-  });
+  if (existing.issue_source === 'qq' && existing.installation_id === null && existing.state !== 'ACTIVE') {
+    return { status: 'failed', operation: await rejectUnboundQqOperation(db, existing, input.now) };
+  }
+  const auth = await checkManagedOperationAuthorization(db, existing, input.now);
   if (!auth.ok) {
     return { status: 'invalid', reason: auth.reason === 'expired' ? 'expired' : 'unknown' };
   }
@@ -1387,11 +1335,10 @@ export async function bindOperationForIssue(
     return { status: 'done', operation };
   }
   if (operation.state === 'AUTHENTICATED') {
-    await transitionManagedOperation(db, operation.operation_id, 'ISSUE_READY', input.now, {
+    const ready = await transitionManagedOperation(db, operation.operation_id, 'ISSUE_READY', input.now, {
       from: ['AUTHENTICATED'],
     });
-    const ready = (await getManagedOperation(db, operation.operation_id)) ?? operation;
-    return { status: 'proceed', operation: ready, created: false };
+    return { status: 'proceed', operation: ready ?? operation, created: false };
   }
   if (operation.state === 'ISSUE_READY' || operation.state === 'RETRY_READY') {
     return { status: 'proceed', operation, created: false };
@@ -1415,16 +1362,7 @@ export async function markOperationActiveOnAck(
   deliveryId: string,
   now: Date,
 ): Promise<boolean> {
-  const nowIso = now.toISOString();
-  const linked = await db
-    .prepare(`SELECT operation_id FROM managed_key_deliveries WHERE delivery_id = ?`)
-    .bind(deliveryId)
-    .first<{ operation_id: string | null }>()
-    .catch(() => null);
-  if (!linked || !linked.operation_id) {
-    return true;
-  }
-  await db
+  const { results: activated } = await db
     .prepare(
       `UPDATE managed_operations
           SET state = 'ACTIVE', client_action = 'wait', failure_reason = NULL, updated_at = ?
@@ -1432,18 +1370,22 @@ export async function markOperationActiveOnAck(
           AND operation_id IS NOT NULL
           AND state IN ('DELIVERY_PENDING', 'FAILED')
           AND current_attempt_index = (SELECT attempt_index FROM managed_key_deliveries WHERE delivery_id = ?)
-          AND NOT EXISTS (SELECT 1 FROM managed_operation_attempts WHERE operation_id = managed_operations.operation_id AND attempt_index = current_attempt_index AND cleanup_token IS NOT NULL)`,
+          AND NOT EXISTS (SELECT 1 FROM managed_operation_attempts WHERE operation_id = managed_operations.operation_id AND attempt_index = current_attempt_index AND cleanup_token IS NOT NULL)
+        RETURNING operation_id`,
     )
-    .bind(nowIso, deliveryId, deliveryId)
+    .bind(now.toISOString(), deliveryId, deliveryId)
     .run();
-  const operation = await db
+  if (activated.length === 1) return true;
+  const linked = await db
     .prepare(
-      `SELECT state FROM managed_operations
-        WHERE operation_id = (SELECT operation_id FROM managed_key_deliveries WHERE delivery_id = ?)`,
+      `SELECT delivery.operation_id, operation.state
+         FROM managed_key_deliveries delivery
+         LEFT JOIN managed_operations operation ON operation.operation_id = delivery.operation_id
+        WHERE delivery.delivery_id = ?`,
     )
     .bind(deliveryId)
-    .first<{ state: string }>()
+    .first<{ operation_id: string | null; state: string | null }>()
     .catch(() => null);
-  return operation?.state === 'ACTIVE';
+  return !linked?.operation_id || linked.state === 'ACTIVE';
 }
 

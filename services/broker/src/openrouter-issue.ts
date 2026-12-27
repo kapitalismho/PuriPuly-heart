@@ -8,6 +8,8 @@ import type {
 } from './persistence';
 import type { BrokerEnv } from './contract';
 import { claimInstallationIssueFinalization, cleanupUndeliveredInstallationIssue, commitInstallationIssueResponse, hasInstallationIssueCustody, installationIssueFinalizationOwnerSql, prepareInstallationIssueCredentialCustody, prepareInstallationIssueFinalizationClaim, releaseUnpreparedInstallationIssue, type InstallationIssueFinalization } from './installation-issue-finalization';
+import { runOnEntitlements } from './managed-entitlements';
+import { getInstallationEntitlementRecord, RELEASABLE } from './managed-state';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { nonEmptyString, parseIsoDate, readJsonBody, stringValue, validatePublicInput } from './public-input';
 import {
@@ -176,11 +178,11 @@ export async function handleOpenRouterIssue(
     installationId,
     hardwareHash,
   };
-  const currentEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
+  const currentEntitlement = await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId);
 
   const subjectHook = await matchSubjectHook(c.env.BROKER_DB, requestContext);
   if (subjectHook) {
-    const hookEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
+    const hookEntitlement = await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId);
     return publicErrorResponse(c, subjectHook.status, {
       code: subjectHook.code,
       class: subjectHook.class,
@@ -389,7 +391,7 @@ export async function handleOpenRouterIssue(
     }
     activationCommitted = true;
 
-    const activeEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
+    const activeEntitlement = await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId);
     if (!activeEntitlement) {
       throw new Error('active entitlement missing after successful issue activation');
     }
@@ -418,7 +420,7 @@ export async function handleOpenRouterIssue(
     if (childKey) {
       if (activationCommitted || await hasInstallationIssueCustody(c.env.BROKER_DB, finalization, childKey.hash)) {
         await cleanupUndeliveredInstallationIssue(c.env, installationId, new Date(), finalization);
-        return internalErrorResponseWithEntitlement(c, await getEntitlement(c.env.BROKER_DB, installationId));
+        return internalErrorResponseWithEntitlement(c, await getInstallationEntitlementRecord(c.env.BROKER_DB, installationId));
       }
 
       return await handleManagedChildKeyFailure(c, {
@@ -458,42 +460,39 @@ async function activatePendingEntitlement(
 ): Promise<boolean> {
   const activation = db
     .prepare(
-      `UPDATE openrouter_entitlements
-          SET status = ?,
+      `UPDATE managed_entitlements
+          SET status = 'active',
               managed_credential_ref = ?,
               issued_at = ?,
-              expires_at = ?
-         WHERE installation_id = ?
-           AND status = ?
-           AND release_token_hash = ?
-           AND release_token_expires_at = ?
-           AND managed_credential_ref = ?
-           AND EXISTS (
-             SELECT 1 FROM installations WHERE installation_id = openrouter_entitlements.installation_id
-               AND device_public_key = ?
-           )
-           AND ${installationIssueFinalizationOwnerSql}
-           AND (
-             discord_issue_status IS NULL
-             OR discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
-           )`,
-     )
-     .bind(
-       'active',
-       input.managedCredentialRef,
+              expires_at = ?,
+              updated_at = ?
+        WHERE installation_id = ?
+          AND budget_usd IS NOT NULL
+          AND ${RELEASABLE}
+          AND release_token_hash = ?
+          AND release_token_expires_at = ?
+          AND managed_credential_ref = ?
+          AND EXISTS (
+            SELECT 1 FROM installations WHERE installation_id = managed_entitlements.installation_id
+              AND device_public_key = ?
+          )
+          AND ${installationIssueFinalizationOwnerSql}`,
+    )
+    .bind(
+      input.managedCredentialRef,
       input.issuedAt,
       input.expiresAt,
-       input.installationId,
-       'pending_release',
-       input.releaseTokenHash,
-       input.releaseTokenExpiresAt,
-       input.issueLockValue,
-       input.devicePublicKey,
-       input.installationId, input.devicePublicKey, input.finalization.claimId,
-     );
-  const [, tracked] = await db.batch([
+      new Date().toISOString(),
+      input.installationId,
+      input.releaseTokenHash,
+      input.releaseTokenExpiresAt,
+      input.issueLockValue,
+      input.devicePublicKey,
+      input.installationId, input.devicePublicKey, input.finalization.claimId,
+    );
+  const [, tracked] = await runOnEntitlements(db, [
     activation,
-    prepareInstallationIssueCredentialCustody(db, input.finalization, { ref: input.managedCredentialRef }),
+    prepareInstallationIssueCredentialCustody(db, input.finalization, input.managedCredentialRef),
   ]);
   return tracked.meta.changes === 1;
 }
@@ -521,31 +520,30 @@ async function acquireIssueSingleFlight(
   const lockValue = `${ISSUE_SINGLE_FLIGHT_LOCK_PREFIX}${input.releaseSessionRef}`;
   const lock = db
     .prepare(
-      `UPDATE openrouter_entitlements
-          SET managed_credential_ref = ?
+      `UPDATE managed_entitlements
+          SET managed_credential_ref = ?,
+              updated_at = ?
         WHERE installation_id = ?
-          AND status = 'pending_release'
+          AND budget_usd IS NOT NULL
+          AND ${RELEASABLE}
           AND release_session_ref = ?
           AND release_token_hash = ?
           AND release_token_expires_at = ?
           AND managed_credential_ref IS NULL
           AND EXISTS (
-            SELECT 1 FROM installations WHERE installation_id = openrouter_entitlements.installation_id
+            SELECT 1 FROM installations WHERE installation_id = managed_entitlements.installation_id
               AND device_public_key = ?
           )
           AND NOT EXISTS (
             SELECT 1 FROM installation_issue_finalizations
-             WHERE installation_id = openrouter_entitlements.installation_id
+             WHERE installation_id = managed_entitlements.installation_id
                AND device_public_key = ?
                AND (managed_credential_ref IS NOT NULL OR julianday(expires_at) >= julianday(?))
-          )
-          AND (
-            discord_issue_status IS NULL
-            OR discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
           )`,
     )
     .bind(
       lockValue,
+      input.nowIso,
       input.installationId,
       input.releaseSessionRef,
       input.releaseTokenHash,
@@ -555,7 +553,7 @@ async function acquireIssueSingleFlight(
       input.nowIso,
     );
 
-  const [, claimed] = await db.batch([
+  const [, claimed] = await runOnEntitlements(db, [
     lock,
     prepareInstallationIssueFinalizationClaim(db, {
       installationId: input.installationId, devicePublicKey: input.devicePublicKey, claimId: lockValue,
@@ -571,7 +569,7 @@ async function acquireIssueSingleFlight(
 
   return {
     acquired: false,
-    entitlement: await getEntitlement(db, input.installationId),
+    entitlement: await getInstallationEntitlementRecord(db, input.installationId),
   };
 }
 
@@ -583,47 +581,45 @@ async function invalidatePendingRelease(
     releaseSessionRef: string;
   },
 ): Promise<void> {
-  await db
+  const invalidation = db
     .prepare(
-      `UPDATE openrouter_entitlements
+      `UPDATE managed_entitlements
           SET managed_credential_ref = NULL,
               release_session_ref = NULL,
               release_token_hash = NULL,
               release_token_expires_at = NULL,
-              verified_hardware_hash = COALESCE(
-                verified_hardware_hash,
+              hardware_hash = COALESCE(
+                hardware_hash,
                 (
-                  SELECT hardware_hash
+                  SELECT installations.hardware_hash
                     FROM installations
-                   WHERE installations.installation_id = openrouter_entitlements.installation_id
+                   WHERE installations.installation_id = managed_entitlements.installation_id
                 )
               ),
-              verified_hardware_hash_salt_version = COALESCE(
-                verified_hardware_hash_salt_version,
+              hardware_hash_salt_version = COALESCE(
+                hardware_hash_salt_version,
                 (
-                  SELECT hardware_hash_salt_version
+                  SELECT installations.hardware_hash_salt_version
                     FROM installations
-                   WHERE installations.installation_id = openrouter_entitlements.installation_id
+                   WHERE installations.installation_id = managed_entitlements.installation_id
                 )
-              )
+              ),
+              updated_at = ?
         WHERE installation_id = ?
-          AND status = 'pending_release'
+          AND budget_usd IS NOT NULL
+          AND ${RELEASABLE}
           AND release_session_ref = ?
           AND managed_credential_ref = ?
           AND EXISTS (
-            SELECT 1 FROM installations WHERE installation_id = openrouter_entitlements.installation_id
+            SELECT 1 FROM installations WHERE installation_id = managed_entitlements.installation_id
               AND device_public_key = ?
-          )
-          AND (
-            discord_issue_status IS NULL
-            OR discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
           )`,
     )
     .bind(
-      input.installationId, input.releaseSessionRef,
+      new Date().toISOString(), input.installationId, input.releaseSessionRef,
       `${ISSUE_SINGLE_FLIGHT_LOCK_PREFIX}${input.releaseSessionRef}`, input.devicePublicKey,
-    )
-    .run();
+    );
+  await runOnEntitlements(db, [invalidation]);
 }
 
 async function runPostActivationMonitoring(
@@ -742,24 +738,6 @@ async function getInstallation(
     .first<InstallationRecord>();
 }
 
-async function getEntitlement(
-  db: D1Database,
-  installationId: string,
-): Promise<OpenRouterEntitlementRecord | null> {
-  return db
-    .prepare(
-      `SELECT installation_id, status, budget_usd, managed_credential_ref, issued_at,
-              expires_at, release_session_ref, release_token_hash, release_token_expires_at,
-              verified_hardware_hash, verified_hardware_hash_salt_version,
-              discord_user_ref, discord_issue_status, discord_issue_reserved_at,
-              discord_issue_delivered_at
-         FROM openrouter_entitlements
-         WHERE installation_id = ?`,
-    )
-    .bind(installationId)
-    .first<OpenRouterEntitlementRecord>();
-}
-
 async function issueSuccessResponse(
   c: Context<BrokerEnv>,
   entitlement: OpenRouterEntitlementRecord,
@@ -869,7 +847,7 @@ async function handleManagedChildKeyFailure(
   }
   return internalErrorResponseWithEntitlement(
     c,
-    await getEntitlement(c.env.BROKER_DB, input.installationId),
+    await getInstallationEntitlementRecord(c.env.BROKER_DB, input.installationId),
   );
 }
 
@@ -893,7 +871,7 @@ async function handleAmbiguousManagedChildKeyCreateFailure(
 
   return internalErrorResponseWithEntitlement(
     c,
-    await getEntitlement(c.env.BROKER_DB, input.installationId),
+    await getInstallationEntitlementRecord(c.env.BROKER_DB, input.installationId),
   );
 }
 

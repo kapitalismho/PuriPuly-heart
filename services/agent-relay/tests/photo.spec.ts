@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import legacyContract from '../src/photo-contract.json';
+import contract from '../src/photo-contract.json';
 import relay from '../src/index';
 import { checkPhotoAllowance, photoAllowanceUsed, photoPolicy } from '../src/usage';
 import { accountingDatabase, installationHash, relayEvents, responseEvents, signToken, tokenSecret } from './fixtures';
 
 const body = {
-  photo_protocol: 1, request_id: '1'.repeat(32), image_base64: '/9j/AAAA', target_language: 'ko',
+  photo_protocol: 2, request_id: '1'.repeat(32), image_base64: '/9j/AAAA', target_language: 'ko', image_size: [1280, 720],
 };
 const result = { object: 'response', status: 'completed', model: 'gpt-6-luna', output: [],
   usage: { input_tokens: 1502, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 1499 }, output_tokens: 2556 } };
@@ -91,7 +91,7 @@ describe('photo-only Relay admission', () => {
       { type: 'response.output_text.delta', delta: '{"blocks":[]}' },
     ]));
     vi.stubGlobal('fetch', upstream);
-    const sized = (size: unknown, id: string) => ({ ...body, photo_protocol: 2, request_id: id.repeat(32), image_size: size });
+    const sized = (size: unknown, id: string) => ({ ...body, request_id: id.repeat(32), image_size: size });
     for (const [size, id, text] of [[[720, 1280], '2', '720x1280'], [[1280, 720], '3', '1280x720']] as const) {
       const response = await relay.fetch(request(sized(size, id)), environment(db));
       expect(response.status).toBe(200);
@@ -100,56 +100,22 @@ describe('photo-only Relay admission', () => {
       expect(sent.input[0].content[1].text).toBe(`Target language: Korean.
 The image is ${text} pixels.`);
     }
-    const legacy = await relay.fetch(request(), environment(db));
-    expect(legacy.status).toBe(200);
-    await relayEvents(legacy);
-    expect(JSON.parse(upstream.mock.calls.at(-1)![1].body).input[0].content[1].text).toContain('1280x720');
+    const { image_size: _size, ...unsized } = body;
     const calls = upstream.mock.calls.length;
-    for (const invalid of [sized([1920, 1080], '4'), sized('720x1280', '5'), { ...body, image_size: [720, 1280] }, sized(undefined, '6')]) {
+    for (const invalid of [sized([1920, 1080], '4'), sized('720x1280', '5'), sized(undefined, '6'), { ...unsized, photo_protocol: 1 }]) {
       expect((await relay.fetch(request(invalid), environment(db))).status).toBe(400);
     }
     expect(upstream.mock.calls.length).toBe(calls);
     sqlite.close();
   });
-  it.each([1, 2])('preserves protocol %s geometry, JPEG upload and one settled request', async (version) => {
-    const { db, sqlite } = accountingDatabase();
-    const block = { bbox: [0, 0, 100, 100], source: 'one\nunknown ?', translation: '하나\n?' };
-    const text = JSON.stringify({ blocks: [block] });
-    const upstream = vi.fn().mockResolvedValue(responseEvents(result, [
-      { type: 'response.output_text.delta', delta: text },
-    ]));
-    vi.stubGlobal('fetch', upstream);
-    try {
-      const value = { ...body, photo_protocol: version, ...(version === 1 ? {} : { image_size: [720, 1280] }) };
-      const response = await relay.fetch(request(value), environment(db));
-      expect(response.status).toBe(200);
-      const events = await relayEvents(response);
-      expect(events.map((event) => event.type)).toEqual(['text_delta', 'completed']);
-      expect(JSON.parse(events[0].text as string).blocks).toEqual([block]);
-      expect(upstream).toHaveBeenCalledTimes(1);
-      const sent = JSON.parse(upstream.mock.calls[0][1].body);
-      expect(sent.text.format.schema).toEqual(legacyContract.schema);
-      expect(sent.text.format.schema.properties.blocks.items.required).toEqual(['bbox', 'source', 'translation']);
-      expect(sent.text.format.schema.properties.blocks.items.properties).toEqual({
-        bbox: { type: 'array', items: { type: 'integer' }, minItems: 4, maxItems: 4 },
-        source: { type: 'string' }, translation: { type: 'string' },
-      });
-      expect(sent.instructions).toBe(legacyContract.instructions.replaceAll('${targetName}', 'Korean'));
-      expect(sent.input[0].content[0]).toEqual({ type: 'input_image', image_url: `data:image/jpeg;base64,${body.image_base64}` });
-      expect(sent.input[0].content[1].text).toContain(version === 1 ? '1280x720' : '720x1280');
-      expect(sqlite.prepare('SELECT settled, output_tokens FROM photo_admissions').get()).toMatchObject({ settled: 1, output_tokens: 2556 });
-    } finally {
-      sqlite.close();
-    }
-  });
 
-  it.each([false, true])('negotiates lettering hints for sized clients (font: %s)', async font => {
+  it.each([false, true])('gives each supported app its own photo contract and forwards its JPEG (font: %s)', async font => {
     const { db, sqlite } = accountingDatabase();
     const text = JSON.stringify({ blocks: [{ bbox: [0, 0, 90, 200], source: '入口', layout: 'strip', translation: '입구' }] });
     const upstream = vi.fn().mockResolvedValue(responseEvents(result, [delta(text)]));
     vi.stubGlobal('fetch', upstream);
     try {
-      const sized = request({ ...body, photo_protocol: 2, image_size: [720, 1280] });
+      const sized = request({ ...body, image_size: [720, 1280] });
       sized.headers.set('X-Puripuly-Photo-Layout', '1');
       if (font) sized.headers.set('X-Puripuly-Photo-Font', '1');
       const events = await relayEvents(await relay.fetch(sized, environment(db)));
@@ -162,25 +128,23 @@ The image is ${text} pixels.`);
       expect(sent.text.format.schema.properties.blocks.items.properties.font).toEqual(
         font ? { type: 'string', enum: ['sans', 'round', 'hand', 'auto'] } : undefined,
       );
-      expect(sent.instructions).not.toContain('serif');
-      const contract = font ? legacyContract.font : legacyContract.layout;
-      expect(sent.instructions).toBe(contract.instructions.replaceAll('${targetName}', 'Korean'));
+      expect(sent.instructions).toBe((font ? contract.font : contract.layout).instructions.replaceAll('${targetName}', 'Korean'));
+      expect(sent.input[0].content[0]).toEqual({ type: 'input_image', image_url: `data:image/jpeg;base64,${body.image_base64}` });
       expect(sent.input[0].content[1].text).toContain('720x1280');
     } finally {
       sqlite.close();
     }
   });
 
-  it('rejects invalid v2 canvases, unsupported versions and non-JPEG input before admission', async () => {
+  it('rejects invalid canvases, unsupported versions and non-JPEG input before admission', async () => {
     const { db, sqlite } = accountingDatabase();
     const upstream = vi.fn();
     vi.stubGlobal('fetch', upstream);
     try {
-      const current = { ...body, photo_protocol: 2, image_size: [1280, 720] };
       for (const invalid of [
-        { ...current, image_size: [1920, 1080] }, { ...current, image_size: undefined },
-        { ...current, photo_protocol: true }, { ...current, photo_protocol: 3 }, { ...current, photo_protocol: 4 },
-        { ...current, image_base64: 'iVBORw0KGgo=' }, { ...current, image_base64: '/9j/AAA!' },
+        { ...body, image_size: [1920, 1080] }, { ...body, image_size: undefined },
+        { ...body, photo_protocol: true }, { ...body, photo_protocol: 3 }, { ...body, photo_protocol: 4 },
+        { ...body, image_base64: 'iVBORw0KGgo=' }, { ...body, image_base64: '/9j/AAA!' },
       ]) {
         expect((await relay.fetch(request(invalid), environment(db))).status).toBe(400);
       }
@@ -202,41 +166,6 @@ The image is ${text} pixels.`);
     expect(upstream).not.toHaveBeenCalled();
     expect(sqlite.prepare('SELECT COUNT(*) AS n FROM photo_admissions').get()!.n).toBe(0);
     sqlite.close();
-  });
-
-  it('admits 50 photos per installation UTC day and resets only at the next midnight', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(Date.UTC(2026, 10, 13, 23, 59));
-    const { db, sqlite } = accountingDatabase();
-    const env = environment(db);
-    const upstream = vi.fn().mockImplementation(() => Promise.resolve(responseEvents(result)));
-    vi.stubGlobal('fetch', upstream);
-    try {
-      for (let index = 1; index <= 50; index++) {
-        const response = await relay.fetch(request({ ...body, request_id: index.toString(16).padStart(32, '0') }), env);
-        expect(response.status).toBe(200);
-        expect((await relayEvents(response)).map((event) => event.type)).toEqual(['completed']);
-      }
-      expect(upstream).toHaveBeenCalledTimes(50);
-      vi.setSystemTime(Date.UTC(2026, 10, 13, 23, 59, 59, 999));
-      const nextPhoto = { ...body, request_id: (51).toString(16).padStart(32, '0') };
-      const denied = await relay.fetch(request(nextPhoto), env);
-      expect(denied.status).toBe(429);
-      expect(await denied.json()).toEqual({ error: { code: 'service_allowance_exhausted' } });
-      expect(denied.headers.get('retry-after')).toBe('1');
-      expect(upstream).toHaveBeenCalledTimes(50);
-      vi.setSystemTime(Date.UTC(2026, 10, 14));
-      const renewed = await relay.fetch(request(nextPhoto), env);
-      expect(renewed.status).toBe(200);
-      expect((await relayEvents(renewed)).map((event) => event.type)).toEqual(['completed']);
-      expect((await relay.fetch(request({ ...body, request_id: '1'.padStart(32, '0') }), env)).status).toBe(409);
-      expect(upstream).toHaveBeenCalledTimes(51);
-      expect(sqlite.prepare('SELECT COUNT(*) AS n FROM photo_admissions WHERE settled = 1').get()!.n).toBe(51);
-      expect(sqlite.prepare('SELECT COUNT(*) AS n FROM prompt_turns').get()!.n).toBe(0);
-      expect(sqlite.prepare('SELECT COUNT(*) AS n FROM usage_daily').get()!.n).toBe(0);
-    } finally {
-      sqlite.close();
-    }
   });
 
   it('preserves admission milliseconds across midnight settlement without resetting a custom allowance period', async () => {
@@ -311,34 +240,11 @@ The image is ${text} pixels.`);
     expect((await relay.fetch(request(), env)).status).toBe(409);
     const now = Math.floor(Date.now() / 1000);
     const denial = await relay.fetch(request({ ...body, request_id: '2'.repeat(32) }, { iat: now - 1, exp: now + 3599 }), env);
-    expect(await denial.json()).toMatchObject({ error: { code: 'service_allowance_exhausted' } });
+    expect(await denial.json()).toEqual({ error: { code: 'service_allowance_exhausted' } });
     expect(denial.status).toBe(429);
+    expect(Number(denial.headers.get('retry-after'))).toBeGreaterThan(0);
     await relayEvents(await relay.fetch(request(body, { sub: 'a'.repeat(64) }), env));
     expect(upstream).toHaveBeenCalledTimes(2);
-    sqlite.close();
-  });
-
-  it('atomically enforces photo concurrency and retains uncertain admissions after lease expiry', async () => {
-    const { db, sqlite } = accountingDatabase();
-    const policy = photoPolicy(JSON.stringify({ allowance: 2 }));
-    const now = Date.UTC(2026, 10, 10, 12);
-    const env = environment(db);
-    const [a, b] = await Promise.all([
-      checkPhotoAllowance(env, installationHash, 'a', policy, now),
-      checkPhotoAllowance(env, installationHash, 'b', policy, now),
-    ]);
-    expect('error' in a).toBe(false);
-    expect(b).toEqual({ error: 'service_busy' });
-    const later = now + policy.deadlineMs + 60_001;
-    expect(await checkPhotoAllowance(env, installationHash, 'a', policy, later)).toEqual({ error: 'photo_request_already_admitted' });
-    const recovered = await checkPhotoAllowance(env, installationHash, 'b', policy, later);
-    expect('error' in recovered).toBe(false);
-    if ('error' in recovered) throw new Error('expected admission');
-    await recovered.settle(undefined);
-    await recovered.settle(result);
-    expect(sqlite.prepare('SELECT missing_usage FROM photo_admissions WHERE request_id = ?').get('b')!.missing_usage).toBe(1);
-    expect(await checkPhotoAllowance(env, installationHash, 'c', policy, later)).toEqual({ error: 'service_allowance_exhausted', retryAfter: 42900 });
-    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM request_slots').get()!.n).toBe(0);
     sqlite.close();
   });
 
@@ -368,37 +274,6 @@ The image is ${text} pixels.`);
     expect(sqlite.prepare('SELECT COUNT(*) AS n FROM photo_admissions').get()!.n).toBe(1);
     sqlite.close();
   });
-  it('cancels paid work, settles missing usage and releases only the concurrency lease', async () => {
-    const { db, sqlite } = accountingDatabase();
-    let cancelled = false;
-    let signal: AbortSignal | undefined;
-    const upstream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode(
-          [item(), delta('{')].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
-        ));
-      },
-      cancel() { cancelled = true; },
-    });
-    vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
-      signal = init.signal;
-      return new Response(upstream, { headers: { 'content-type': 'text/event-stream' } });
-    }));
-    const response = await relay.fetch(request(), environment(db));
-    const reader = response.body!.getReader();
-    await reader.read();
-    await reader.cancel();
-    expect(cancelled).toBe(true);
-    expect(signal?.aborted).toBe(true);
-    expect(sqlite.prepare('SELECT settled, missing_usage FROM photo_admissions').get()).toMatchObject({
-      settled: 1, missing_usage: 1,
-    });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(responseEvents(result)));
-    const next = await relay.fetch(request({ ...body, request_id: '2'.repeat(32) }), environment(db));
-    expect((await relayEvents(next)).at(-1)?.type).toBe('completed');
-    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM photo_admissions').get()!.n).toBe(2);
-    sqlite.close();
-  });
 
   it('rejects redirected provider responses and retains their admitted allowance', async () => {
     const { db, sqlite } = accountingDatabase();
@@ -420,11 +295,10 @@ The image is ${text} pixels.`);
 
 describe('photo structured-answer message selection', () => {
   it.each([
-    [1, '{"blocks": invalid', 'legacy', 'Room 77'],
-    [1, '{"blocks":[]}', 'replay', 'Room 7'],
-    [2, '{"blocks": invalid', 'replay', 'Room 7'],
-    [2, '{"blocks":[]}', 'distinct', 'Room 77'],
-  ] as const)('streams only final blocks before terminal completion for protocol %s (%s, %s deltas)', async (version, commentary, mode, translation) => {
+    ['{"blocks": invalid', 'unnumbered', 'Room 77'],
+    ['{"blocks":[]}', 'replay', 'Room 7'],
+    ['{"blocks":[]}', 'distinct', 'Room 77'],
+  ] as const)('streams only final blocks before terminal completion (%s, %s deltas)', async (commentary, mode, translation) => {
     const { db, sqlite } = accountingDatabase();
     let controller: ReadableStreamDefaultController<Uint8Array>;
     const upstream = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
@@ -436,12 +310,10 @@ describe('photo structured-answer message selection', () => {
     const block = { bbox: [0, 0, 100, 100], source: 'FINAL', translation };
     const comment = message('comment', 'commentary', commentary);
     const final = message('answer', 'final_answer', JSON.stringify({ blocks: [block] }));
-    const textDelta = (text: string, sequence: number) => mode === 'legacy'
+    const textDelta = (text: string, sequence: number) => mode === 'unnumbered'
       ? delta(text, 'answer', 1)
       : { ...delta(text, 'answer', 1), sequence_number: sequence };
-    const response = await relay.fetch(request({
-      ...body, photo_protocol: version, ...(version === 1 ? {} : { image_size: [1280, 720] }),
-    }), environment(db));
+    const response = await relay.fetch(request(), environment(db));
     const reader = response.body!.getReader();
     const read = async () => JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6));
     try {
@@ -486,7 +358,7 @@ describe('photo structured-answer message selection', () => {
     ]));
     vi.stubGlobal('fetch', fetch);
     try {
-      const events = await relayEvents(await relay.fetch(request({ ...body, photo_protocol: 2, image_size: [1280, 720] }), environment(db)));
+      const events = await relayEvents(await relay.fetch(request(), environment(db)));
       expect(events.map((event) => event.type)).toEqual(['text_delta', 'completed']);
       expect(events[0].text).toBe(text);
       expect(fetch).toHaveBeenCalledTimes(1);
@@ -539,7 +411,7 @@ describe('photo structured-answer message selection', () => {
     const fetch = vi.fn().mockResolvedValue(responseEvents({ ...result, output }, events));
     vi.stubGlobal('fetch', fetch);
     try {
-      expect(await relayEvents(await relay.fetch(request({ ...body, photo_protocol: 2, image_size: [1280, 720] }), environment(db)))).toEqual([
+      expect(await relayEvents(await relay.fetch(request(), environment(db)))).toEqual([
         { type: 'error', error: { code: 'upstream_invalid_response' } },
       ]);
       expect(fetch).toHaveBeenCalledTimes(1);

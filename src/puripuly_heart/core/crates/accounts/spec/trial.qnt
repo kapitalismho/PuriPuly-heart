@@ -141,9 +141,10 @@ module trial {
     else {
       val refused = w.asked == "refused"
       val seen = { ...w, failures: 0, asked: if (Set("refused", "failed").contains(w.asked)) "lost" else w.asked }
-      if (held == "failed") seen.drop(if (refused) "request" else "expired")
+      if (held == "stopped") seen.drop(if (refused) "request" else "stopped")
+      else if (held == "failed" or held == "late") seen.drop(if (refused) "request" else "expired")
       else if (held == "creating") seen.askAgain()
-      else if (held == "ready") { ...seen, doing: "resuming", toAck: false }
+      else if (held == "ready" or held == "fresh") { ...seen, doing: "resuming", toAck: false }
       else if (held == "active") {
         if (w.key == offered and w.binding == offered) { ...seen, got: offered }.settle() else seen.ended("unbound")
       }
@@ -197,7 +198,9 @@ module trial {
     }
   }
 
-  pure def hasKey(broker: Broker): bool = Set("creating", "offered", "expired", "active").contains(broker.held)
+  pure def isOpen(broker: Broker): bool = Set("creating", "offered", "expired", "active").contains(broker.held)
+
+  pure def hasKey(broker: Broker): bool = broker.isOpen() or broker.held == "late"
 
   pure def mayOffer(broker: Broker): bool = not(broker.oldKeys.contains(broker.whose))
 
@@ -213,7 +216,7 @@ module trial {
     sent' = if (after.doing == "issuing" and c.doing != "issuing") sent + 1 else if (c.doing == "off") 0 else sent,
     givenUp' = or {
       givenUp,
-      and { Set("asking", "resuming").contains(c.doing), after.doing == "writing", after.write == "drop", b.hasKey() },
+      and { Set("asking", "resuming").contains(c.doing), after.doing == "writing", after.write == "drop", broker.isOpen() },
     },
     ops' = ops, confirmed' = confirmed, died' = died, wentWrong' = wentWrong, forgot' = forgot,
   }
@@ -308,6 +311,16 @@ module trial {
     }
   }
 
+  action issueIsTaken = {
+    nondet how = Set("lost", "failed").oneOf()
+    nondet held = Set("creating", "fresh").oneOf()
+    all {
+      c.doing == "issuing", b.held == "unknown", held == "creating" implies b.mayOffer(),
+      becomes(c.issued(how), { ...b, held: held }),
+      made' = made,
+    }
+  }
+
   action issueIsRefused = {
     nondet known = Set(true, false).oneOf()
     all {
@@ -356,7 +369,7 @@ module trial {
   }
 
   action brokerFinishes = {
-    nondet how = Set("offered", "ready", "failed").oneOf()
+    nondet how = Set("offered", "ready", "failed", "stopped").oneOf()
     all {
       b.held == "creating", made < 9, how == "offered" implies b.mayOffer(),
       becomes(c, if (how == "offered") b.offers(made + 1) else { ...b, held: how }),
@@ -365,8 +378,18 @@ module trial {
   }
 
   action offerExpires = all {
-    b.held == "offered",
-    becomes(c, { ...b, held: "expired" }), made' = made,
+    b.held == "offered" or b.held == "late",
+    becomes(c, { ...b, held: if (b.held == "late") "failed" else "expired" }), made' = made,
+  }
+
+  action brokerBegins = all {
+    b.held == "expired" or (c.doing == "resuming" and Set("fresh", "ready").contains(b.held)),
+    becomes(c, { ...b, held: "creating" }), made' = made,
+  }
+
+  action hourPasses = all {
+    Set("fresh", "ready", "offered", "expired").contains(b.held),
+    becomes(c, { ...b, held: if (b.held == "offered") "late" else "failed" }), made' = made,
   }
 
   action statusIsTold = all {
@@ -391,25 +414,32 @@ module trial {
   action resumeIssues = {
     nondet answered = Set(true, false).oneOf()
     all {
-      c.doing == "resuming", b.held == "ready" or b.held == "expired", b.mayOffer(), made < 9,
+      c.doing == "resuming", b.mayOffer(), made < 9,
+      b.held == "ready" or b.held == "expired" or (b.held == "fresh" and c.source == "qq"),
       becomes(if (answered) c.store(made + 1) else c.askAgain(), b.offers(made + 1)),
       made' = made + 1,
     }
   }
 
+  action resumeIsRefused = all {
+    c.doing == "resuming", Set("fresh", "ready", "expired").contains(b.held),
+    becomes(if (c.toAck) c.askAgain() else c.drop("resume"), { ...b, held: "ready" }), made' = made,
+  }
+
   action resumeWaits = all {
     c.doing == "resuming",
     becomes(
-      if (b.held == "failed") c.drop("expired")
-      else if (c.toAck or b.held != "ready") c.askAgain()
-      else if (c.mayReissue()) { ...c, reissued: true, doing: "issuing" }
+      if (b.held == "stopped") c.drop("stopped")
+      else if (b.held == "failed" or b.held == "late") c.drop("expired")
+      else if (c.toAck or not(Set("ready", "fresh").contains(b.held))) c.askAgain()
+      else if (b.held == "ready" and c.mayReissue()) { ...c, reissued: true, doing: "issuing" }
       else c.drop("stalled"), b),
     made' = made,
   }
 
   action acknowledgementArrives = {
     nondet answered = Set(true, false).oneOf()
-    val good = b.offered == c.got and (b.held == "offered" or b.held == "active")
+    val good = b.offered == c.got and Set("offered", "late", "active").contains(b.held)
     val after =
       if (not(answered)) c.ended("acknowledge later")
       else if (good) c.settle()
@@ -448,14 +478,15 @@ module trial {
   action step = any {
     userSwitches, userSignsIn, userSignsIn, appPrepares, resultIsSeen, personConfirms, personConfirms, personConfirms, personGivesUp, userCancels,
     writeSucceeds, writeSucceeds, writeSucceeds, writeSucceeds, writeSucceeds, writeSucceeds, writeFails,
-    keyIsIssued, issueIsSlow, issueIsRefused, issueIsNotSent, lateRequestArrives, brokerFinishes, offerExpires,
+    keyIsIssued, issueIsSlow, issueIsTaken, issueIsRefused, issueIsNotSent, lateRequestArrives, brokerFinishes, offerExpires,
+    brokerBegins, hourPasses, resumeIsRefused,
     oldRequestArrives, oldKeyLapses, statusIsTold, statusIsTold, statusIsTold, statusIsLost, pauseEnds, pauseEnds, resumeIssues, resumeIssues, resumeWaits,
     acknowledgementArrives, acknowledgementArrives, acknowledgementIsLost, processDies,
   }
 
   action secondIssueStep = any {
     userSignsIn, personConfirms, writeSucceeds, keyIsIssued, issueIsSlow, issueIsSlow, issueIsRefused, lateRequestArrives,
-    brokerFinishes, offerExpires, statusIsTold, pauseEnds, resumeIssues, resumeWaits, acknowledgementArrives, resultIsSeen,
+    brokerFinishes, offerExpires, brokerBegins, statusIsTold, pauseEnds, resumeIssues, resumeWaits, acknowledgementArrives, resultIsSeen,
   }
 
   val usedIsAcknowledged = c.usable() implies confirmed.contains(c.key)

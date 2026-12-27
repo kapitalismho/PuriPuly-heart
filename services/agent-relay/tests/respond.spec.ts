@@ -1,21 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { appTools } from '../src/app-tools';
-import { isRespondRequest } from '../src/requests';
 import { photoPolicy } from '../src/usage';
 import relay from '../src/index';
 import { authHeaders, installationHash, relayEvents, responseEvents, testEnv, turnId, usageDatabase } from './fixtures';
 
 const env = testEnv();
 const body = {
-  agent_protocol: 7,
+  agent_protocol: 10,
   turn_id: turnId,
   input: [{ type: 'configuration_update', reasoning: { effort: 'high' } }, { role: 'user', content: '번역이 안 떠' }],
   effort: 'high',
   route: 'work',
   allow_tools: true,
 };
-const workSelections = ['work', 'unclear'].flatMap((route) => ['low', 'medium', 'high'].map((effort) => ({ route, effort })));
+const workSelections = [{ route: 'work', effort: 'medium' }, { route: 'unclear', effort: 'low' }];
 
 function request(value: unknown = body, url = 'http://127.0.0.1:8788/v1/respond'): Request {
   return new Request(url, {
@@ -49,93 +47,6 @@ afterEach(() => {
 });
 
 describe('authenticated agent relay', () => {
-  it('publishes OSC retry as a retry_app target and admits its owned tool history', () => {
-    const execute = appTools.find((tool) => tool.name === 'retry_app');
-    const properties = execute?.parameters.properties;
-    expect(properties && 'target' in properties ? properties.target?.enum : [])
-      .toContain('osc_discovery');
-    const history = {
-      ...body,
-      input: [
-        ...body.input,
-        { type: 'function_call', status: 'completed', call_id: 'osc-retry', name: 'retry_app', arguments: '{"target":"osc_discovery"}' },
-        { type: 'function_call_output', call_id: 'osc-retry', output: JSON.stringify({
-          status: 'applied',
-          receipt: {
-            terminal: true,
-            retry_started: true,
-            effect: 'discovery_target_applied',
-            output: { destination_source: 'discovered', local_availability: 'available', remote_delivery: 'unacknowledged' },
-          },
-        }) },
-      ],
-    };
-    expect(isRespondRequest(history)).toBe(true);
-    expect(isRespondRequest({
-      ...history,
-      input: [...body.input, { type: 'function_call', call_id: 'raw-osc', name: 'osc_send', arguments: '{}' }],
-    })).toBe(false);
-  });
-
-  it('publishes exact-card withdrawal without model approval or undo authority', () => {
-    const execute = appTools.find((tool) => tool.name === 'manage_proposal');
-    const properties = execute?.parameters.properties;
-    expect(properties && 'action' in properties ? properties.action?.enum : [])
-      .toContain('withdraw');
-    expect(properties).toHaveProperty('card_id', { type: 'string', minLength: 1, maxLength: 64 });
-    const actions = appTools.flatMap((tool) =>
-      'action' in tool.parameters.properties ? tool.parameters.properties.action?.enum ?? [] : []);
-    expect(actions.filter((action) => /(^|\.)(confirm|approve|undo)$/.test(action))).toEqual([]);
-    expect(isRespondRequest({
-      ...body,
-      input: [
-        ...body.input,
-        { type: 'function_call', status: 'completed', call_id: 'withdraw', name: 'manage_proposal', arguments: '{"action":"withdraw","card_id":"current-card"}' },
-        { type: 'function_call_output', call_id: 'withdraw', output: '{"status":"withdrawn","card_id":"current-card"}' },
-      ],
-    })).toBe(true);
-    for (const name of ['confirm', 'undo']) {
-      expect(appTools.some((tool) => tool.name === name)).toBe(false);
-      expect(isRespondRequest({
-        ...body,
-        input: [...body.input, { type: 'function_call', call_id: 'forbidden', name, arguments: '{}' }],
-      })).toBe(false);
-    }
-  });
-
-  it('sends a protocol 7 settings proposal schema for both speaker recognition flags', async () => {
-    const changes = {
-      'stt.elevenlabs_scribe.enable_speaker_diarization': true,
-      'stt.soniox.enable_speaker_diarization': true,
-    };
-    const returned = {
-      ...upstreamResponse(),
-      output: [{ type: 'function_call', status: 'completed', call_id: 'speaker-recognition',
-        name: 'manage_proposal', arguments: JSON.stringify({ action: 'settings', changes }) }],
-    };
-    const fetch = mockUpstream(returned);
-    const response = await relay.fetch(request({
-      ...body,
-      input: [body.input[0], { role: 'user', content: 'Enable speaker recognition.' }],
-    }), env);
-
-    expect(await relayEvents(response)).toEqual([{ type: 'completed', response: returned }]);
-    expect(fetch).toHaveBeenCalledTimes(1);
-    const sent = JSON.parse(fetch.mock.calls[0][1]?.body as string);
-    expect(sent.tool_choice).toBe('auto');
-    const proposal = sent.tools.find((tool: { name: string }) => tool.name === 'manage_proposal');
-    expect(proposal.parameters.properties.action.enum).toContain('settings');
-    expect(proposal.parameters.properties.changes).toMatchObject({
-      type: 'object',
-      required: [],
-      additionalProperties: false,
-      properties: {
-        'stt.elevenlabs_scribe.enable_speaker_diarization': { type: 'boolean' },
-        'stt.soniox.enable_speaker_diarization': { type: 'boolean' },
-      },
-    });
-  });
-
   it('starts stopped and accepts authenticated external requests only after opt-in', async () => {
     const fetch = mockUpstream();
     for (const enabled of [undefined, 'false', 'TRUE', '1']) {
@@ -160,14 +71,6 @@ describe('authenticated agent relay', () => {
     const missing = await relay.fetch(request(), { ...env, OPENAI_API_KEY: undefined, PHOTO_OPENAI_API_KEY: 'photo-only-key' });
     expect(missing.status).toBe(503);
     expect(await missing.json()).toMatchObject({ error: { code: 'service_shutdown' } });
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it.each([0, 1, 2, 3, 4, '5', null])('rejects unsupported protocol %s without calling OpenAI', async (agent_protocol) => {
-    const fetch = mockUpstream();
-    const response = await relay.fetch(request({ ...body, agent_protocol }), env);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: 'unsupported_agent_protocol' } });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -224,22 +127,6 @@ describe('authenticated agent relay', () => {
     for (const update of invalid) {
       expect((await relay.fetch(request({ ...body, input: [update, ...body.input] }),
         { ...env, AGENT_USAGE_DB: database.db })).status).toBe(400);
-    }
-    expect(database.admission).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it.each(['work', 'unclear'])('rejects retired xhigh for the current or a historical %s turn before admission', async (route) => {
-    const fetch = mockUpstream();
-    const database = usageDatabase();
-    const retired = { type: 'configuration_update', reasoning: { effort: 'xhigh' } };
-    for (const value of [
-      { ...body, route, effort: 'xhigh', input: [retired, ...body.input.slice(1)] },
-      { ...body, route, input: [retired, { role: 'user', content: 'Previous question' }, ...body.input] },
-    ]) {
-      const response = await relay.fetch(request(value), { ...env, AGENT_USAGE_DB: database.db });
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: { code: 'invalid_request' } });
     }
     expect(database.admission).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();

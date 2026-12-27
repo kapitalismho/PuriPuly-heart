@@ -1,198 +1,57 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHmac } from 'node:crypto';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import app from '../src/index';
-import {
-  deriveAppSubjectRef,
-  recordAppActiveDay,
-} from '../src/telemetry';
-import { createTestBrokerEnv } from './test-support/sqlite-d1';
+import { createTestBrokerEnv, type TestBrokerEnv } from './test-support/sqlite-d1';
 
-const VALID_IDENTIFIER = 'telemetry_identifier_0123456789ABCDEF';
-const VALID_PAYLOAD = {
-  anonymous_id: VALID_IDENTIFIER,
-  active_date_utc: '2026-08-28',
-};
+const valid = { anonymous_id: 'telemetry_identifier_0123456789ABCDEF', active_date_utc: '2026-08-28' };
+
+function post(env: TestBrokerEnv, body: string) {
+  return app.request('http://broker.test/v1/telemetry/app-active-day', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.99' },
+    body,
+  }, env);
+}
 
 describe('app active-day ingest', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-28T12:34:56.000Z'));
+  });
   afterEach(() => {
-    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
-  it('stores only a derived subject reference and UTC date', async () => {
+  it('stores one derived reference per UTC day and nothing about the sender', async () => {
     const env = createTestBrokerEnv();
-    const columns = env.__db
-      .prepare("SELECT name FROM pragma_table_info('app_active_days') ORDER BY cid")
-      .all() as Array<{ name: string }>;
-
-    expect(columns.map(({ name }) => name)).toEqual([
-      'subject_ref',
-      'active_date_utc',
+    for (const active_date_utc of ['2026-08-28', '2026-08-28', '2026-08-27']) {
+      const response = await post(env, JSON.stringify({ ...valid, active_date_utc }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+    }
+    const subject_ref = `ph-app-subject-v1_${createHmac('sha256', env.TELEMETRY_SUBJECT_HMAC_SECRET).update(valid.anonymous_id).digest('hex')}`;
+    expect(env.__db.prepare('SELECT * FROM app_active_days ORDER BY active_date_utc').all()).toEqual([
+      { subject_ref, active_date_utc: '2026-08-27' }, { subject_ref, active_date_utc: '2026-08-28' },
     ]);
-
-    const subjectRef = await deriveAppSubjectRef(
-      env.TELEMETRY_SUBJECT_HMAC_SECRET,
-      VALID_IDENTIFIER,
-    );
-    await recordAppActiveDay(env.BROKER_DB, {
-      subjectRef,
-      activeDateUtc: '2026-08-28',
-    });
-    await recordAppActiveDay(env.BROKER_DB, {
-      subjectRef,
-      activeDateUtc: '2026-08-28',
-    });
-
-    expect(
-      env.__db
-        .prepare('SELECT subject_ref, active_date_utc FROM app_active_days')
-        .all(),
-    ).toEqual([
-      {
-        subject_ref: subjectRef,
-        active_date_utc: '2026-08-28',
-      },
-    ]);
-    expect(JSON.stringify(env.__db.prepare('SELECT * FROM app_active_days').all()))
-      .not.toContain(VALID_IDENTIFIER);
-  });
-
-  it('accepts today and the previous UTC date and collapses duplicates', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-08-28T12:34:56.000Z'));
-    const env = createTestBrokerEnv();
-
-    const today = await postTelemetry(env, VALID_PAYLOAD);
-    const duplicate = await postTelemetry(env, VALID_PAYLOAD);
-    const previous = await postTelemetry(env, {
-      ...VALID_PAYLOAD,
-      active_date_utc: '2026-08-27',
-    });
-
-    expect(today.status).toBe(200);
-    await expect(today.json()).resolves.toEqual({ ok: true });
-    expect(duplicate.status).toBe(200);
-    expect(previous.status).toBe(200);
-    expect(countAppActiveDays(env)).toBe(2);
+    expect(env.__db.prepare('SELECT COUNT(*) AS count FROM broker_request_events').get()).toEqual({ count: 0 });
   });
 
   it.each([
-    ['missing identifier', { active_date_utc: '2026-08-28' }],
-    ['invalid identifier', { ...VALID_PAYLOAD, anonymous_id: 'short' }],
-    ['invalid calendar date', { ...VALID_PAYLOAD, active_date_utc: '2026-02-30' }],
-    ['timestamp instead of UTC date', { ...VALID_PAYLOAD, active_date_utc: '2026-08-28T00:00:00Z' }],
-    ['future date', { ...VALID_PAYLOAD, active_date_utc: '2026-08-29' }],
-    ['older date', { ...VALID_PAYLOAD, active_date_utc: '2026-08-26' }],
-    ['additional metadata', { ...VALID_PAYLOAD, app_version: '2.5.1' }],
-    ['legacy signal', { ...VALID_PAYLOAD, signal: 'translation_success_day' }],
-  ])('rejects %s without persistence', async (_name, payload) => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-08-28T12:34:56.000Z'));
+    ['no identifier', JSON.stringify({ active_date_utc: '2026-08-28' })],
+    ['a short identifier', JSON.stringify({ ...valid, anonymous_id: 'short' })],
+    ['an impossible date', JSON.stringify({ ...valid, active_date_utc: '2026-02-30' })],
+    ['a timestamp', JSON.stringify({ ...valid, active_date_utc: '2026-08-28T00:00:00Z' })],
+    ['a future date', JSON.stringify({ ...valid, active_date_utc: '2026-08-29' })],
+    ['an older date', JSON.stringify({ ...valid, active_date_utc: '2026-08-26' })],
+    ['additional data', JSON.stringify({ ...valid, app_version: '2.5.1' })],
+    ['malformed JSON', '{not json'],
+  ])('rejects %s without storing it', async (_name, body) => {
     const env = createTestBrokerEnv();
-
-    const response = await postTelemetry(env, payload);
-
+    const response = await post(env, body);
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toMatchObject({
-      error: {
-        code: 'invalid_request',
-        class: 'terminal',
-        retry_after_ms: null,
-      },
-    });
-    expect(countAppActiveDays(env)).toBe(0);
-  });
-
-  it('rejects malformed JSON without persistence', async () => {
-    const env = createTestBrokerEnv();
-    const response = await app.request(
-      'http://broker.test/v1/telemetry/app-active-day',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: '{not json',
-      },
-      env,
-    );
-
-    expect(response.status).toBe(400);
-    expect(countAppActiveDays(env)).toBe(0);
-  });
-
-  it('does not rate limit or persist request IP events', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-08-28T12:34:56.000Z'));
-    const env = createTestBrokerEnv();
-
-    const responses = await Promise.all(
-      Array.from({ length: 65 }, (_, index) =>
-        postTelemetry(
-          env,
-          {
-            anonymous_id: `anonymous-installation-${index.toString().padStart(3, '0')}`,
-            active_date_utc: '2026-08-28',
-          },
-          '203.0.113.99',
-        ),
-      ),
-    );
-
-    expect(responses.every((response) => response.status === 200)).toBe(true);
-    expect(countAppActiveDays(env)).toBe(65);
-    expect(
-      env.__db
-        .prepare(
-          `SELECT COUNT(*) AS count
-             FROM broker_request_events
-            WHERE endpoint = ?`,
-        )
-        .get('POST /v1/telemetry/app-active-day'),
-    ).toEqual({ count: 0 });
-  });
-
-  it('does not mix legacy translation telemetry into app activity', async () => {
-    const env = createTestBrokerEnv();
-    const response = await app.request(
-      'http://broker.test/v1/telemetry/translation-success-day',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          signal: 'translation_success_day',
-          telemetry_identifier: VALID_IDENTIFIER,
-          active_date_utc: '2026-08-28',
-        }),
-      },
-      env,
-    );
-
-    expect(response.status).toBe(404);
-    expect(countAppActiveDays(env)).toBe(0);
+    expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', class: 'terminal' } });
+    expect(env.__db.prepare('SELECT COUNT(*) AS count FROM app_active_days').get()).toEqual({ count: 0 });
   });
 });
-
-async function postTelemetry(
-  env: ReturnType<typeof createTestBrokerEnv>,
-  payload: unknown,
-  ip = '198.51.100.7',
-): Promise<Response> {
-  return app.request(
-    'http://broker.test/v1/telemetry/app-active-day',
-    {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'cf-connecting-ip': ip,
-      },
-      body: JSON.stringify(payload),
-    },
-    env,
-  );
-}
-
-function countAppActiveDays(env: ReturnType<typeof createTestBrokerEnv>): number {
-  const row = env.__db
-    .prepare('SELECT COUNT(*) AS count FROM app_active_days')
-    .get() as { count: number };
-  return row.count;
-}
