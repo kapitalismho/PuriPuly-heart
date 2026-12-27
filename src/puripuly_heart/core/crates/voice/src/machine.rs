@@ -99,23 +99,16 @@ struct Command {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Stop {
-    No,
-    Asked,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Authority {
     None,
     Speaking(Turn),
     Deciding(Turn),
-    Running(Turn, Time, Stop),
+    Running { turn: Turn, stop_at: Option<Time> },
 }
 
 #[derive(Clone, Debug)]
 pub struct Machine {
     ids: Uuid,
-    wanted: Option<Hand>,
     hand: Hand,
     generation: u64,
     program: Program,
@@ -144,7 +137,6 @@ impl Machine {
     pub fn new(ids: Uuid) -> Self {
         Self {
             ids,
-            wanted: None,
             hand: Hand::Left,
             generation: 0,
             program: Program::Gone,
@@ -175,14 +167,14 @@ impl Machine {
         match event {
             Event::Wanted(_) | Event::StartAgain if self.closed => {}
             Event::Wanted(wanted) => {
-                if wanted != self.wanted {
+                if wanted != self.session.as_ref().map(|session| session.hand) {
                     self.want(now, wanted);
                     self.give_back();
                 }
             }
             Event::StartAgain => {
-                if self.session.as_ref().is_some_and(Session::failed) {
-                    self.want(now, self.wanted);
+                if let Some(session) = self.session.as_ref().filter(|session| session.failed()) {
+                    self.want(now, Some(session.hand));
                 }
             }
             Event::MicrophoneReserved(reserved) => {
@@ -222,7 +214,7 @@ impl Machine {
             _ => None,
         };
         let running = match self.authority {
-            Authority::Running(_, until, Stop::No) => Some(until),
+            Authority::Running { stop_at, .. } => stop_at,
             _ => None,
         };
         let borrowed = match self.borrowed {
@@ -315,10 +307,13 @@ impl Machine {
         if past(self.command.and_then(|command| command.result_until)) {
             self.end_command("failed", "sealed_timeout".into());
         }
-        if let Authority::Running(turn, until, Stop::No) = self.authority
-            && until <= now
+        if let Authority::Running { turn, stop_at } = self.authority
+            && past(stop_at)
         {
-            self.authority = Authority::Running(turn, until, Stop::Asked);
+            self.authority = Authority::Running {
+                turn,
+                stop_at: None,
+            };
             self.effects.push(Effect::Stop(turn, "execution_timeout"));
         }
         if past(self.listening_until) {
@@ -336,7 +331,6 @@ impl Machine {
         if self.program != Program::Gone {
             self.close_program(now);
         }
-        self.wanted = wanted;
         self.generation += 1;
         self.session = wanted.map(|hand| {
             self.hand = hand;
@@ -562,7 +556,10 @@ impl Machine {
         self.authority = Authority::None;
         match decision.verdict {
             Verdict::Accepted(wanted) => {
-                self.authority = Authority::Running(turn, now.after(RUN_MS), Stop::No);
+                self.authority = Authority::Running {
+                    turn,
+                    stop_at: Some(now.after(RUN_MS)),
+                };
                 self.effects.push(Effect::Run(Plan { turn, wanted }));
             }
             verdict => self.tell(turn, feedback::undecided(turn, &verdict)),
@@ -582,7 +579,7 @@ impl Machine {
     }
 
     fn carried_out(&mut self, turn: Turn, receipt: &Receipt) {
-        if !matches!(self.authority, Authority::Running(running, ..) if running == turn) {
+        if !matches!(self.authority, Authority::Running { turn: running, .. } if running == turn) {
             return;
         }
         self.authority = Authority::None;
@@ -602,10 +599,13 @@ impl Machine {
                 self.effects.push(Effect::StopDeciding);
                 self.tell(turn, feedback::undecided(turn, &decision.verdict));
             }
-            Authority::Running(turn, until, _) => {
+            Authority::Running { turn, .. } => {
                 self.effects.push(Effect::Stop(turn, reason));
                 if reason == INPUT_LOST {
-                    self.authority = Authority::Running(turn, until, Stop::Asked);
+                    self.authority = Authority::Running {
+                        turn,
+                        stop_at: None,
+                    };
                 } else {
                     self.authority = Authority::None;
                     self.tell(turn, End::default());
@@ -688,7 +688,10 @@ impl Machine {
         let writes = text.is_some() || self.written;
         self.written = text.is_some();
         self.effects.push(Effect::Sound(cue));
-        let reachable = self.session.as_ref().is_some_and(|session| session.running());
+        let reachable = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.running());
         if reachable && self.program == Program::Running {
             self.effects.push(Effect::Pulse(cue));
             if writes {
