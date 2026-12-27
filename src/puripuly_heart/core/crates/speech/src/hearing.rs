@@ -84,6 +84,7 @@ pub struct Hearing {
     rest_began: Time,
     rest_heard: Time,
     level: Level,
+    scored: bool,
     journal: Option<Journal>,
     passing: Option<u64>,
 }
@@ -113,6 +114,7 @@ impl Hearing {
             rest_began: Time::ZERO,
             rest_heard: Time::ZERO,
             level: Level::default(),
+            scored: false,
             journal: (channel == Channel::Peer).then(Journal::default),
             passing: None,
         }
@@ -120,6 +122,10 @@ impl Hearing {
 
     pub fn level(&self) -> Level {
         self.level
+    }
+
+    pub fn measured(&mut self) -> bool {
+        std::mem::take(&mut self.scored) || self.passing.is_some()
     }
 
     pub fn open(&self) -> Option<SegmentId> {
@@ -256,6 +262,7 @@ impl Hearing {
             .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
             .min(1.0);
         self.level.likeness = likeness;
+        self.scored = true;
         self.rest.clear();
         let block = Block {
             at: self.rest_at,

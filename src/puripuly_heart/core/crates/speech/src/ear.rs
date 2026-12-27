@@ -227,7 +227,9 @@ impl Listener {
                     {
                         break Some(failure);
                     }
-                    self.level.send_replace(self.hearing.level());
+                    if self.hearing.measured() || self.held.direct() {
+                        self.level.send_replace(self.hearing.level());
+                    }
                 }
                 Arrival::Interrupted(interruption) => {
                     self.held.forget_sound();
