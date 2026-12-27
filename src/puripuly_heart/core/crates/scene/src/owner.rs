@@ -78,7 +78,6 @@ impl Orders {
 #[derive(Clone)]
 pub struct SceneHandle {
     orders: Arc<Orders>,
-    people: watch::Receiver<Option<u32>>,
     status: watch::Receiver<Status>,
 }
 
@@ -89,7 +88,6 @@ pub fn start(setup: Setup) -> io::Result<(SceneHandle, mpsc::UnboundedReceiver<R
         news,
     });
     let (reports, outbox) = mpsc::unbounded_channel();
-    let (people, counted) = watch::channel(None);
     let (status, watched) = watch::channel(Status::default());
     let reader_orders = orders.clone();
     std::thread::Builder::new()
@@ -109,14 +107,12 @@ pub fn start(setup: Setup) -> io::Result<(SceneHandle, mpsc::UnboundedReceiver<R
                 sight: Sight::NOTHING,
                 shutter: None,
                 reports,
-                people,
                 status,
             }
             .run();
         })?;
     let handle = SceneHandle {
         orders,
-        people: counted,
         status: watched,
     };
     Ok((handle, outbox))
@@ -125,10 +121,6 @@ pub fn start(setup: Setup) -> io::Result<(SceneHandle, mpsc::UnboundedReceiver<R
 impl SceneHandle {
     pub fn configure(&self, wanted: Wanted) {
         self.orders.set(Some(wanted));
-    }
-
-    pub fn people(&self) -> watch::Receiver<Option<u32>> {
-        self.people.clone()
     }
 
     pub fn watch(&self) -> watch::Receiver<Status> {
@@ -178,7 +170,6 @@ struct Reader {
     sight: Sight,
     shutter: Option<Shutter>,
     reports: mpsc::UnboundedSender<Report>,
-    people: watch::Sender<Option<u32>>,
     status: watch::Sender<Status>,
 }
 
@@ -594,11 +585,6 @@ impl Reader {
             let changed = status.crowd != crowd || status.following != following;
             status.crowd = crowd;
             status.following = following;
-            changed
-        });
-        self.people.send_if_modified(|people| {
-            let changed = *people != crowd.people();
-            *people = crowd.people();
             changed
         });
     }

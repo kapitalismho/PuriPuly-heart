@@ -90,10 +90,10 @@ pub fn watch_scene(
 }
 
 async fn count_people(scene: SceneHandle, turns: Turns) {
-    let mut people = scene.people();
-    people.mark_changed();
-    while people.changed().await.is_ok() {
-        turns.people(*people.borrow_and_update());
+    let mut status = scene.watch();
+    status.mark_changed();
+    while status.changed().await.is_ok() {
+        turns.people(status.borrow_and_update().crowd.people());
     }
 }
 

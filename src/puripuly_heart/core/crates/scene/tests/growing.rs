@@ -82,10 +82,10 @@ fn picture(path: &str) -> String {
 }
 
 async fn people(scene: &SceneHandle, wanted: Option<u32>) -> Result<()> {
-    let mut people = scene.people();
+    let mut status = scene.watch();
     let counted = timeout(
         Duration::from_secs(12),
-        people.wait_for(|now| *now == wanted),
+        status.wait_for(|status| status.crowd.people() == wanted),
     )
     .await;
     counted.with_context(|| format!("{wanted:?} people never came"))??;
@@ -164,7 +164,7 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
     let (first, rest) = leaving.split_at(60);
     game.write(first)?;
     tokio::time::sleep(Duration::from_millis(1_200)).await;
-    ensure!(*scene.people().borrow() == Some(2));
+    ensure!(scene.watch().borrow().crowd.people() == Some(2));
     game.write(rest)?;
     people(&scene, Some(1)).await?;
     game.write(&picture(r"C:\one.png"))?;
@@ -211,7 +211,7 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
     ensure!(!pictures.contains(&PathBuf::from(r"C:\old.png")));
 
     timeout(Duration::from_secs(2), scene.close()).await?;
-    ensure!(*scene.people().borrow() == Some(1));
+    ensure!(scene.watch().borrow().crowd.people() == Some(1));
     ensure!(reports.recv().await.is_none());
     Ok(())
 }
