@@ -1,25 +1,18 @@
 use crossbeam_channel::{bounded, select_biased, Receiver, Sender, TrySendError};
-use parking_lot::{Condvar, Mutex};
 use serde_json::Value;
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc as std_mpsc, Arc};
-use std::thread::{self, JoinHandle};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self as std_mpsc, RecvTimeoutError};
+use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
-
-#[cfg(windows)]
-use windows::Win32::Foundation::CloseHandle;
-#[cfg(windows)]
-use windows::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
-#[cfg(windows)]
-use windows::Win32::System::IO::CancelSynchronousIo;
 
 type LogStream = Box<dyn Write + Send>;
 const MAX_LOG_RECORD_BYTES: usize = 4 * 1024;
 const DIAGNOSTIC_QUEUE_CAPACITY: usize = 128;
 const RELIABLE_QUEUE_CAPACITY: usize = 8;
-const WRITE_TIMEOUT: Duration = Duration::from_millis(25);
+const RELIABLE_ENQUEUE_TIMEOUT: Duration = Duration::from_millis(25);
 const RELIABLE_COMPLETION_TIMEOUT: Duration = Duration::from_millis(50);
 const WRITER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 
@@ -29,42 +22,12 @@ struct LogRecord {
     completion: Option<oneshot::Sender<io::Result<()>>>,
 }
 
-struct ActiveWrite {
-    generation: u64,
-    started_at: Instant,
-    timed_out: bool,
-}
-
-#[derive(Default)]
-struct WriteWatchState {
-    next_generation: u64,
-    active: Option<ActiveWrite>,
-    shutdown: bool,
-}
-
-#[derive(Default)]
-struct WriteWatch {
-    state: Mutex<WriteWatchState>,
-    changed: Condvar,
-}
-
-struct WriterOwner {
-    writer: Option<JoinHandle<()>>,
-    watchdog: Option<JoinHandle<()>>,
-    writer_done: std_mpsc::Receiver<()>,
-    watchdog_done: std_mpsc::Receiver<()>,
-    thread_id: u32,
-    #[cfg(test)]
-    watch: Arc<WriteWatch>,
-}
-
 pub struct OverlayLogger {
     diagnostic_sender: Option<Sender<LogRecord>>,
     reliable_sender: Option<Sender<LogRecord>>,
     dropped_records: Arc<AtomicU64>,
     reliable_delivery_failures: Arc<AtomicU64>,
-    shutting_down: Arc<AtomicBool>,
-    writer: Mutex<WriterOwner>,
+    writer_done: Option<std_mpsc::Receiver<()>>,
 }
 
 impl OverlayLogger {
@@ -100,50 +63,24 @@ impl OverlayLogger {
         let (diagnostic_sender, diagnostic_receiver) = bounded(DIAGNOSTIC_QUEUE_CAPACITY);
         let (reliable_sender, reliable_receiver) = bounded(RELIABLE_QUEUE_CAPACITY);
         let dropped_records = Arc::new(AtomicU64::new(0));
-        let shutting_down = Arc::new(AtomicBool::new(false));
-        let watch = Arc::new(WriteWatch::default());
-        let (started_sender, started_receiver) = std_mpsc::sync_channel(1);
-        let (writer_done_sender, writer_done_receiver) = std_mpsc::sync_channel(1);
-        let (watchdog_done_sender, watchdog_done_receiver) = std_mpsc::sync_channel(1);
+        let (writer_done_sender, writer_done) = std_mpsc::sync_channel(1);
         let writer_dropped_records = dropped_records.clone();
-        let writer_shutting_down = shutting_down.clone();
-        let writer_watch = watch.clone();
-        let writer = thread::spawn(move || {
-            let _ = started_sender.send(current_thread_id());
+        thread::spawn(move || {
             run_writer(
                 stdout,
                 stderr,
                 diagnostic_receiver,
                 reliable_receiver,
                 writer_dropped_records,
-                writer_shutting_down,
-                writer_watch,
             );
             let _ = writer_done_sender.send(());
-        });
-        let thread_id = started_receiver
-            .recv()
-            .expect("overlay logger writer must report its thread identity");
-        let watchdog_watch = watch.clone();
-        let watchdog = thread::spawn(move || {
-            run_write_watchdog(thread_id, watchdog_watch);
-            let _ = watchdog_done_sender.send(());
         });
         Self {
             diagnostic_sender: Some(diagnostic_sender),
             reliable_sender: Some(reliable_sender),
             dropped_records,
             reliable_delivery_failures: Arc::new(AtomicU64::new(0)),
-            shutting_down,
-            writer: Mutex::new(WriterOwner {
-                writer: Some(writer),
-                watchdog: Some(watchdog),
-                writer_done: writer_done_receiver,
-                watchdog_done: watchdog_done_receiver,
-                thread_id,
-                #[cfg(test)]
-                watch,
-            }),
+            writer_done: Some(writer_done),
         }
     }
 
@@ -189,7 +126,7 @@ impl OverlayLogger {
             line,
             completion: Some(completion),
         });
-        let deadline = Instant::now() + WRITE_TIMEOUT;
+        let deadline = Instant::now() + RELIABLE_ENQUEUE_TIMEOUT;
         loop {
             match sender.try_send(record.take().expect("reliable record present")) {
                 Ok(()) => break,
@@ -238,73 +175,29 @@ impl OverlayLogger {
     }
 
     pub fn shutdown(mut self) -> io::Result<()> {
-        self.close_and_join()
+        self.close()
     }
 
-    fn close_and_join(&mut self) -> io::Result<()> {
-        self.shutting_down.store(true, Ordering::Release);
-        self.diagnostic_sender.take();
+    fn close(&mut self) -> io::Result<()> {
         self.reliable_sender.take();
-        let mut owner = self.writer.lock();
-        if owner.writer.is_none() {
+        self.diagnostic_sender.take();
+        let Some(writer_done) = self.writer_done.take() else {
             return Ok(());
-        }
-        if owner
-            .writer_done
+        };
+        writer_done
             .recv_timeout(WRITER_SHUTDOWN_TIMEOUT)
-            .is_err()
-        {
-            let _ = cancel_synchronous_io(owner.thread_id);
-            if owner
-                .writer_done
-                .recv_timeout(WRITER_SHUTDOWN_TIMEOUT)
-                .is_err()
-            {
-                owner.writer.take();
-                owner.watchdog.take();
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "process-terminal overlay writer cleanup failed",
-                ));
-            }
-        }
-        if !thread_finished_within(owner.writer.as_ref(), WRITER_SHUTDOWN_TIMEOUT) {
-            owner.writer.take();
-            owner.watchdog.take();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "process-terminal overlay writer join failed",
-            ));
-        }
-        if let Some(writer) = owner.writer.take() {
-            writer.join().map_err(|_| {
-                io::Error::other("process-terminal overlay writer cleanup panicked")
-            })?;
-        }
-        if owner
-            .watchdog_done
-            .recv_timeout(WRITER_SHUTDOWN_TIMEOUT)
-            .is_err()
-            || !thread_finished_within(owner.watchdog.as_ref(), WRITER_SHUTDOWN_TIMEOUT)
-        {
-            owner.watchdog.take();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "process-terminal overlay writer watchdog cleanup failed",
-            ));
-        }
-        if let Some(watchdog) = owner.watchdog.take() {
-            watchdog.join().map_err(|_| {
-                io::Error::other("process-terminal overlay writer watchdog panicked")
-            })?;
-        }
-        Ok(())
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => {
+                    io::Error::new(io::ErrorKind::TimedOut, "overlay log writer is blocked")
+                }
+                RecvTimeoutError::Disconnected => io::Error::other("overlay log writer panicked"),
+            })
     }
 }
 
 impl Drop for OverlayLogger {
     fn drop(&mut self) {
-        let _ = self.close_and_join();
+        let _ = self.close();
     }
 }
 
@@ -320,15 +213,13 @@ fn run_writer(
     diagnostics: Receiver<LogRecord>,
     reliable: Receiver<LogRecord>,
     dropped_records: Arc<AtomicU64>,
-    shutting_down: Arc<AtomicBool>,
-    watch: Arc<WriteWatch>,
 ) {
-    while !shutting_down.load(Ordering::Acquire) {
+    loop {
         let record = select_biased! {
             recv(reliable) -> record => record,
             recv(diagnostics) -> record => record,
         };
-        let Ok(record) = record else {
+        let Ok(record) = record.or_else(|_| diagnostics.recv()) else {
             break;
         };
         let stream = if record.stdout {
@@ -336,138 +227,22 @@ fn run_writer(
         } else {
             &mut stderr
         };
-        let generation = begin_write(&watch);
-        let mut result = stream
+        let result = stream
             .write_all(record.line.as_bytes())
             .and_then(|()| stream.write_all(b"\n"))
             .and_then(|()| stream.flush());
-        if finish_write(&watch, generation) {
-            result = Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "overlay log write exceeded deadline",
-            ));
-        }
         if let Some(completion) = record.completion {
             let _ = completion.send(result);
         } else if result.is_err() {
             increment_saturating(&dropped_records);
         }
     }
-    shutdown_write_watch(&watch);
-}
-
-fn begin_write(watch: &WriteWatch) -> u64 {
-    let mut state = watch.state.lock();
-    state.next_generation = state.next_generation.saturating_add(1);
-    let generation = state.next_generation;
-    state.active = Some(ActiveWrite {
-        generation,
-        started_at: Instant::now(),
-        timed_out: false,
-    });
-    watch.changed.notify_one();
-    generation
-}
-
-fn finish_write(watch: &WriteWatch, generation: u64) -> bool {
-    let mut state = watch.state.lock();
-    let timed_out = state
-        .active
-        .as_ref()
-        .filter(|active| active.generation == generation)
-        .is_some_and(|active| active.timed_out);
-    if state
-        .active
-        .as_ref()
-        .is_some_and(|active| active.generation == generation)
-    {
-        state.active = None;
-    }
-    watch.changed.notify_one();
-    timed_out
-}
-
-fn shutdown_write_watch(watch: &WriteWatch) {
-    let mut state = watch.state.lock();
-    state.active = None;
-    state.shutdown = true;
-    watch.changed.notify_one();
-}
-
-fn thread_finished_within(thread: Option<&JoinHandle<()>>, timeout: Duration) -> bool {
-    let Some(thread) = thread else {
-        return true;
-    };
-    let deadline = Instant::now() + timeout;
-    while !thread.is_finished() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(1));
-    }
-    thread.is_finished()
-}
-
-fn run_write_watchdog(thread_id: u32, watch: Arc<WriteWatch>) {
-    run_write_watchdog_with(watch, || cancel_synchronous_io(thread_id));
-}
-
-fn run_write_watchdog_with<F>(watch: Arc<WriteWatch>, mut cancel: F)
-where
-    F: FnMut() -> io::Result<()>,
-{
-    let mut state = watch.state.lock();
-    loop {
-        let Some(active) = state.active.as_ref() else {
-            if state.shutdown {
-                return;
-            }
-            watch.changed.wait(&mut state);
-            continue;
-        };
-        if active.timed_out {
-            watch.changed.wait(&mut state);
-            continue;
-        }
-        let deadline = active.started_at + WRITE_TIMEOUT;
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if !remaining.is_zero() {
-            watch.changed.wait_for(&mut state, remaining);
-            continue;
-        }
-        if let Some(active) = state.active.as_mut() {
-            active.timed_out = true;
-        }
-        let _ = cancel();
-    }
-}
-
-#[cfg(windows)]
-fn current_thread_id() -> u32 {
-    unsafe { GetCurrentThreadId() }
-}
-
-#[cfg(not(windows))]
-fn current_thread_id() -> u32 {
-    0
-}
-
-#[cfg(windows)]
-fn cancel_synchronous_io(thread_id: u32) -> io::Result<()> {
-    let thread = unsafe { OpenThread(THREAD_TERMINATE, false, thread_id) }?;
-    let result = unsafe { CancelSynchronousIo(thread) };
-    let _ = unsafe { CloseHandle(thread) };
-    result.map_err(io::Error::other)
-}
-
-#[cfg(not(windows))]
-fn cancel_synchronous_io(_thread_id: u32) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "synchronous writer cancellation is unavailable",
-    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parking_lot::Mutex;
     use std::process::{Command, Stdio};
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
@@ -561,8 +336,6 @@ mod tests {
                 diagnostics,
                 reliable,
                 Arc::default(),
-                Arc::default(),
-                Arc::default(),
             )
         });
         tokio::time::timeout(Duration::from_secs(2), delivered)
@@ -580,6 +353,7 @@ mod tests {
 
     struct GatedSink {
         released: Arc<AtomicBool>,
+        written: RecordingSink,
     }
 
     impl Write for GatedSink {
@@ -587,7 +361,7 @@ mod tests {
             while !self.released.load(Ordering::Acquire) {
                 thread::sleep(Duration::from_millis(1));
             }
-            Ok(buf.len())
+            self.written.write(buf)
         }
 
         fn flush(&mut self) -> io::Result<()> {
@@ -598,16 +372,20 @@ mod tests {
     #[tokio::test]
     async fn diagnostic_hot_path_is_nonblocking_and_bounded_when_writer_stalls() {
         let released = Arc::new(AtomicBool::new(false));
+        let written = RecordingSink::new();
         let logger = OverlayLogger::from_streams(
             Box::new(GatedSink {
                 released: released.clone(),
+                written: written.clone(),
             }),
             Box::new(GatedSink {
                 released: released.clone(),
+                written: RecordingSink::new(),
             }),
         );
+        let lines = DIAGNOSTIC_QUEUE_CAPACITY + 2;
 
-        for index in 0..=(DIAGNOSTIC_QUEUE_CAPACITY + 1) {
+        for index in 0..lines {
             tokio::time::timeout(
                 Duration::from_millis(5),
                 logger.warn(format!("diagnostic {index}")),
@@ -616,7 +394,8 @@ mod tests {
             .unwrap()
             .unwrap();
         }
-        assert!(logger.dropped_records() >= 1);
+        let dropped = logger.dropped_records() as usize;
+        assert!(dropped >= 1);
 
         let event_result = logger
             .emit_stderr_event(&serde_json::json!({"type": "failed"}))
@@ -625,98 +404,8 @@ mod tests {
         assert_eq!(logger.reliable_delivery_failures(), 1);
         released.store(true, Ordering::Release);
         logger.shutdown().unwrap();
-    }
-
-    #[tokio::test]
-    async fn stalled_watchdog_tracks_one_current_write_and_preserves_timeout() {
-        let released = Arc::new(AtomicBool::new(false));
-        let logger = OverlayLogger::from_streams(
-            Box::new(GatedSink {
-                released: released.clone(),
-            }),
-            Box::new(RecordingSink::new()),
-        );
-        let watch = logger.writer.lock().watch.clone();
-        logger.warn("blocked").await.unwrap();
-        for index in 0..=(DIAGNOSTIC_QUEUE_CAPACITY + 1) {
-            logger.warn(format!("queued {index}")).await.unwrap();
-        }
-        tokio::time::timeout(Duration::from_millis(100), async {
-            loop {
-                let timed_out = watch
-                    .state
-                    .lock()
-                    .active
-                    .as_ref()
-                    .is_some_and(|active| active.timed_out);
-                if timed_out {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-        {
-            let state = watch.state.lock();
-            let active = state.active.as_ref().unwrap();
-            assert_eq!(active.generation, 1);
-            assert_eq!(state.next_generation, 1);
-            assert!(active.timed_out);
-        }
-        released.store(true, Ordering::Release);
-        tokio::time::timeout(Duration::from_millis(100), async {
-            while logger.dropped_records() == 0 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-        logger.shutdown().unwrap();
-    }
-    #[test]
-    fn timeout_cancellation_cannot_cross_from_completed_write_to_successor() {
-        let watch = Arc::new(WriteWatch::default());
-        let first_generation = begin_write(&watch);
-        let (cancel_entered_sender, cancel_entered_receiver) = std_mpsc::sync_channel(1);
-        let (cancel_release_sender, cancel_release_receiver) = std_mpsc::sync_channel(1);
-        let cancel_count = Arc::new(AtomicU64::new(0));
-        let watchdog_watch = watch.clone();
-        let watchdog_cancel_count = cancel_count.clone();
-        let watchdog = thread::spawn(move || {
-            run_write_watchdog_with(watchdog_watch, || {
-                watchdog_cancel_count.fetch_add(1, Ordering::Relaxed);
-                let _ = cancel_entered_sender.send(());
-                let _ = cancel_release_receiver.recv();
-                Ok(())
-            });
-        });
-        cancel_entered_receiver
-            .recv_timeout(Duration::from_millis(100))
-            .unwrap();
-
-        let successor_started = Arc::new(AtomicBool::new(false));
-        let racer_watch = watch.clone();
-        let racer_successor_started = successor_started.clone();
-        let racer = thread::spawn(move || {
-            let first_timed_out = finish_write(&racer_watch, first_generation);
-            let successor_generation = begin_write(&racer_watch);
-            racer_successor_started.store(true, Ordering::Release);
-            let successor_timed_out = finish_write(&racer_watch, successor_generation);
-            shutdown_write_watch(&racer_watch);
-            (first_timed_out, successor_generation, successor_timed_out)
-        });
-
-        thread::sleep(Duration::from_millis(10));
-        assert!(!successor_started.load(Ordering::Acquire));
-        cancel_release_sender.send(()).unwrap();
-        let (first_timed_out, successor_generation, successor_timed_out) = racer.join().unwrap();
-        watchdog.join().unwrap();
-
-        assert!(first_timed_out);
-        assert_eq!(successor_generation, first_generation + 1);
-        assert!(!successor_timed_out);
-        assert_eq!(cancel_count.load(Ordering::Relaxed), 1);
+        let written = String::from_utf8(written.bytes()).unwrap();
+        assert_eq!(written.lines().count(), lines - dropped);
     }
 
     #[tokio::test]
@@ -749,10 +438,9 @@ mod tests {
                         logger.error(&payload).await.unwrap();
                     }
                 }
-                thread::sleep(Duration::from_millis(100));
-                logger.shutdown().unwrap();
+                let blocked = logger.shutdown().unwrap_err();
+                std::process::exit(i32::from(blocked.kind() != io::ErrorKind::TimedOut));
             });
-            return;
         }
 
         for stream in ["stdout", "stderr"] {
