@@ -1,0 +1,21 @@
+name: Setup ASR LLVM
+description: Extract the pinned x64 clang-cl toolchain for ASR CPU modules only.
+
+runs:
+  using: composite
+  steps:
+    - name: Extract LLVM for ASR
+      shell: pwsh
+      env:
+        LLVM_VERSION: "22.1.8"
+        LLVM_SHA256: "16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c"
+      run: |
+        $PSNativeCommandUseErrorActionPreference = $true
+        $installer = Join-Path $env:RUNNER_TEMP "LLVM-$env:LLVM_VERSION-win64.exe"
+        $root = Join-Path $env:RUNNER_TEMP "asr-llvm-$env:LLVM_VERSION"
+        Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/LLVM-$env:LLVM_VERSION-win64.exe" -OutFile $installer
+        if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $env:LLVM_SHA256) {
+          throw "LLVM $env:LLVM_VERSION installer does not match its pinned SHA-256"
+        }
+        7z x $installer "-o$root" -y | Out-Null
+        "ASR_CLANG_CL=$root\bin\clang-cl.exe" >> $env:GITHUB_ENV

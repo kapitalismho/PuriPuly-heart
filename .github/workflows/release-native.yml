@@ -92,11 +92,13 @@ jobs:
           toolchain: "1.99.1"
 
       - uses: ./.github/actions/setup-vulkan
+      - uses: ./.github/actions/setup-asr-llvm
 
       - name: Identify native compiler caches
         id: compiler-cache
         shell: pwsh
         env:
+          ASR_LLVM_CONFIG: ${{ hashFiles('.github/actions/setup-asr-llvm/action.yml') }}
           NATIVE_BUILD_CONFIG: ${{ hashFiles('rust-toolchain.toml', '.cargo/config', '.cargo/config.toml', 'scripts/ci/build-native-release-artifacts.ps1', 'scripts/ci/build-asr-worker-release.ps1', 'scripts/ci/build-voice-input-release.ps1', 'src/puripuly_heart/asr_worker/build.rs', 'src/puripuly_heart/asr_worker/cmake/**', 'src/puripuly_heart/core/crates/*/Cargo.toml', 'src/puripuly_heart/core/crates/*/build.rs', 'src/puripuly_heart/overlay/build.rs', 'src/puripuly_heart/voice_input/build.rs', 'src/puripuly_heart/windows_version.rs') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -142,7 +144,7 @@ jobs:
                           del entry["version"]
                   settings = ["x86_64-pc-windows-msvc", "release", manifest, lock]
                   if crate == "asr_worker":
-                      settings.extend((os.environ["VULKAN_SDK_VERSION"], os.environ["VULKAN_SDK"]))
+                      settings.extend((os.environ["VULKAN_SDK_VERSION"], os.environ["VULKAN_SDK"], os.environ["ASR_CLANG_CL"], os.environ["ASR_LLVM_CONFIG"]))
                   digest = hashlib.sha256(json.dumps([common, settings], sort_keys=True).encode()).hexdigest()
                   output.write(f"{crate}={digest}\n")
                   print(f"Native compiler cache: {os.environ['GITHUB_REF']} {Path(os.environ['NATIVE_BUILD_ROOT']) / target_dir}")
