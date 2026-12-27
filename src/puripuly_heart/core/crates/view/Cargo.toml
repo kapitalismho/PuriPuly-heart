@@ -12,5 +12,7 @@ workspace = true
 puripuly-base.workspace = true
 puripuly-messages.workspace = true
 puripuly-settings.workspace = true
-serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
