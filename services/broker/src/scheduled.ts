@@ -13,7 +13,6 @@ import {
   markManagedKeyDeliveryAcknowledged,
   STALE_DELIVERY_CLEANUP_CLAIM_REASON,
 } from './managed-key-delivery';
-import { runOnEntitlements } from './managed-entitlements';
 import { cleanupManagedChildKey } from './openrouter-management';
 import type {
   BrokerAbuseControlsConfigValue,
@@ -29,11 +28,9 @@ import {
 } from './managed-operation';
 import { MANAGED_ISSUE_TIMING_EVENT_KIND } from './issue-timing';
 import { continueIssuanceChecks } from './issuance-check';
-import { continueLockedAccounts } from './locked-accounts';
 import { runNetworkIdentityBackfill } from './network-identity-migration';
 import { resolveNetworkIdentitySecrets } from './network-identity';
 import { deleteExpiredInstallationRotationState } from './installation-rotation';
-import { reconcileUndeliveredInstallationIssues } from './installation-issue-finalization';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { deleteExpiredPuriProofNonces } from './puri-token';
 import { getRelayDailyUsage } from './relay-usage';
@@ -97,7 +94,6 @@ export async function handleScheduled(
   await runScheduledPhase(failures, () =>
     reconcileStaleManagedKeyDeliveries(env, now, cleanupBudget),
   );
-  await runScheduledPhase(failures, () => reconcileUndeliveredInstallationIssues(env, now, cleanupBudget));
   await runScheduledPhase(failures, () => sweepStaleManagedOperations(env, now, undefined, cleanupBudget));
   await runScheduledPhase(failures, () =>
     runNetworkIdentityBackfill(
@@ -122,7 +118,6 @@ export async function handleScheduled(
     await runScheduledPhase(failures, () => applyScheduledRetention(env.BROKER_DB, now));
   }
   await runScheduledPhase(failures, () => continueIssuanceChecks(env));
-  await runScheduledPhase(failures, () => continueLockedAccounts(env));
   throwFirstScheduledFailure(failures);
 }
 
@@ -303,7 +298,7 @@ async function completeDeliveryCleanup(
       excludeOperationId: delivery.operation_id ?? null,
     }));
   const claim = [delivery.delivery_id, STALE_DELIVERY_CLEANUP_CLAIM_REASON, nowIso];
-  const results = await runOnEntitlements(db, [
+  const results = await db.batch([
     sharedIdentity
       ? db.prepare(
           `UPDATE managed_entitlements SET ${KEEP_IDENTITY_ONLY}
@@ -340,7 +335,7 @@ async function markDeliveryCleanupRequired(
   nowIso: string,
 ): Promise<{ incidentRecorded: boolean; ownerRecorded: boolean }> {
   const claim = [delivery.delivery_id, STALE_DELIVERY_CLEANUP_CLAIM_REASON, nowIso];
-  const [owners, recorded] = await runOnEntitlements<{ managed_credential_ref: string | null }>(db, [
+  const [owners, recorded] = await db.batch<{ managed_credential_ref: string | null }>([
     db.prepare(
       `UPDATE managed_entitlements
           SET status = 'cleanup_required', delivered_at = NULL, updated_at = ?
@@ -373,19 +368,17 @@ async function isManagedKeyDeliveryFinalized(
   db: D1Database,
   delivery: ManagedKeyDeliveryRecord,
 ): Promise<boolean> {
-  const [finalized] = await runOnEntitlements(db, [
-    db.prepare(
-      `SELECT 1 FROM managed_entitlements entitlement
-        WHERE entitlement.managed_credential_ref = ? AND entitlement.source = ?
-          AND entitlement.status = 'active' AND entitlement.revoked = 0 AND entitlement.delivered_at IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM broker_issue_success_events event
-             WHERE event.issue_source = entitlement.source
-               AND event.managed_credential_ref = entitlement.managed_credential_ref
-          )`,
-    ).bind(delivery.managed_credential_ref, delivery.issue_source),
-  ]);
-  return finalized?.results.length === 1;
+  const finalized = await db.prepare(
+    `SELECT 1 FROM managed_entitlements entitlement
+      WHERE entitlement.managed_credential_ref = ? AND entitlement.source = ?
+        AND entitlement.status = 'active' AND entitlement.revoked = 0 AND entitlement.delivered_at IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM broker_issue_success_events event
+           WHERE event.issue_source = entitlement.source
+             AND event.managed_credential_ref = entitlement.managed_credential_ref
+        )`,
+  ).bind(delivery.managed_credential_ref, delivery.issue_source).first();
+  return finalized !== null;
 }
 
 export function resolveDailyReportWindow(now: Date): DailyReportWindow {

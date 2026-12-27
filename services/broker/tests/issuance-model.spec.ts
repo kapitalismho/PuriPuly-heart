@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import { followTraces, hasQuint } from '../../quint-traces';
 import worker from '../src/index';
-import { IssuanceRoom, splitAccount, type IssuanceService, type IssuanceWorld } from './test-support/issuance-room';
+import { IssuanceRoom, type IssuanceService, type IssuanceWorld } from './test-support/issuance-room';
 import { createTestBrokerEnv } from './test-support/sqlite-d1';
 
-const service: IssuanceService = { worker: worker as never, env: createTestBrokerEnv, account: splitAccount };
+const service: IssuanceService = { worker: worker as never, env: createTestBrokerEnv };
 
 describe.skipIf(!hasQuint)('Issuance follows its model', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); });

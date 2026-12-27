@@ -5,13 +5,12 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { getPlatformProxy } from 'wrangler';
 
-import { getManagedDailyIssuanceCapState, hasConflictingHardwareDuplicate } from '../src/abuse-controls';
+import { getManagedDailyIssuanceCapState } from '../src/abuse-controls';
 import {
   COUNTED_IN_WINDOW,
   DISCORD_HARDWARE_USED,
   discordHardwareValues,
   isDiscordHardwareUsed,
-  runOnEntitlements,
 } from '../src/managed-entitlements';
 import { deleteExpiredChallengePreflightInstallations } from '../src/preflight-retention';
 import { updateAbuseControls } from './test-support/abuse-controls';
@@ -22,33 +21,32 @@ const TODAY = { startIso: '2026-04-08T00:00:00.000Z', endIso: '2026-04-09T00:00:
 const NOT_DEPLOYED = ['0025_drop_legacy_translation_telemetry.sql', '0027_remove_managed_referrals.sql'];
 const HARDWARE = { hash: 'hardware-1', saltVersion: 7 };
 const OWNER = { installationId: 'install-new', subjectRef: 'ph-discord-user-v1_new' };
-const TRIAL_HARDWARE = {
-  installationId: OWNER.installationId, hardwareHash: HARDWARE.hash,
-  challengeSaltVersion: HARDWARE.saltVersion, currentSaltVersion: HARDWARE.saltVersion,
-};
 
 const CAP_READS: Array<[string, (db: D1Database) => Promise<unknown>]> = [
   ['daily cap', (db) => getManagedDailyIssuanceCapState(db, NOW)],
   ['daily cap without the current QQ reservation', (db) => getManagedDailyIssuanceCapState(db, NOW, {
     exclude: { source: 'qq', subjectRef: 'ph-qq-subject-v1_new', issueRef: 'issue-new' },
   })],
-  ['daily cap inside a reservation', (db) => runOnEntitlements(db, [
+  ['daily cap inside a reservation', (db) => db.batch([
     db.prepare(`SELECT 1 WHERE ${COUNTED_IN_WINDOW} < 500`).bind(TODAY.startIso, TODAY.endIso),
   ])],
 ];
 const HARDWARE_READS: Array<[string, (db: D1Database) => Promise<unknown>]> = [
-  ['trial hardware', (db) => hasConflictingHardwareDuplicate(db, TRIAL_HARDWARE)],
   ['Discord hardware', (db) => isDiscordHardwareUsed(db, HARDWARE, OWNER)],
-  ['Discord hardware inside a reservation', (db) => runOnEntitlements(db, [
+  ['Discord hardware inside a reservation', (db) => db.batch([
     db.prepare(`SELECT 1 WHERE NOT ${DISCORD_HARDWARE_USED}`).bind(...discordHardwareValues(HARDWARE, OWNER)),
   ])],
 ];
 
 async function queryPlan(read: (db: D1Database) => Promise<unknown>, verb = 'SELECT'): Promise<string[]> {
   const statements: Array<{ sql: string; params: Array<string | number | bigint | null> }> = [];
+  const record = (statement: { sql: string; params: Array<string | number | bigint | null> }) => {
+    if (statement.sql.trimStart().startsWith(verb) && statement.sql.includes('managed_entitlements')) statements.push(statement);
+  };
   const env = createTestBrokerEnv({
     skipMigrations: NOT_DEPLOYED,
-    beforeRun: (statement) => { if (statement.sql.trimStart().startsWith(verb)) statements.push(statement); },
+    beforeFirst: record,
+    beforeRun: record,
   });
   await read(env.BROKER_DB);
   expect(env.__db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'").get()).toBeUndefined();
@@ -116,13 +114,24 @@ async function growHistory(db: D1Database, from: number, to: number): Promise<vo
 async function rowsRead(db: D1Database, read: (db: D1Database) => Promise<unknown>): Promise<number> {
   let rows = 0;
   await read({
-    prepare: (sql: string) => db.prepare(sql),
+    prepare: (sql: string) => ({
+      bind(...values: unknown[]) {
+        const statement = db.prepare(sql).bind(...values);
+        return Object.assign(statement, {
+          async first() {
+            const { results, meta } = await statement.all();
+            rows += meta.rows_read;
+            return results[0] ?? null;
+          },
+        });
+      },
+    }),
     async batch<T>(statements: D1PreparedStatement[]) {
       const results = await db.batch<T>(statements);
       rows += results.reduce((total, { meta }) => total + meta.rows_read, 0);
       return results;
     },
-  } as D1Database);
+  } as unknown as D1Database);
   return rows;
 }
 
@@ -198,22 +207,15 @@ describe('bounded entitlement reads', () => {
     ];
     for (const [name, issuedAt, reservedAt, deliveredAt] of dates) {
       insertInstallation(env, name, `hardware-${name}`);
-      env.__db.prepare(
-        `INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
-         VALUES (?, ?, 'issuing', ?, ?)`,
-      ).run(`person-${name}`, name, before, before);
       insertEntitlement(env, {
-        installation_id: name, status: 'pending_release', budget_usd: 0.07, discord_user_ref: `person-${name}`,
-        discord_issue_status: 'issuing', issued_at: issuedAt, discord_issue_reserved_at: reservedAt,
-        discord_issue_delivered_at: deliveredAt,
+        subject_ref: `person-${name}`, installation_id: name, status: 'issuing', issued_at: issuedAt, reserved_at: reservedAt,
+        delivered_at: deliveredAt,
       });
     }
     for (const [name, reservedAt] of [['in', start], ['out', before]] as const) {
-      env.__db.prepare(
-        `INSERT INTO qq_managed_entitlements
-           (qq_subject_ref, status, issue_ref, budget_usd, reserved_at, created_at, updated_at)
-         VALUES (?, 'issuing', ?, 0.07, ?, ?, ?)`,
-      ).run(`ph-qq-subject-v1_${name}`, `issue-${name}`, reservedAt, reservedAt, reservedAt);
+      insertEntitlement(env, {
+        source: 'qq', subject_ref: `ph-qq-subject-v1_${name}`, status: 'issuing', issue_ref: `issue-${name}`, reserved_at: reservedAt,
+      });
     }
     const count = async (issueRef?: string) => (await getManagedDailyIssuanceCapState(env.BROKER_DB, NOW, {
       exclude: issueRef ? { source: 'qq', subjectRef: 'ph-qq-subject-v1_in', issueRef } : undefined,
@@ -225,23 +227,20 @@ describe('bounded entitlement reads', () => {
   });
 
   it.each([
-    { verified: null, status: 'pending_release', trial: true, discord: false },
-    { verified: null, status: 'active', trial: true, discord: true },
-    { verified: null, status: 'revoked', trial: true, discord: true },
-    { verified: 'hardware-other', status: 'pending_release', trial: false, discord: false },
-    { verified: 'hardware-other', status: 'active', trial: false, discord: true },
-    { verified: HARDWARE.hash, status: 'pending_release', trial: true, discord: false },
-    { verified: HARDWARE.hash, status: 'expired', trial: true, discord: true },
-  ] as const)('finds an earlier $status entitlement with verified hash $verified', async ({ verified, status, trial, discord }) => {
+    { verified: null, status: 'available', revoked: 0, used: false },
+    { verified: null, status: 'active', revoked: 0, used: true },
+    { verified: null, status: 'active', revoked: 1, used: true },
+    { verified: 'hardware-other', status: 'available', revoked: 0, used: false },
+    { verified: 'hardware-other', status: 'active', revoked: 0, used: true },
+    { verified: HARDWARE.hash, status: 'available', revoked: 0, used: false },
+    { verified: HARDWARE.hash, status: 'expired', revoked: 0, used: true },
+  ] as const)('finds an earlier entitlement of %j', async ({ verified, status, revoked, used }) => {
     const env = createTestBrokerEnv();
     insertInstallation(env, 'install-1', HARDWARE.hash);
     insertEntitlement(env, {
-      installation_id: 'install-1', status, budget_usd: 0.07,
-      verified_hardware_hash: verified, verified_hardware_hash_salt_version: verified === null ? null : 7,
+      source: 'trial', subject_ref: 'install-1', installation_id: 'install-1', status, revoked, hardware_hash: verified,
     });
 
-    expect(await hasConflictingHardwareDuplicate(env.BROKER_DB, TRIAL_HARDWARE)).toBe(trial);
-    expect(await hasConflictingHardwareDuplicate(env.BROKER_DB, { ...TRIAL_HARDWARE, installationId: 'install-1' })).toBe(false);
-    expect(await isDiscordHardwareUsed(env.BROKER_DB, HARDWARE, OWNER)).toBe(discord);
+    expect(await isDiscordHardwareUsed(env.BROKER_DB, HARDWARE, OWNER)).toBe(used);
   });
 });

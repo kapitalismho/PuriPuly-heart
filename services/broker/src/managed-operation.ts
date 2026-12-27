@@ -4,7 +4,7 @@ import { instrumentPublicPostRoute } from './abuse-controls';
 import type { BrokerBindings, BrokerEnv } from './contract';
 import { sha256Base64Url } from './crypto';
 import { existingOrNewInstallationBindingParameters, existingOrNewInstallationBindingSql } from './installation-binding';
-import { IN_PROGRESS, runOnEntitlements } from './managed-entitlements';
+import { IN_PROGRESS } from './managed-entitlements';
 import { readJsonBody } from './public-input';
 import {
   createManagedCleanupBudget,
@@ -751,7 +751,7 @@ export async function reconcileUnknownAttempt(
        FROM managed_operations WHERE operation_id = ? AND current_attempt_index = ?
         AND state IN ('CREATE_UNKNOWN', 'RECONCILING', 'CLEANUP_REQUIRED', 'CLEAN', 'DELIVERY_PENDING', 'FAILED')`,
   ).bind(providerName, nowIso, nowIso, operationId, attemptIndex).run();
-  const claimed = await runOnEntitlements(db, [
+  const claimed = await db.batch([
     db.prepare(
       `UPDATE managed_operation_attempts SET cleanup_token = ?, cleanup_started_at = ?, legacy_cleanup_checked_at = ?, updated_at = ?
         WHERE operation_id = ? AND attempt_index = ? AND outcome <> 'cleaned'
@@ -826,7 +826,7 @@ export async function reconcileUnknownAttempt(
       clean = cleanup.ok && await verifyManagedChildKeyAbsent({ managementApiKey, keyHash: credentialRef, fetchImpl });
     }
     if (clean) {
-      await runOnEntitlements(db, [
+      await db.batch([
         db.prepare(
           `DELETE FROM managed_entitlements
             WHERE source = ? AND subject_ref = ? AND revoked = 0 AND delivered_at IS NULL AND ${IN_PROGRESS}
@@ -964,7 +964,7 @@ async function cleanLegacyManagedAttempt(
       }
       hash = found.keyHash;
     }
-    const [pinned] = await runOnEntitlements(db, [db.prepare(
+    const pinned = await db.prepare(
       `UPDATE managed_operation_attempts SET managed_credential_ref = ?, create_in_flight = 0
         WHERE id = ? AND cleanup_token = ? AND legacy_cleanup_state = 'pending'
           AND NOT EXISTS (SELECT 1 FROM managed_key_deliveries delivery
@@ -979,8 +979,8 @@ async function cleanLegacyManagedAttempt(
             WHERE other.managed_credential_ref = ? AND operation.current_attempt_index = other.attempt_index
               AND other.id <> managed_operation_attempts.id
           )`,
-    ).bind(hash, target.id, token, hash, nowIso, hash, hash)]);
-    if (Number(pinned?.meta.changes ?? 0) !== 1) return;
+    ).bind(hash, target.id, token, hash, nowIso, hash, hash).run();
+    if (Number(pinned.meta.changes ?? 0) !== 1) return;
     const cleanup = await cleanupManagedChildKey({ managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY, keyHash: hash, fetchImpl });
     if (!cleanup.ok || !(await verifyManagedChildKeyAbsent({ managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY, keyHash: hash, fetchImpl }))) return;
     await db.batch([
@@ -1008,8 +1008,7 @@ export const KEEP_IDENTITY_ONLY = `
   status = CASE status WHEN 'delivery_pending' THEN 'issuing' ELSE status END, revoked = 0,
   budget_usd = NULL, issue_ref = NULL, managed_credential_ref = NULL, reserved_at = NULL,
   creation_started_at = NULL, issued_at = NULL, expires_at = NULL, delivered_at = NULL, quarantined_at = NULL,
-  hardware_hash = NULL, hardware_hash_salt_version = NULL, release_session_ref = NULL, release_token_hash = NULL,
-  release_token_expires_at = NULL, response_claim_id = NULL`;
+  hardware_hash = NULL, hardware_hash_salt_version = NULL`;
 
 const RELEASABLE_DISCORD_ACCOUNT = `
   source = 'discord' AND status IN ('issuing', 'cleanup_required')
@@ -1022,7 +1021,7 @@ const RELEASABLE_DISCORD_ACCOUNT = `
   )`;
 
 export async function releaseFailedDiscordReservations(db: D1Database, now: Date): Promise<void> {
-  await runOnEntitlements(db, [
+  await db.batch([
     db.prepare(
       `UPDATE managed_entitlements INDEXED BY idx_managed_entitlements_unfinished SET ${KEEP_IDENTITY_ONLY}
         WHERE ${RELEASABLE_DISCORD_ACCOUNT}

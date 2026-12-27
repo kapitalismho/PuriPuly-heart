@@ -29,7 +29,6 @@ import {
   getInstallationEntitlement,
   IN_PROGRESS,
   isDiscordHardwareUsed,
-  runOnEntitlements,
 } from './managed-entitlements';
 import {
   issueManagedKey,
@@ -241,7 +240,7 @@ async function reserveResumed(
      WHERE counted_at >= ? AND counted_at < ? AND entitlement_id <> ?
   )`;
   const otherValues = [window.startIso, window.endIso, existing.entitlement_id];
-  const [counted, reopened] = await runOnEntitlements<{ others?: number }>(db, [
+  const [counted, reopened] = await db.batch<{ others?: number }>([
     db.prepare(`SELECT ${others} AS others`).bind(...otherValues),
     db
       .prepare(
@@ -359,7 +358,7 @@ async function insertReservation(
   const owner = { installationId: input.installationId, subjectRef: input.discordUserRef };
   const { maxCount, windowDays } = (await getBrokerAbuseControlsConfig(db)).newActiveEntitlementsPerDay;
   const window = getManagedDailyIssuanceCapWindow(input.now, windowDays);
-  const [known, reserved] = await runOnEntitlements(db, [
+  const [known, reserved] = await db.batch([
     db
       .prepare(`SELECT 1 AS known FROM managed_entitlements WHERE source = 'discord' AND subject_ref = ?`)
       .bind(input.discordUserRef),
@@ -379,16 +378,9 @@ async function insertReservation(
             status = excluded.status, issue_ref = excluded.issue_ref, managed_credential_ref = NULL,
             budget_usd = excluded.budget_usd, reserved_at = excluded.reserved_at, issued_at = NULL,
             expires_at = NULL, delivered_at = NULL, hardware_hash = excluded.hardware_hash,
-            hardware_hash_salt_version = excluded.hardware_hash_salt_version, release_session_ref = NULL,
-            release_token_hash = NULL, release_token_expires_at = NULL, created_at = excluded.created_at,
+            hardware_hash_salt_version = excluded.hardware_hash_salt_version, created_at = excluded.created_at,
             updated_at = excluded.updated_at
           WHERE source = 'trial' AND ${RELEASABLE}
-            AND (managed_credential_ref IS NULL OR managed_credential_ref NOT GLOB '__issue_lock__:*')
-            AND NOT EXISTS (
-              SELECT 1 FROM installation_issue_finalizations held
-               WHERE held.installation_id = managed_entitlements.installation_id
-                 AND held.managed_credential_ref IS NOT NULL
-            )
           RETURNING entitlement_id`,
       )
       .bind(
@@ -427,15 +419,14 @@ function hardware(input: DiscordReservationInput): { hash: string; saltVersion: 
 }
 
 async function releaseReservation(db: D1Database, input: DiscordReservationInput): Promise<void> {
-  await runOnEntitlements(db, [
-    db
-      .prepare(
-        `DELETE FROM managed_entitlements
-          WHERE source = 'discord' AND subject_ref = ? AND installation_id = ? AND issue_ref IS ?
-            AND revoked = 0 AND status = 'issuing' AND managed_credential_ref IS NULL AND reserved_at = ?`,
-      )
-      .bind(input.discordUserRef, input.installationId, input.sessionHash, input.now.toISOString()),
-  ]);
+  await db
+    .prepare(
+      `DELETE FROM managed_entitlements
+        WHERE source = 'discord' AND subject_ref = ? AND installation_id = ? AND issue_ref IS ?
+          AND revoked = 0 AND status = 'issuing' AND managed_credential_ref IS NULL AND reserved_at = ?`,
+    )
+    .bind(input.discordUserRef, input.installationId, input.sessionHash, input.now.toISOString())
+    .run();
 }
 
 async function keepUnknownCreation(
@@ -450,18 +441,17 @@ async function keepUnknownCreation(
     excludeOperationId: operationId,
   });
   if (shared) return false;
-  const [updated] = await runOnEntitlements(db, [
-    db
-      .prepare(
-        `UPDATE managed_entitlements
-            SET status = 'cleanup_required', delivered_at = NULL, updated_at = ?
-          WHERE source = 'discord' AND subject_ref = ? AND installation_id = ? AND issue_ref IS ?
-            AND revoked = 0 AND status = 'issuing' AND managed_credential_ref IS NULL
-          RETURNING entitlement_id`,
-      )
-      .bind(input.now.toISOString(), input.discordUserRef, input.installationId, input.sessionHash),
-  ]);
-  return updated?.results.length === 1;
+  const updated = await db
+    .prepare(
+      `UPDATE managed_entitlements
+          SET status = 'cleanup_required', delivered_at = NULL, updated_at = ?
+        WHERE source = 'discord' AND subject_ref = ? AND installation_id = ? AND issue_ref IS ?
+          AND revoked = 0 AND status = 'issuing' AND managed_credential_ref IS NULL
+        RETURNING entitlement_id`,
+    )
+    .bind(input.now.toISOString(), input.discordUserRef, input.installationId, input.sessionHash)
+    .run();
+  return updated.results.length === 1;
 }
 
 async function bindInstallation(db: D1Database, input: DiscordReservationInput): Promise<BindingConflict | null> {
@@ -578,7 +568,7 @@ export async function finalizeDiscordManagedKeyDeliveryAck(
     secrets: resolveRequestNetworkIdentitySecrets(c),
     now: new Date(),
   });
-  const [, , acknowledged, finalized] = await runOnEntitlements(db, [
+  const [, , acknowledged, finalized] = await db.batch([
     db
       .prepare(
         `UPDATE managed_entitlements

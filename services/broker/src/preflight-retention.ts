@@ -1,4 +1,3 @@
-import { runOnEntitlements } from './managed-entitlements';
 
 const CHALLENGE_PREFLIGHT_RETENTION_MS = 24 * 60 * 60 * 1000;
 
@@ -43,5 +42,5 @@ export async function deleteExpiredChallengePreflightInstallations(
       input.devicePublicKey ?? null,
       cutoffIso,
     );
-  await runOnEntitlements(db, [removal]);
+  await removal.run();
 }

@@ -48,10 +48,6 @@ export interface BrokerDailyReportConfig {
 }
 
 export interface BrokerAbuseControlsConfigValue {
-  trialChallenge: BrokerEndpointRateLimitConfig;
-  trialChallengeVerify: BrokerEndpointRateLimitConfig;
-  openrouterIssue: BrokerEndpointRateLimitConfig;
-  trialStatus: BrokerEndpointRateLimitConfig;
   discordAuthStartIp: BrokerEndpointRateLimitConfig;
   discordAuthStartInstallation: BrokerEndpointRateLimitConfig;
   discordOpenrouterIssueIp: BrokerEndpointRateLimitConfig;
@@ -96,30 +92,6 @@ export const DEFAULT_BROKER_ABUSE_CONTROLS: BrokerAbuseControlsConfigValue = {
     endpoint: 'POST /v1/puri/token',
     scope: 'installation_id',
     maxRequests: 8,
-    windowMinutes: 15,
-  },
-  trialChallenge: {
-    endpoint: 'POST /v1/trial/challenge',
-    scope: 'ip',
-    maxRequests: 10,
-    windowMinutes: 15,
-  },
-  trialChallengeVerify: {
-    endpoint: 'POST /v1/trial/challenge/verify',
-    scope: 'installation_id',
-    maxRequests: 5,
-    windowMinutes: 15,
-  },
-  openrouterIssue: {
-    endpoint: 'POST /v1/providers/openrouter/issue',
-    scope: 'installation_id',
-    maxRequests: 3,
-    windowMinutes: 15,
-  },
-  trialStatus: {
-    endpoint: 'GET /v1/trial/status',
-    scope: 'installation_id',
-    maxRequests: 30,
     windowMinutes: 15,
   },
   discordAuthStartIp: {
@@ -310,14 +282,6 @@ export const OPENROUTER_ENTITLEMENT_STATUS_VALUES = [
   'revoked',
 ] as const;
 
-export const QQ_MANAGED_ENTITLEMENT_STATUS_VALUES = [
-  'issuing',
-  'delivery_pending',
-  'active',
-  'cleanup_required',
-  'revoked',
-] as const;
-
 export const MANAGED_KEY_DELIVERY_STATUS_VALUES = [
   'pending',
   'acknowledged',
@@ -347,9 +311,6 @@ export type OpenRouterEntitlementStatus =
   (typeof OPENROUTER_ENTITLEMENT_STATUS_VALUES)[number];
 
 export type BrokerIssueSuccessSource = 'discord' | 'qq';
-
-export type QqManagedEntitlementStatus =
-  (typeof QQ_MANAGED_ENTITLEMENT_STATUS_VALUES)[number];
 
 export type ManagedKeyDeliveryStatus =
   (typeof MANAGED_KEY_DELIVERY_STATUS_VALUES)[number];
@@ -385,9 +346,6 @@ export interface OpenRouterEntitlementRecord {
   managed_credential_ref: string | null;
   issued_at: string | null;
   expires_at: string | null;
-  release_session_ref: string | null;
-  release_token_hash: string | null;
-  release_token_expires_at: string | null;
   verified_hardware_hash: string | null;
   verified_hardware_hash_salt_version: number | null;
   discord_user_ref: string | null;
@@ -403,21 +361,6 @@ export interface OpenRouterEntitlementRecord {
   discord_legacy_quarantined_at?: string | null;
 }
 
-
-export interface QqManagedEntitlementRecord {
-  qq_subject_ref: string;
-  status: QqManagedEntitlementStatus;
-  issue_ref: string;
-  managed_credential_ref: string | null;
-  budget_usd: number;
-  reserved_at: string;
-  issued_at: string | null;
-  expires_at: string | null;
-  delivered_at: string | null;
-  child_key_creation_started_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
 
 export interface ManagedKeyDeliveryRecord {
   delivery_id: string;

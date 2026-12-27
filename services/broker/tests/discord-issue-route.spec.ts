@@ -19,7 +19,7 @@ import {
   type SignedDiscordIssueRequestInput,
 } from './test-support/installation-proof';
 import { buildManagedOperationId, buildManagedOperationResumeToken } from './test-support/managed-operation';
-import { createTestBrokerEnv, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
+import { createTestBrokerEnv, insertEntitlement, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
 import { postDiscordIssue, postDiscordStart, seedBoundEd25519Installation } from './test-support/trial-api';
 
 const NOW = '2026-04-30T06:00:00.000Z';
@@ -121,7 +121,6 @@ describe('Discord key issuance', () => {
     insertInstallation(env, HOME, keyPair.devicePublicKey, 'hardware-before');
     insertEntitlement(env, {
       source: 'trial', subject_ref: HOME, installation_id: HOME, status: 'available', hardware_hash: 'hardware-before',
-      release_session_ref: 'release-session', release_token_hash: 'release-token', release_token_expires_at: THREE_MONTHS_LATER,
     });
     const signIn = await start(env, keyPair);
     upstream();
@@ -129,7 +128,7 @@ describe('Discord key issuance', () => {
     expect((await postDiscordIssue(env, await issueRequest(signIn))).status).toBe(200);
     expect(entitlements(env)).toEqual([expect.objectContaining({
       source: 'discord', subject_ref: subjectOf(ME), installation_id: HOME, status: 'delivery_pending',
-      managed_credential_ref: 'hash-child-1', hardware_hash: HARDWARE, release_session_ref: null, release_token_hash: null,
+      managed_credential_ref: 'hash-child-1', hardware_hash: HARDWARE,
     })]);
   });
 
@@ -440,9 +439,6 @@ describe('Discord key issuance', () => {
     ['the key of another account on this installation is still being cleaned up', (env) => insertEntitlement(env, {
       subject_ref: subjectOf(SOMEONE_ELSE), installation_id: HOME, status: 'cleanup_required', managed_credential_ref: 'orphan', hardware_hash: 'hardware-before',
     }), 410, alreadyIssuing],
-    ['the trial of this installation is being issued', (env) => insertEntitlement(env, {
-      source: 'trial', subject_ref: HOME, installation_id: HOME, status: 'available', managed_credential_ref: '__issue_lock__:claim',
-    }), 500, notReserved],
     ['the reservation cannot be written', (env) => env.__db.exec(
       `CREATE TRIGGER fault BEFORE UPDATE ON installations BEGIN SELECT RAISE(ABORT, 'fault'); END`,
     ), 500, notReserved],
@@ -676,17 +672,7 @@ describe('Discord key issuance', () => {
 
 const ISSUED = {
   source: 'discord', status: 'active', managed_credential_ref: 'key-before', issued_at: NOW, expires_at: THREE_MONTHS_LATER, delivered_at: NOW,
-};
-
-function insertEntitlement(env: TestBrokerEnv, fields: Record<string, string | number | null>): void {
-  const row: Record<string, string | number | null> = {
-    source: 'discord', budget_usd: 0.07, reserved_at: fields.source === 'trial' ? null : NOW, created_at: NOW, updated_at: NOW,
-    hardware_hash_salt_version: fields.hardware_hash ? 7 : null, ...fields,
-  };
-  const columns = Object.keys(row);
-  env.__db.prepare(`INSERT INTO managed_entitlements (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
-    .run(...Object.values(row));
-}
+} as const;
 
 function entitlements(env: TestBrokerEnv): Body[] {
   return env.__db.prepare('SELECT * FROM managed_entitlements ORDER BY source, subject_ref').all();

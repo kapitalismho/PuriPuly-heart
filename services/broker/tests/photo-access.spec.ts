@@ -95,7 +95,7 @@ it('delivers only a disabled, verified photo key; lost acknowledgement retries t
   expect((await post(env, ack, signToken())).status).toBe(200);
   expect((await post(env, { action: 'get' })).status).toBe(409);
   expect(upstream.creates()).toBe(1);
-  expect(env.__db.prepare('SELECT COUNT(*) AS count FROM openrouter_entitlements').get()?.count).toBe(0);
+  expect(env.__db.prepare('SELECT COUNT(*) AS count FROM managed_entitlements').get()?.count).toBe(0);
   const revoked = await post(env, { action: 'revoke', operation_id: credential.operation_id });
   expect(await revoked.json()).toMatchObject({ revoked: true });
   expect(upstream.keys.has(credential.managed_credential_ref)).toBe(false);

@@ -14,17 +14,8 @@ function seedFailedReservation() {
     `INSERT INTO installations (installation_id, device_public_key, hardware_hash, hardware_hash_salt_version, app_version, created_at, last_seen_at)
      VALUES ('install-failed', 'device-failed', 'hardware-failed', 7, '2.14.0', ?, ?)`,
   ).run(RESERVED_AT, RESERVED_AT);
-  env.__db.prepare(
-    `INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
-     VALUES (?, 'install-failed', 'issuing', ?, ?)`,
-  ).run(SUBJECT, RESERVED_AT, RESERVED_AT);
   insertEntitlement(env, {
-    installation_id: 'install-failed',
-    status: 'pending_release',
-    budget_usd: 0.07,
-    discord_user_ref: SUBJECT,
-    discord_issue_status: 'issuing',
-    discord_issue_reserved_at: RESERVED_AT,
+    subject_ref: SUBJECT, installation_id: 'install-failed', status: 'issuing', reserved_at: RESERVED_AT,
   });
   env.__db.prepare(
     `INSERT INTO managed_operations (operation_id, issue_source, subject_ref, installation_id, device_public_key, state, attempt_count,
@@ -43,9 +34,8 @@ function seedFailedReservation() {
 describe('failed Discord reservations', () => {
   it('waits for a sign-in that is reserving right now and frees an unused account a day later', async () => {
     const env = seedFailedReservation();
-    env.__db.exec('DELETE FROM openrouter_entitlements');
-    env.__db.prepare('UPDATE discord_identities SET updated_at = ?').run(new Date(NOW.getTime() - 60_000).toISOString());
-    const remaining = () => env.__db.prepare('SELECT COUNT(*) AS n FROM discord_identities').get()?.n;
+    env.__db.prepare('UPDATE managed_entitlements SET budget_usd = NULL, reserved_at = NULL, updated_at = ?').run(new Date(NOW.getTime() - 60_000).toISOString());
+    const remaining = () => env.__db.prepare('SELECT COUNT(*) AS n FROM managed_entitlements').get()?.n;
     await releaseFailedDiscordReservations(env.BROKER_DB, NOW);
     expect(remaining()).toBe(1);
     await releaseFailedDiscordReservations(env.BROKER_DB, new Date(NOW.getTime() + 24 * 60 * 60_000));

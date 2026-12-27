@@ -144,7 +144,7 @@ describe('move from stored addresses to digests', () => {
 
   it('keeps request history for the longest configured window', async () => {
     const env = createTestBrokerEnv();
-    updateAbuseControls(env, (controls) => { controls.trialStatus.windowMinutes = 10_080; });
+    updateAbuseControls(env, (controls) => { controls.qqAuthAssertIp.windowMinutes = 10_080; });
     expect(await resolveNetworkIdentityMaxWindowMinutes(env.BROKER_DB)).toBe(10_080);
   });
 });

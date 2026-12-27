@@ -8,7 +8,6 @@ import type { BrokerBindings } from './contract';
 import { encodeBase64Url, randomBase64Url, sha256Base64Url } from './crypto';
 import { DISCORD_TOKEN_URL, DISCORD_USER_URL, parseDiscordRedirectAllowlist } from './discord-oauth';
 import { MANAGED_ISSUE_TIMING_EVENT_KIND } from './issue-timing';
-import { runOnEntitlements } from './managed-entitlements';
 import {
   getManagedOperation,
   listManagedOperationAttempts,
@@ -286,7 +285,7 @@ function hasNoKey(attempts: ManagedOperationAttemptRecord[]): boolean {
 
 async function handBackToCleanup(db: D1Database, operation: ManagedOperationRecord, now: Date): Promise<void> {
   const nowIso = now.toISOString();
-  await runOnEntitlements(db, [
+  await db.batch([
     db.prepare(
       `UPDATE managed_operations
           SET state = 'FAILED', client_action = 'action_required',
@@ -316,7 +315,7 @@ async function deleteCheckedRows(
   now: Date,
 ): Promise<void> {
   const { installation_id: installationId, operation_id: operationId, source } = check;
-  await runOnEntitlements(db, [
+  await db.batch([
     db.prepare('DELETE FROM managed_entitlements WHERE source = ? AND subject_ref = ?').bind(source, subjectRef),
     db.prepare(
       `DELETE FROM broker_issue_success_events WHERE managed_credential_ref IN (

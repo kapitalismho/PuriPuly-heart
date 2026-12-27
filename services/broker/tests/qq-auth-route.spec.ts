@@ -394,15 +394,13 @@ describe('QQ auth assertion route', () => {
   });
 
   it('lets the person sign in again when the reply that creation started is lost', async () => {
-    const env = createTestBrokerEnv();
-    const batch = env.BROKER_DB.batch.bind(env.BROKER_DB);
-    const lost = vi.spyOn(env.BROKER_DB, 'batch').mockImplementation(async (statements) => {
-      const results = await batch(statements);
-      if (entitlement(env)?.creation_started_at) {
-        lost.mockRestore();
+    let lost = false;
+    const env = createTestBrokerEnv({
+      afterAll: ({ sql }) => {
+        if (lost || !/UPDATE managed_entitlements\s+SET creation_started_at = \?/u.test(sql)) return;
+        lost = true;
         throw new Error('the reply was lost');
-      }
-      return results as never;
+      },
     });
     const provider = openRouter();
 
