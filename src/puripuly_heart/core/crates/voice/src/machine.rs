@@ -246,7 +246,7 @@ impl Machine {
         let session = self.session.as_ref();
         match self.program {
             Program::Gone => session.is_none_or(Session::failed),
-            Program::Running => session.is_some_and(|session| session.running),
+            Program::Running => session.is_some_and(|session| session.running()),
             _ => false,
         }
     }
@@ -281,10 +281,10 @@ impl Machine {
             turn: number(|session| session.turn),
             state: session.map_or("disabled", |session| session.stage.as_str()),
             reason: session.and_then(|session| session.reason.clone()),
-            running: session.is_some_and(|session| session.running),
-            available: session.is_some_and(|session| session.connected),
+            running: session.is_some_and(|session| session.running()),
+            available: session.is_some_and(|session| session.connected()),
             capture_available: session.is_some_and(|session| session.microphone_since.is_some()),
-            ready: session.is_some_and(|session| session.ready),
+            ready: session.is_some_and(|session| session.ready()),
             last_command: self.last_command.clone(),
             last_decision: self.last_decision.clone(),
             last_terminal: self.last_terminal.clone(),
@@ -376,7 +376,7 @@ impl Machine {
         let Some(session) = self.session.as_mut().filter(|session| !session.failed()) else {
             return;
         };
-        if session.connected {
+        if session.connected() {
             let mut loss = session.noted("lost", Some(reason.into()), false);
             loss.turn.number = 0;
             self.last_loss = Some(loss);
@@ -476,7 +476,7 @@ impl Machine {
     }
 
     fn now_ready(&mut self, now: Time, turn: Turn) {
-        if !self.session.as_ref().is_some_and(|session| session.ready) {
+        if !self.session.as_ref().is_some_and(|session| session.ready()) {
             return;
         }
         newest(&mut self.newest, turn);
@@ -515,7 +515,7 @@ impl Machine {
         match news {
             Microphone::Open => {
                 if let Some(session) = &mut self.session {
-                    let already = session.ready;
+                    let already = session.ready();
                     session.microphone(Some(now));
                     if !already {
                         self.now_ready(now, turn);
@@ -688,7 +688,7 @@ impl Machine {
         let writes = text.is_some() || self.written;
         self.written = text.is_some();
         self.effects.push(Effect::Sound(cue));
-        let reachable = self.session.as_ref().is_some_and(|session| session.running);
+        let reachable = self.session.as_ref().is_some_and(|session| session.running());
         if reachable && self.program == Program::Running {
             self.effects.push(Effect::Pulse(cue));
             if writes {

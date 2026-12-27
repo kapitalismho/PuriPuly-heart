@@ -59,9 +59,6 @@ pub struct Session {
     pub ms: u64,
     pub epoch: u64,
     pub turn: u64,
-    pub running: bool,
-    pub connected: bool,
-    pub ready: bool,
     pub microphone_since: Option<Time>,
     clock_origin: i64,
     last_epoch: u64,
@@ -89,9 +86,6 @@ impl Session {
             ms: 0,
             epoch: 0,
             turn: 0,
-            running: false,
-            connected: false,
-            ready: false,
             microphone_since: None,
             clock_origin: 0,
             last_epoch: 0,
@@ -111,6 +105,18 @@ impl Session {
         self.stage == Stage::Failed
     }
 
+    pub fn running(&self) -> bool {
+        !matches!(self.stage, Stage::Starting | Stage::Failed)
+    }
+
+    pub fn connected(&self) -> bool {
+        self.running() && !self.stage.unconnected()
+    }
+
+    pub fn ready(&self) -> bool {
+        self.stage == Stage::Admitted && self.microphone_since.is_some()
+    }
+
     fn at(&self, ms: u64) -> i64 {
         self.clock_origin.saturating_add_unsigned(ms)
     }
@@ -125,9 +131,6 @@ impl Session {
     pub fn fail(&mut self, reason: Reason) {
         self.stage = Stage::Failed;
         self.reason = Some(reason);
-        self.running = false;
-        self.connected = false;
-        self.ready = false;
         self.microphone_since = None;
     }
 
@@ -136,12 +139,11 @@ impl Session {
             (Some(_), Some(earlier)) => Some(earlier),
             (since, _) => since.filter(|_| self.stage.holding()),
         };
-        self.ready = self.stage == Stage::Admitted && self.microphone_since.is_some();
     }
 
     fn allows(&self, frame: &Frame) -> bool {
         let Frame { epoch, turn, .. } = *frame;
-        let same_epoch = self.connected && epoch == self.epoch;
+        let same_epoch = self.connected() && epoch == self.epoch;
         let same_turn = same_epoch && turn == self.turn;
         match frame.kind {
             Kind::Started { .. } => self.stage == Stage::Starting && (epoch, turn) == (0, 0),
@@ -198,10 +200,9 @@ impl Session {
         }
         if self.opens(&frame) && frame.kind == Kind::Rearmed {
             self.last_epoch = frame.epoch;
-            self.connected = true;
         }
         let happened = now.0.saturating_sub(lag.max(0).unsigned_abs());
-        let complete = self.ready
+        let complete = self.ready()
             && self
                 .microphone_since
                 .is_some_and(|since| since.0 <= happened);
@@ -210,12 +211,10 @@ impl Session {
         self.reason = None;
         if frame.kind != Kind::Admitted {
             self.microphone_since = None;
-            self.ready = false;
         }
         let gesture = match frame.kind {
             Kind::Started { .. } => {
                 self.stage = Stage::Started;
-                self.running = true;
                 return Ok(None);
             }
             Kind::Waiting(lack) => {
@@ -234,7 +233,6 @@ impl Session {
             }
             Kind::Admitted => {
                 self.stage = Stage::Admitted;
-                self.ready = self.microphone_since.is_some();
                 Gesture::Admitted
             }
             Kind::Released => {
@@ -248,7 +246,6 @@ impl Session {
             }
             Kind::Lost(lack) => {
                 self.stage = Stage::Lost;
-                self.connected = false;
                 self.reason = Some(lack.as_str().into());
                 Gesture::Lost(lack.as_str())
             }
