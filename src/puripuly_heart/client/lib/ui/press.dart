@@ -53,7 +53,6 @@ class Pressable extends StatefulWidget {
     super.key,
     required this.builder,
     this.onTap,
-    this.onSecondaryTap,
     this.cursor,
     this.focusable = true,
     this.radius = 0,
@@ -66,7 +65,6 @@ class Pressable extends StatefulWidget {
 
   final Widget Function(BuildContext context, bool hover, bool down) builder;
   final VoidCallback? onTap;
-  final VoidCallback? onSecondaryTap;
   final MouseCursor? cursor;
   final bool focusable;
   final double radius;
@@ -136,7 +134,6 @@ class _PressableState extends State<Pressable> {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = widget.onTap != null;
     Widget child = KeyedSubtree(
       key: _content,
       child: widget.builder(context, _hover, _pointer != null),
@@ -151,7 +148,7 @@ class _PressableState extends State<Pressable> {
         child: child,
       );
     }
-    if (!enabled && widget.onSecondaryTap == null) {
+    if (widget.onTap == null) {
       return MouseRegion(
         cursor: widget.cursor ?? MouseCursor.defer,
         child: child,
@@ -160,22 +157,21 @@ class _PressableState extends State<Pressable> {
     final cursor = widget.cursor ?? SystemMouseCursors.click;
     final face = Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: enabled ? _down : null,
+      onPointerDown: _down,
       onPointerUp: (_) => _release(),
       onPointerCancel: (_) => _release(),
       child: GestureDetector(
         excludeFromSemantics: true,
         behavior: HitTestBehavior.opaque,
-        onTap: enabled ? _tap : null,
+        onTap: _tap,
         onTapCancel: _release,
-        onSecondaryTap: widget.onSecondaryTap,
         child: child,
       ),
     );
     return Semantics(
       container: true,
       button: true,
-      enabled: enabled,
+      enabled: true,
       selected: widget.selected,
       toggled: widget.toggled,
       label: widget.label,
@@ -183,7 +179,6 @@ class _PressableState extends State<Pressable> {
       onTap: _tap,
       child: widget.focusable
           ? FocusableActionDetector(
-              enabled: enabled,
               mouseCursor: cursor,
               onShowHoverHighlight: (value) => setState(() => _hover = value),
               onShowFocusHighlight: (value) => setState(() => _focus = value),
@@ -199,7 +194,7 @@ class _PressableState extends State<Pressable> {
             )
           : MouseRegion(
               cursor: cursor,
-              onEnter: (_) => setState(() => _hover = enabled),
+              onEnter: (_) => setState(() => _hover = true),
               onExit: (_) => setState(() => _hover = false),
               child: face,
             ),

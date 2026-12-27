@@ -59,7 +59,7 @@ ORIGIN = time.perf_counter()
 TRACE_NAME = "caption-motion-timing.json"
 TRACE_MAX_RECORDS = 512
 TRACE_MAX_BYTES = 2 * 1024 * 1024
-TRACE_LOSS_FIELDS = ("dropped_records", "logger_dropped_records", "reliable_delivery_failures")
+TRACE_LOSS_FIELDS = ("dropped_records", "logger_dropped_records")
 TRACE_FAILURE_FIELDS = ("primary_failure_reason", "cleanup_failure_reason")
 TIMED_STAGES = {
     "render_returned": ("success", ("cpu_prepare_us", "cpu_render_us")),
@@ -536,6 +536,7 @@ def read_native_trace(log_dir, reached_ready, exit_code, windows, *, probe_compl
         or not isinstance(payload.get("records"), list)
         or len(payload["records"]) > TRACE_MAX_RECORDS
         or not all(nonnegative_int(payload.get(key)) for key in TRACE_LOSS_FIELDS)
+        or not nonnegative_int(payload.get("reliable_delivery_failures", 0))
         or not all(
             key in payload and (payload[key] is None or isinstance(payload[key], str))
             for key in TRACE_FAILURE_FIELDS
@@ -557,8 +558,10 @@ def read_native_trace(log_dir, reached_ready, exit_code, windows, *, probe_compl
     payload["final_input_revisions_without_complete_handoff_timing"] = missing
     if not reached_ready:
         payload["status"] = "init_failed"
-    elif any(payload[key] for key in TRACE_LOSS_FIELDS) or any(
-        record["sequence"] != sequence for sequence, record in enumerate(records, 1)
+    elif (
+        any(payload[key] for key in TRACE_LOSS_FIELDS)
+        or payload.get("reliable_delivery_failures", 0)
+        or any(record["sequence"] != seq for seq, record in enumerate(records, 1))
     ):
         payload.update(status="lost", reason="reported_loss_or_sequence_gap")
     elif (

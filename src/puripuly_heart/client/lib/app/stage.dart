@@ -38,10 +38,9 @@ final class PanelSpec {
 const pageStep = 641.0;
 
 class Board extends StatefulWidget {
-  const Board({super.key, required this.panels, this.animate = true});
+  const Board({super.key, required this.panels});
 
   final List<PanelSpec> panels;
-  final bool animate;
 
   @override
   State<Board> createState() => _BoardState();
@@ -54,7 +53,7 @@ class _BoardState extends State<Board> {
   @override
   void initState() {
     super.initState();
-    _enters = widget.animate && context.app.nav.arrival != Arrival.still;
+    _enters = context.app.nav.arrival != Arrival.still;
     _grows = _enters && growthOrigin() != null;
   }
 

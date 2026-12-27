@@ -40,7 +40,7 @@ final class PreviewCover extends CoverPage {
         (
           'Notices',
           [
-            ('Listening consent', () => page(ConsentCover.listening(() {}))),
+            ('Listening consent', () => page(ConsentCover(() {}))),
             ('Direct Link', () => page(LinkNotice(() {}))),
             ('Voice Control', () => preview.showVoice(VoicePreview.notice)),
             ('Founder letter', () => page(LetterCover())),

@@ -285,13 +285,8 @@ impl<R: Runtime> Core<R> {
 
     fn captioned(&self) -> Switched {
         let status = &self.captions;
-        let ready = status.running
-            && status.visible
-            && status.lifecycle == captions::Lifecycle::Connected
-            && status.effective.is_some();
-        let stopped = !status.running
-            && status.lifecycle == captions::Lifecycle::Off
-            && status.effective.is_none();
+        let ready = status.lifecycle == captions::Lifecycle::Connected;
+        let stopped = status.lifecycle == captions::Lifecycle::Off;
         let converged = if status.wanted { ready } else { stopped };
         Switched::new((status.wanted, ready), converged, || {
             let cause = status.cause.map(captions::Cause::as_str);

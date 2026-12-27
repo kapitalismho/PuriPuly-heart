@@ -15,7 +15,7 @@ mod words;
 pub use child::Renderers;
 pub use machine::{Command, Unavailable};
 pub use owner::{CaptionsHandle, Guides, Setup, start};
-pub use program::Programs;
+pub use program::{Programs, steamvr_absent};
 pub use puripuly_messages::renderer::{Calibration, ReadingScheme, ReadingSpan};
 pub use retry::{Episode, Retry};
 pub use status::*;

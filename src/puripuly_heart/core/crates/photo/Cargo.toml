@@ -19,7 +19,6 @@ puripuly-secrets.workspace = true
 puripuly-settings.workspace = true
 base64 = "0.22"
 dunce = "1"
-futures-util = { version = "0.3", default-features = false }
 http-body = "1"
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 log.workspace = true

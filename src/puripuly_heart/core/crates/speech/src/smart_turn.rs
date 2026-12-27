@@ -163,6 +163,7 @@ impl SmartTurnModel {
                 let builder = builder
                     .with_intra_threads(2)?
                     .with_parallel_execution(false)?
+                    .with_memory_pattern(false)?
                     .with_config_entry("session.force_spinning_stop", "1")?;
                 if is_x86_feature_detected!("avx512vnni") || is_x86_feature_detected!("avxvnni") {
                     Ok(builder)

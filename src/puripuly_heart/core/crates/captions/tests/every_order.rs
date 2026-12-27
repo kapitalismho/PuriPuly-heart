@@ -918,7 +918,7 @@ fn a_window_that_stays_hidden_is_opened_once_more() {
     assert!(renderer.starts(10, exited(1)));
     let status = renderer.machine.status();
     assert_eq!(
-        (status.lifecycle, status.recovering),
+        (status.lifecycle, status.recovering()),
         (Lifecycle::Recovering, Some(Cause::WindowRevealLost))
     );
     renderer.effects(10, failed(FailureReason::WindowRevealLost));

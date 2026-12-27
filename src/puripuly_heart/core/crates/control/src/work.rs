@@ -590,11 +590,11 @@ impl<R: Runtime> Shared<R> {
         OverlayOutput {
             desired: status.wanted,
             lifecycle: lifecycle(status.lifecycle),
-            running: status.running,
-            presented: status.visible,
+            running: status.running(),
+            presented: status.effective.is_some(),
             attempting: status.attempting.or(status.effective).map(overlay_target),
             compatibility: status.compatibility,
-            desktop_visible: status.effective == Some(captions::Target::Desktop) && status.visible,
+            desktop_visible: status.effective == Some(captions::Target::Desktop),
             generation: None,
             failure_reason: status.cause.map(|cause| cause.as_str().to_owned()),
             failure: status
@@ -603,7 +603,7 @@ impl<R: Runtime> Shared<R> {
                 .map(|failure| Diagnostic(self.failures.report(failure))),
             restart_scheduled: status.restarting,
             fell_back: status.fallback.is_some(),
-            recovering: status.recovering.map(|cause| cause.as_str().to_owned()),
+            recovering: status.recovering().map(|cause| cause.as_str().to_owned()),
             stopping: false,
             calibrating: status.draft.is_some(),
         }

@@ -477,8 +477,8 @@ class _LanguageCellState extends State<LanguageCell>
               return child!;
             }
             final way = Offset(
-              _way.dx * box.maxWidth * .7 * widget.roll.far,
-              _way.dy * box.maxHeight * widget.roll.far,
+              _way.dx * box.maxWidth * .7,
+              _way.dy * box.maxHeight,
             );
             final rolls = _way != Offset.zero;
             final entering = Curve$.cubic.transform(

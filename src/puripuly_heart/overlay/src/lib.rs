@@ -27,9 +27,8 @@ pub use openvr::{
 };
 pub use pipe::{Line, Pipe, PipeError};
 pub use presentation::{
-    AdapterIdentity, AdapterMatch, CompositorAttribution, PendingPresentationDiagnostics,
-    PhysicalHmdVisibility, PresentationBackend, PresentationCause, PresentationCauseChannel,
-    PresentationCauseKind, PresentationCauses, PresentationCorrelation,
+    AdapterIdentity, AdapterMatch, PhysicalHmdVisibility, PresentationBackend, PresentationCause,
+    PresentationCauseChannel, PresentationCauseKind, PresentationCauses, PresentationCorrelation,
     PresentationDiagnosticRecord, PresentationDiagnostics, PresentationOutcome, PresentationStage,
     PresentationStrategy, ReadinessCancellation, ReadinessOutcome,
 };
@@ -41,9 +40,9 @@ pub use quiet_tail::{
 pub use renderer::WindowsBundledFontCollection;
 pub use renderer::{
     bundled_font_dir_candidates, runtime_bundled_font_dirs, BlockBounds, BundledFaceId,
-    BundledFaceSet, CaptionBlock, CaptionBlockVariant, CaptionChannel, CaptionDebugOverlay,
-    CaptionLayoutPolicy, CaptionLayoutResult, CaptionLineLayout, CaptionPresentation,
-    CaptionRenderError, CaptionRenderer, DamageBand, FontFallbackReason, FontLanguageBucket,
+    BundledFaceSet, CaptionBlock, CaptionBlockVariant, CaptionChannel, CaptionLayoutPolicy,
+    CaptionLayoutResult, CaptionLineLayout, CaptionPresentation, CaptionRenderError,
+    CaptionRenderer, DamageBand, FontFallbackReason, FontLanguageBucket,
     FontResolver, FontSource, FontWeight, RenderedFrame, ScrollSource, ResolvedFontStyle, SpeakerDividerBand,
     SpeakerStyle, StyleBucketSourceCount, TextFamilyKey, TextLocaleKey, TextStyleDescriptor,
     TextStyleKey, VisibleCaptionBlock, BUNDLED_FONT_FILE_NAMES,
@@ -56,5 +55,5 @@ pub use runtime::{
 pub use state::{
     NativeFreshRenderGenerations, OverlayCalibration, OverlayPresentationBlock,
     OverlayPresentationBlockVariant, OverlayPresentationCalibration, OverlayPresentationSnapshot,
-    OverlayScene, OverlaySlot, OverlayState, OverlayStateSnapshot, SemanticRetirementFrontier,
+    OverlayScene, OverlaySlot, OverlayState, SemanticRetirementFrontier,
 };

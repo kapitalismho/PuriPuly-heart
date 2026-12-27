@@ -178,7 +178,7 @@ pub enum Notice {
     Gemma(Arc<gemma::Status>),
     Turn(Arc<Turn>),
     Withdrawn(TurnId),
-    ChatboxSent(Option<TurnId>),
+    ChatboxSent(TurnId),
     Managed(accounts::Status),
     ManagedKeyChanged,
     TrialUsedUp,
@@ -204,10 +204,7 @@ pub struct Configured {
 pub trait Runtime: Send + Sync + 'static {
     fn configure(&self, configuration: Configuration) -> impl Future<Output = Configured> + Send;
 
-    fn use_service(
-        &self,
-        service: Option<ServiceConfig>,
-    ) -> impl Future<Output = Result<(), Failure>> + Send;
+    fn use_service(&self, service: Option<ServiceConfig>) -> impl Future<Output = ()> + Send;
 
     fn probe(&self, request: Request) -> impl Future<Output = Result<Answer, Failure>> + Send;
 
@@ -370,5 +367,5 @@ pub trait Runtime: Send + Sync + 'static {
         order: LinkOrder,
     ) -> impl Future<Output = Result<LinkAnswer, link::Stopped>> + Send;
 
-    fn close(&self, part: Part) -> impl Future<Output = Result<(), Failure>> + Send;
+    fn close(&self, part: Part) -> impl Future<Output = ()> + Send;
 }

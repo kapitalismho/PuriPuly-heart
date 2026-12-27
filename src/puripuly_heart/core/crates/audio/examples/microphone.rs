@@ -6,7 +6,7 @@ use puripuly_audio::microphone::{
     Choice, Microphone, Purpose, Setup, Stage, Way, from_environment,
 };
 use puripuly_base::Clock;
-use puripuly_base::speech::{Arrival, RATE, SoundSource};
+use puripuly_base::speech::{Arrival, BLOCK, Interruption, RATE, SoundSource};
 use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WasapiError, WaveFormat};
 
 const USAGE: &str = "microphone list
@@ -187,7 +187,6 @@ async fn open(options: Options) -> Result<()> {
         Ok(listener) => listener,
         Err(failure) => bail!("{}", serde_json::to_string_pretty(&*failure)?),
     };
-    let levels = microphone.clone();
     let seconds = options.seconds.unwrap_or(5.0);
     let write = options.write;
     tokio::task::spawn_blocking(move || -> Result<()> {
@@ -198,6 +197,9 @@ async fn open(options: Options) -> Result<()> {
             match listener.next(Duration::from_millis(100)) {
                 Arrival::Sound(piece) => heard.sound(piece.at.0, &piece.samples)?,
                 Arrival::Interrupted(interruption) => {
+                    if !matches!(interruption, Interruption::Lost { .. }) {
+                        heard.level = Level::default();
+                    }
                     println!("{:6} ms  {interruption:?}", clock.now().0);
                 }
                 Arrival::Nothing => {}
@@ -205,7 +207,7 @@ async fn open(options: Options) -> Result<()> {
             }
             if said.elapsed() >= Duration::from_secs(1) {
                 said = Instant::now();
-                println!("{:6} ms  level {:.4}", clock.now().0, levels.level());
+                println!("{:6} ms  level {:.4}", clock.now().0, heard.level.last);
             }
         }
         heard.finish()
@@ -219,6 +221,25 @@ async fn open(options: Options) -> Result<()> {
     Ok(())
 }
 
+#[derive(Default)]
+struct Level {
+    measured: usize,
+    peak: f32,
+    last: f32,
+}
+
+impl Level {
+    fn sample(&mut self, amplitude: f32) {
+        self.peak = self.peak.max(amplitude);
+        self.measured += 1;
+        if self.measured == BLOCK {
+            self.last = self.peak.min(1.0);
+            self.measured = 0;
+            self.peak = 0.0;
+        }
+    }
+}
+
 struct Heard {
     file: Option<hound::WavWriter<std::io::BufWriter<std::fs::File>>>,
     next: u64,
@@ -226,6 +247,17 @@ struct Heard {
     samples: u64,
     peak: f32,
     squares: f64,
+    level: Level,
+}
+
+#[test]
+fn level_is_the_peak_of_the_last_complete_block() {
+    let mut heard = Heard::new(None).unwrap();
+    heard.sound(0, &[-1.2; BLOCK]).unwrap();
+    heard.sound(BLOCK as u64, &[0.25; BLOCK - 1]).unwrap();
+    assert_eq!(heard.level.last, 1.0);
+    heard.sound((2 * BLOCK - 1) as u64, &[-0.5, 0.8]).unwrap();
+    assert_eq!(heard.level.last, 0.5);
 }
 
 impl Heard {
@@ -245,6 +277,7 @@ impl Heard {
             samples: 0,
             peak: 0.0,
             squares: 0.0,
+            level: Level::default(),
         })
     }
 
@@ -264,7 +297,9 @@ impl Heard {
         self.next = at + samples.len() as u64;
         self.samples += samples.len() as u64;
         for sample in samples {
-            self.peak = self.peak.max(sample.abs());
+            let amplitude = sample.abs();
+            self.peak = self.peak.max(amplitude);
+            self.level.sample(amplitude);
             self.squares += f64::from(*sample).powi(2);
             if let Some(file) = &mut self.file {
                 file.write_sample(*sample)?;

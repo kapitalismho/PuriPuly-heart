@@ -15,6 +15,6 @@ mod windows_devices;
 pub use audience::Hold;
 pub use choice::{Choice, DIRECTSOUND, MME, WASAPI, WASAPI_COMPATIBILITY, Way};
 pub use listing::{Endpoint, Found, Legacy, Listing, Shown};
-pub use opener::{Attempt, Ending, Outcome, Stage, Status, Step};
-pub use owner::{Microphone, Purpose, Setup, State};
+pub use opener::{Attempt, Ending, Outcome, Stage, State, Step};
+pub use owner::{Microphone, Purpose, Setup};
 pub use system::{Microphones, STAND_IN, STAND_IN_SCRIPT, Stream, from_environment};

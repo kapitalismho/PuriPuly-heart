@@ -103,29 +103,13 @@ struct Service {
 struct ReadingGuides(ReadingsHandle);
 
 impl Guides for ReadingGuides {
-    fn guide(&self, request: &GuideRequest) -> Guide {
-        match annotated(&self.0, &request.text, &request.language, &request.heard) {
+    fn guide(&self, asked: &GuideRequest) -> Guide {
+        match self.0.annotate(&asked.text, &asked.language, &asked.heard) {
             readings::Answer::Unreadable => Guide::None,
             readings::Answer::Later => Guide::Pending,
             readings::Answer::Now(annotation) => Guide::Ready(spans(&annotation)),
         }
     }
-}
-
-fn annotated(
-    readings: &ReadingsHandle,
-    text: &Arc<str>,
-    language: &str,
-    heard: &[LanguageRun],
-) -> readings::Answer {
-    let runs: Vec<_> = heard
-        .iter()
-        .map(|run| readings::LanguageRun {
-            text: &text[run.text.clone()],
-            language: &run.language,
-        })
-        .collect();
-    readings.annotate(text, language, &runs)
 }
 
 fn spans(annotation: &Annotation) -> Arc<[ReadingSpan]> {
@@ -455,7 +439,7 @@ async fn tell_vrchat(
                 continue;
             }
             VrchatEvent::OscDisabled(disabled) => Notice::OscDisabled(disabled),
-            VrchatEvent::Sent(turn) => Notice::ChatboxSent(Some(turn)),
+            VrchatEvent::Sent(turn) => Notice::ChatboxSent(turn),
             VrchatEvent::Failed(incident) => {
                 failures.report_as(
                     &incident.failure,
@@ -555,7 +539,7 @@ impl Runtime for Parts {
         }
     }
 
-    async fn use_service(&self, service: Option<ServiceConfig>) -> Result<(), Failure> {
+    async fn use_service(&self, service: Option<ServiceConfig>) {
         let selection = match &service {
             Some(ServiceConfig::Gemma(selection)) => Some(selection.clone()),
             _ => None,
@@ -579,7 +563,6 @@ impl Runtime for Parts {
         });
         self.demand.choose(selection);
         self.turns.serve(translator).await;
-        Ok(())
     }
 
     async fn probe(&self, request: Request) -> Result<Answer, Failure> {
@@ -764,7 +747,7 @@ impl Runtime for Parts {
     }
 
     fn annotate(&self, text: &Arc<str>, language: &str, heard: &[LanguageRun]) -> readings::Answer {
-        annotated(&self.readings, text, language, heard)
+        self.readings.annotate(text, language, heard)
     }
 
     async fn rediscover(&self) -> vrchat::Rediscovery {
@@ -906,7 +889,7 @@ impl Runtime for Parts {
         })
     }
 
-    async fn close(&self, part: Part) -> Result<(), Failure> {
+    async fn close(&self, part: Part) {
         match part {
             Part::Voice => self.voice.close().await,
             Part::Link => self.link.link.close().await,
@@ -939,6 +922,5 @@ impl Runtime for Parts {
             Part::Vrchat => self.vrchat.close().await,
             Part::Accounts => self.accounts.close().await,
         }
-        Ok(())
     }
 }

@@ -44,7 +44,6 @@ pub type Follow = Pin<Box<dyn Future<Output = Result<mpsc::Receiver<Map>, Reques
 pub type Reply = Pin<Box<dyn Future<Output = Result<Map, RequestError>> + Send>>;
 
 pub trait Handler: Send + Sync + 'static {
-    fn prepare(&self) -> Pin<Box<dyn Future<Output = ()> + Send>>;
     fn notify(&self, event: HostEvent);
     fn request(&self, method: Method) -> Reply;
     fn follow(&self, wanted: Subscription) -> Follow;
@@ -54,7 +53,7 @@ pub trait Handler: Send + Sync + 'static {
 pub enum HostEvent {
     Joined(Client),
     Left(Client),
-    FeedsChanged(Client),
+    FeedsChanged,
     Command {
         client: Client,
         command: CommandMessage,

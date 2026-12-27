@@ -93,16 +93,13 @@ class KeyCap extends StatelessWidget {
     super.key,
     this.size = KeySize.plain,
     this.note = '',
-    this.trailing,
     this.on = false,
     this.tone = KeyTone.normal,
     this.onTap,
-    this.onSecondaryTap,
     this.height,
     this.width,
     this.textSize,
     this.enabled = true,
-    this.held = false,
     this.depth,
     this.onBlocked,
     this.strong,
@@ -115,16 +112,13 @@ class KeyCap extends StatelessWidget {
   final String label;
   final KeySize size;
   final String note;
-  final Widget? trailing;
   final bool on;
   final KeyTone tone;
   final VoidCallback? onTap;
-  final VoidCallback? onSecondaryTap;
   final double? height;
   final double? width;
   final double? textSize;
   final bool enabled;
-  final bool held;
   final double? depth;
   final VoidCallback? onBlocked;
   final bool? strong;
@@ -166,11 +160,9 @@ class KeyCap extends StatelessWidget {
         calm: size == KeySize.middle,
       ),
       on: on,
-      held: held,
       width: width ?? double.infinity,
       height: height ?? size.height,
       onTap: !enabled ? onBlocked : (tone == KeyTone.still ? null : onTap),
-      onSecondaryTap: onSecondaryTap,
       label: note.isEmpty ? label : '$label, $note',
       child: Padding(
         padding: EdgeInsets.symmetric(
@@ -180,17 +172,7 @@ class KeyCap extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Flexible(
-              child: trailing == null
-                  ? text
-                  : Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Flexible(child: text),
-                        trailing!,
-                      ],
-                    ),
-            ),
+            Flexible(child: text),
             if (note.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -403,7 +385,6 @@ class Mark extends StatefulWidget {
     this.slow = false,
     this.color,
     this.share = 1,
-    this.inset = 12,
     this.animate = true,
   });
 
@@ -412,7 +393,6 @@ class Mark extends StatefulWidget {
   final bool slow;
   final Color? color;
   final double share;
-  final double inset;
   final bool animate;
 
   @override
@@ -464,7 +444,6 @@ class _MarkState extends State<Mark> with SingleTickerProviderStateMixin {
       delay: _delay / (_delay + _length),
       color: widget.color ?? Tones.of(context).stroke,
       share: widget.share,
-      inset: widget.inset,
     ),
     child: widget.child,
   );
@@ -476,14 +455,13 @@ class _MarkPainter extends CustomPainter {
     required this.delay,
     required this.color,
     required this.share,
-    required this.inset,
   }) : super(repaint: fill);
 
   final Animation<double> fill;
   final double delay;
   final Color color;
   final double share;
-  final double inset;
+  static const _inset = 12.0;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -492,12 +470,12 @@ class _MarkPainter extends CustomPainter {
         : Curve$.cubic.transform(
             ((fill.value - delay) / (1 - delay)).clamp(0, 1),
           );
-    final width = (size.width + inset * 2) * progress * share;
+    final width = (size.width + _inset * 2) * progress * share;
     if (width <= 0) {
       return;
     }
     final full = Rect.fromLTWH(
-      -inset,
+      -_inset,
       size.height * .52,
       width,
       size.height * .44,
@@ -510,7 +488,7 @@ class _MarkPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MarkPainter old) =>
-      old.color != color || old.share != share || old.inset != inset;
+      old.color != color || old.share != share;
 }
 
 class Well extends StatelessWidget {
@@ -519,28 +497,21 @@ class Well extends StatelessWidget {
     this.height,
     this.child,
     this.padding = const EdgeInsets.fromLTRB(26, 6, 26, 0),
-    this.radius = 18,
-    this.enabled = true,
     this.warn = false,
-    this.lit = false,
   });
 
   final double? height;
   final Widget? child;
   final EdgeInsets padding;
-  final double radius;
-  final bool enabled;
   final bool warn;
-  final bool lit;
 
   @override
   Widget build(BuildContext context) {
     final tones = Tones.of(context);
-    final well = CustomPaint(
+    return CustomPaint(
       painter: warn
-          ? _WellPainter(tones.warn, tones.warnEdge, radius)
-          : _WellPainter(tones.well, tones.edge, radius),
-      foregroundPainter: lit ? _RimPainter(tones.primary, radius) : null,
+          ? _WellPainter(tones.warn, tones.warnEdge, 18)
+          : _WellPainter(tones.well, tones.edge, 18),
       child: SizedBox(
         height: height,
         child: Padding(
@@ -549,33 +520,7 @@ class Well extends StatelessWidget {
         ),
       ),
     );
-    return enabled
-        ? well
-        : IgnorePointer(child: Opacity(opacity: .45, child: well));
   }
-}
-
-class _RimPainter extends CustomPainter {
-  const _RimPainter(this.color, this.radius);
-
-  final Color color;
-  final double radius;
-
-  @override
-  void paint(Canvas canvas, Size size) => canvas.drawRRect(
-    RRect.fromRectAndRadius(
-      (Offset.zero & size).deflate(1.5),
-      Radius.circular(radius - 1.5),
-    ),
-    Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
-      ..color = color,
-  );
-
-  @override
-  bool shouldRepaint(_RimPainter old) =>
-      old.color != color || old.radius != radius;
 }
 
 class _WellPainter extends CustomPainter {
@@ -613,7 +558,7 @@ class _WellPainter extends CustomPainter {
       old.color != color || old.shadow != shadow || old.radius != radius;
 }
 
-class Entry extends StatelessWidget {
+class Entry extends StatefulWidget {
   const Entry({
     super.key,
     required this.controller,
@@ -625,13 +570,10 @@ class Entry extends StatelessWidget {
     this.onSubmitted,
     this.onChanged,
     this.obscure = false,
-    this.multiline = false,
     this.expands = false,
     this.maxLength,
     this.formatters,
     this.lineHeight,
-    this.align = TextAlign.start,
-    this.autofocus = false,
     this.readOnly = false,
     this.color,
     this.cursor,
@@ -646,31 +588,19 @@ class Entry extends StatelessWidget {
   final ValueChanged<String>? onSubmitted;
   final ValueChanged<String>? onChanged;
   final bool obscure;
-  final bool multiline;
   final bool expands;
   final int? maxLength;
   final List<TextInputFormatter>? formatters;
   final double? lineHeight;
-  final TextAlign align;
-  final bool autofocus;
   final bool readOnly;
   final Color? color;
   final Color? cursor;
 
   @override
-  Widget build(BuildContext context) => _EntryField(entry: this);
+  State<Entry> createState() => _EntryState();
 }
 
-class _EntryField extends StatefulWidget {
-  const _EntryField({required this.entry});
-
-  final Entry entry;
-
-  @override
-  State<_EntryField> createState() => _EntryFieldState();
-}
-
-class _EntryFieldState extends State<_EntryField>
+class _EntryState extends State<Entry>
     implements TextSelectionGestureDetectorBuilderDelegate {
   @override
   final editableTextKey = GlobalKey<EditableTextState>();
@@ -679,7 +609,7 @@ class _EntryFieldState extends State<_EntryField>
   final _scroll = ScrollController();
   final _undo = UndoHistoryController();
 
-  FocusNode get _focus => widget.entry.focusNode ?? (_own ??= FocusNode());
+  FocusNode get _focus => widget.focusNode ?? (_own ??= FocusNode());
 
   @override
   bool get forcePressEnabled => false;
@@ -697,7 +627,7 @@ class _EntryFieldState extends State<_EntryField>
 
   @override
   Widget build(BuildContext context) {
-    final entry = widget.entry;
+    final entry = widget;
     final tones = Tones.of(context);
     final base = DefaultTextStyle.of(context).style;
     final style = base.copyWith(
@@ -727,11 +657,9 @@ class _EntryFieldState extends State<_EntryField>
         obscuringCharacter: '•',
         autocorrect: false,
         enableSuggestions: false,
-        maxLines: entry.expands ? null : (entry.multiline ? null : 1),
+        maxLines: entry.expands ? null : 1,
         minLines: entry.expands ? null : 1,
         expands: entry.expands,
-        textAlign: entry.align,
-        autofocus: entry.autofocus,
         readOnly: entry.readOnly,
         selectAllOnFocus: false,
         inputFormatters: [
@@ -739,14 +667,14 @@ class _EntryFieldState extends State<_EntryField>
             LengthLimitingTextInputFormatter(length),
           ...?entry.formatters,
         ],
-        keyboardType: entry.multiline || entry.expands
+        keyboardType: entry.expands
             ? TextInputType.multiline
             : TextInputType.text,
-        textInputAction: entry.multiline || entry.expands
+        textInputAction: entry.expands
             ? TextInputAction.newline
             : TextInputAction.done,
         onChanged: entry.onChanged,
-        onEditingComplete: entry.multiline || entry.expands ? null : () {},
+        onEditingComplete: entry.expands ? null : () {},
         onSubmitted: entry.onSubmitted,
         contextMenuBuilder: (menu, state) => EntryMenu(
           from: context,
@@ -778,7 +706,7 @@ class _EntryFieldState extends State<_EntryField>
       child: _gestures.buildGestureDetector(
         behavior: HitTestBehavior.translucent,
         child: entry.hint == null
-            ? (entry.expands || entry.multiline
+            ? (entry.expands
                   ? field
                   : Align(alignment: Alignment.centerLeft, child: field))
             : Stack(
@@ -813,15 +741,12 @@ class LabelField extends StatefulWidget {
     this.focusNode,
     this.obscure = false,
     this.onSubmitted,
-    this.onChanged,
     this.onLeft,
     this.stored,
     this.trailing,
     this.maxLength,
     this.height = 108,
     this.multiline = false,
-    this.enabled = true,
-    this.formatters,
   });
 
   final String label;
@@ -829,15 +754,12 @@ class LabelField extends StatefulWidget {
   final FocusNode? focusNode;
   final bool obscure;
   final ValueChanged<String>? onSubmitted;
-  final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onLeft;
   final String? stored;
   final Widget? trailing;
   final int? maxLength;
   final double? height;
   final bool multiline;
-  final bool enabled;
-  final List<TextInputFormatter>? formatters;
 
   @override
   State<LabelField> createState() => _LabelFieldState();
@@ -871,7 +793,6 @@ class _LabelFieldState extends State<LabelField> {
   @override
   Widget build(BuildContext context) => Well(
     height: widget.height,
-    enabled: widget.enabled,
     padding: EdgeInsets.zero,
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -974,8 +895,6 @@ class _LabelFieldState extends State<LabelField> {
           expands: widget.multiline,
           maxLength: widget.maxLength,
           onSubmitted: widget.onSubmitted,
-          onChanged: widget.onChanged,
-          formatters: widget.formatters,
         ),
       ),
     ),
@@ -1160,14 +1079,12 @@ class FlatWord extends StatelessWidget {
     super.key,
     required this.onTap,
     this.size = 26,
-    this.align = TextAlign.start,
     this.ink,
   });
 
   final String label;
   final VoidCallback? onTap;
   final double size;
-  final TextAlign align;
   final Color? ink;
 
   @override
@@ -1176,6 +1093,6 @@ class FlatWord extends StatelessWidget {
     ink: ink,
     hoverInk: ink?.withValues(alpha: 1),
     label: label,
-    builder: (context, hover, down) => FitText(label, size: size, align: align),
+    builder: (context, hover, down) => FitText(label, size: size),
   );
 }

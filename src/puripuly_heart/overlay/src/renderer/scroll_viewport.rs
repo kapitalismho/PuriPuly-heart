@@ -287,7 +287,6 @@ impl WindowsCaptionRenderer {
                 ink,
                 column_source_top,
                 turn_ink: turns,
-                debug_overlay: None,
             }),
         })
     }

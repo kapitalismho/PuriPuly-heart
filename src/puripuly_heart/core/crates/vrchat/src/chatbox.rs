@@ -175,6 +175,10 @@ pub struct Chatbox {
 }
 
 impl Chatbox {
+    pub fn settings(&self) -> &ChatboxSettings {
+        &self.settings
+    }
+
     pub fn new(settings: Arc<ChatboxSettings>) -> Self {
         Self {
             settings,

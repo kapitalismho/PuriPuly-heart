@@ -23,6 +23,8 @@ use crate::openvr::{
     OpenVrEventClass, OpenVrOverlay, OpenVrSession, OverlayFrameSubmitter, RuntimeStopReason,
 };
 
+const REST: Duration = Duration::from_millis(50);
+
 pub fn surface_identity(surface: &str) -> String {
     format!("photo.p{}.{surface}", std::process::id())
 }
@@ -302,7 +304,9 @@ impl PhotoRuntime {
             tokio::select! {
                 incoming = pipe.next() => {
                     let Some(incoming) = incoming? else { break };
+                    let resting = !self.active(Instant::now());
                     self.receive(incoming, pipe).await?;
+                    if resting && self.active(Instant::now()) { tick.reset_immediately(); }
                 }
                 Some(result) = self.images.next_result() => {
                     self.image_result(result, pipe).await?;
@@ -322,12 +326,17 @@ impl PhotoRuntime {
                     if let Backend::OpenVr(surfaces) = &mut self.backend {
                         if surfaces.asked_to_quit()? { break; }
                     }
-                    self.interaction_tick(pipe).await?;
+                    let active = self.interaction_tick(pipe).await?;
                     self.render_frame(pipe).await?;
+                    if !active { tick.reset_after(REST); }
                 }
             }
         }
         Ok(())
+    }
+
+    fn active(&self, now: Instant) -> bool {
+        self.state.photo().is_some_and(|photo| self.interaction.active(photo, now))
     }
 
     fn gpu_pending(&self) -> bool {
@@ -822,6 +831,7 @@ impl PhotoRuntime {
                     "type": "photo_image_stage", "stage": "bbox_candidate", "block_id": block_id,
                     "elapsed_ms": elapsed_ms, "candidate_width": rect.width, "candidate_height": rect.height,
                 }));
+                return Ok(());
             }
             PhotoImageOutput::Prepared {
                 block_id,
@@ -833,6 +843,7 @@ impl PhotoRuntime {
                     "attempt_id": snapshot.photo.as_ref().map(|photo| photo.attempt_id),
                     "block_id": block_id, "stage": format!("{stage:?}"), "elapsed_ms": elapsed_ms,
                 }));
+                return Ok(());
             }
             PhotoImageOutput::Original { working, recovered } => {
                 #[cfg(windows)]
@@ -899,17 +910,18 @@ impl PhotoRuntime {
         }
     }
 
-    async fn interaction_tick(&mut self, pipe: &mut PhotoPipe) -> Result<(), PhotoError> {
-        if !self.state.photo().is_some_and(|photo| self.interaction.active(photo, Instant::now())) {
+    async fn interaction_tick(&mut self, pipe: &mut PhotoPipe) -> Result<bool, PhotoError> {
+        let active = self.active(Instant::now());
+        if !active {
             self.preparation.cancel_source();
             self.source_request = None;
             self.preparation.cancel_metadata();
             self.metadata_request = None;
         }
         let Backend::OpenVr(surfaces) = &self.backend else {
-            return Ok(());
+            return Ok(active);
         };
-        let input = surfaces._session.legacy_input();
+        let input = if active { surfaces._session.legacy_input() } else { None };
         if let Some(input) = input {
             if self.wrist_reference_epoch != Some(input.reference_epoch) {
                 if let Some(calibration) = &self.interaction.config.wrist_calibration {
@@ -921,7 +933,8 @@ impl PhotoRuntime {
                 self.wrist_reference_epoch = Some(input.reference_epoch);
             }
         }
-        self.interaction_input(input, Instant::now(), pipe).await
+        self.interaction_input(input, Instant::now(), pipe).await?;
+        Ok(active)
     }
 
     async fn interaction_input(
@@ -1103,7 +1116,7 @@ impl PhotoRuntime {
             if self.pending_gpu_blocks.is_empty()
                 && matches!(photo.phase, PhotoPhase::Completed | PhotoPhase::CompletedCorrected | PhotoPhase::Partial | PhotoPhase::NoText)
             {
-                compositor.release_settled_spare(photo.blocks.len());
+                compositor.release_drawn_parts(photo.blocks.len());
             }
             let visible_block = if drawn && !self.drawn_reported && !photo.first_block_drawn {
                 compositor.first_drawn_block_in([0.0, 0.0, self.interaction.frame.photo_extent, 1.0])

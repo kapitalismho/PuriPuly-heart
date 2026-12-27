@@ -135,7 +135,7 @@ impl Machine {
                 self.note(Note::Recovered { choice });
             }
         }
-        self.sessions[index].ready = Some((manners, now));
+        self.sessions[index].ready = Some(manners);
         self.active = self.active.max(now);
     }
 

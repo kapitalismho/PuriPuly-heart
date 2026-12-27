@@ -15,10 +15,6 @@ pub enum Event {
         began: Time,
         muted: bool,
     },
-    Rest {
-        block: Block,
-        muted: bool,
-    },
     Interrupted(Interruption),
     Changed(Settings),
     Shared(bool),
@@ -105,14 +101,6 @@ impl Machine {
                     self.since = began;
                 }
                 self.scored(now, block, muted, &mut effects);
-            }
-            Event::Rest { block, muted } => {
-                if !muted {
-                    effects.push(Effect::Sound {
-                        inside: false,
-                        block,
-                    });
-                }
             }
             Event::Interrupted(interruption) => {
                 self.close(now, Boundary::Interrupted, &mut effects);

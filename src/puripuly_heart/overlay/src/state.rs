@@ -107,7 +107,6 @@ pub struct OverlayPresentationSnapshot {
 }
 
 pub type OverlayCalibration = OverlayPresentationCalibration;
-pub type OverlayStateSnapshot = OverlayPresentationSnapshot;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverlaySlot {
@@ -163,10 +162,6 @@ pub struct OverlayScene {
 impl OverlayScene {
     pub fn slots(&self) -> &[Option<OverlaySlot>; SLOT_COUNT] {
         &self.slots
-    }
-
-    pub fn slots_mut(&mut self) -> &mut [Option<OverlaySlot>; SLOT_COUNT] {
-        &mut self.slots
     }
 
     fn apply_snapshot(&mut self, snapshot: &OverlayPresentationSnapshot) -> bool {

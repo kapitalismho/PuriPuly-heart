@@ -222,6 +222,8 @@ class Dart:
         self.lines.append(f"final class {name}{extends} {{")
         if fields:
             self.lines.append(f"  const {name}({{")
+            if name == "SettingsValues":
+                self.lines.append("    required this.raw,")
             self.lines += [
                 f"    {'' if key not in required else 'required '}this.{field},"
                 for key, field, *_ in fields
@@ -231,6 +233,8 @@ class Dart:
             self.lines.append(f"  const {name}();")
         if decode:
             self.lines += ["", f"  factory {name}.fromJson(Map<String, Object?> json) => {name}("]
+            if name == "SettingsValues":
+                self.lines.append("    raw: json,")
             for key, field, kind, inner, owner in fields:
                 source = f"json[{json.dumps(key)}]"
                 decoded = self._decode(inner, source, owner)
@@ -240,6 +244,8 @@ class Dart:
             self.lines.append("  );")
         if fields:
             self.lines.append("")
+            if name == "SettingsValues":
+                self.lines.append("  final Map<String, Object?> raw;")
             self.lines += [f"  final {kind} {field};" for _key, field, kind, *_ in fields]
         if command is not None:
             self.lines += ["", "  @override", f"  String get name => {json.dumps(command)};"]
@@ -299,7 +305,8 @@ class Dart:
             "",
             constant,
             "",
-            "Map<String, Object?> _map(Object? value) => (value as Map).cast<String, Object?>();",
+            "Map<String, Object?> _map(Object? value) =>",
+            "    value is Map<String, Object?> ? value : (value as Map).cast<String, Object?>();",
             "",
         ]
         if "Message" in self.definitions.all:

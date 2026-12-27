@@ -126,12 +126,10 @@ impl WindowsCaptionRenderer {
                 })
                 .transpose()?;
             self.draw_direct(
-                policy,
                 presentation,
                 &layout,
                 true,
                 RenderDiagnostics::default(),
-                None,
                 |w, b| {
                     if !std::ptr::eq(b, block) {
                         return w.draw_turn(policy, b, prepared, None);

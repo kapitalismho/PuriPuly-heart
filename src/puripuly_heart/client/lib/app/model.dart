@@ -383,11 +383,7 @@ final class AppModel {
     return done;
   }
 
-  Future<Reply> record(
-    Future<Reply> Function() action, {
-    Object? gesture,
-    Where? view,
-  }) {
+  Future<Reply> record(Future<Reply> Function() action, {Where? view}) {
     final where = view ?? nav.view;
     return _alone(() async {
       final before = facts();
@@ -398,21 +394,14 @@ final class AppModel {
       _running--;
       _beside = null;
       final after = facts()..removeWhere((key, _) => beside.contains(key));
-      edits.record(where, before, after, gesture: gesture);
+      edits.record(where, before, after);
       return reply;
     });
   }
 
-  Future<bool> recorded(
-    Future<Reply> Function() action, {
-    Object? gesture,
-    Where? view,
-  }) async {
+  Future<bool> recorded(Future<Reply> Function() action, {Where? view}) async {
     final origin = PressOrigin.current;
-    return report(
-      await record(action, gesture: gesture, view: view),
-      origin: origin,
-    );
+    return report(await record(action, view: view), origin: origin);
   }
 
   Future<Reply> save(

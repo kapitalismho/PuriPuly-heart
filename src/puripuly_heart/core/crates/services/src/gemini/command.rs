@@ -33,7 +33,6 @@ pub(super) struct Command {
     setup: Option<Value>,
     stage: Stage,
     outbox: Outbox,
-    writing: usize,
     before_end: Option<usize>,
     segment: Option<SegmentId>,
     heard_early: bool,
@@ -54,7 +53,6 @@ impl Command {
                 until: now.after(live::OPENS_WITHIN.as_millis() as u64),
             },
             outbox: Outbox::default(),
-            writing: 0,
             before_end: None,
             segment: None,
             heard_early: false,
@@ -68,7 +66,7 @@ impl Command {
                 self.segment = Some(segment);
                 self.before_end = None;
                 self.heard_early = false;
-                self.say(live::activity_start(), None, effects);
+                self.outbox.say(live::activity_start(), None, effects);
             }
             Order::Sound {
                 segment: segment @ Some(_),
@@ -76,11 +74,12 @@ impl Command {
             } => {
                 let up_to = Position(block.at.0 + block.samples.len() as u64);
                 let sound = live::sound([&*block.samples]);
-                self.say(sound, Some(Mark { segment, up_to }), effects);
+                self.outbox
+                    .say(sound, Some(Mark { segment, up_to }), effects);
             }
             Order::End { .. } => {
-                self.before_end = Some(self.writing);
-                self.say(live::activity_end(), None, effects);
+                self.before_end = Some(self.outbox.unsaid());
+                self.outbox.say(live::activity_end(), None, effects);
             }
             Order::Finish => {
                 self.finishing = true;
@@ -92,11 +91,6 @@ impl Command {
             | Order::Join { .. }
             | Order::Interrupted(_) => {}
         }
-    }
-
-    fn say(&mut self, frame: Frame, mark: Option<Mark>, effects: &mut Vec<Effect>) {
-        self.writing += 1;
-        self.outbox.say(frame, mark, effects);
     }
 
     fn finish(&mut self, effects: &mut Vec<Effect>) {
@@ -133,12 +127,12 @@ impl Command {
             _ if self.stage == Stage::Leaving => {}
             WireEvent::Opened => {
                 if let Some(setup) = self.setup.take() {
-                    self.say(Frame::Text(setup.to_string()), None, effects);
+                    self.outbox
+                        .say(Frame::Text(setup.to_string()), None, effects);
                 }
             }
             WireEvent::Said => {
                 self.outbox.said(effects);
-                self.writing -= 1;
                 if let Some(before) = &mut self.before_end {
                     *before = before.saturating_sub(1);
                 }

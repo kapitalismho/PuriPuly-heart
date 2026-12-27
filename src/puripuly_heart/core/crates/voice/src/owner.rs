@@ -14,7 +14,7 @@ use puripuly_settings::Settings;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
-use tokio::task::{AbortHandle, spawn_blocking};
+use tokio::task::{AbortHandle, JoinHandle, spawn_blocking};
 use tokio::time::sleep_until;
 use uuid::Uuid;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -69,7 +69,6 @@ enum Told {
     Recognized(Turn, Result<Said, Reason>),
     Tried(Turn, Trial),
     Decided(Turn, Decision),
-    Interpreted(u64, Decision),
 }
 
 #[derive(Clone)]
@@ -107,12 +106,10 @@ pub fn start(setup: Setup) -> (VoiceHandle, UnboundedReceiver<Report>) {
         child: None,
         hold: None,
         listening: None,
-        sound: None,
         recording: None,
         recognizing: None,
         deciding: None,
         asked: None,
-        questions_asked: 0,
         waiting: Vec::new(),
         prepared: false,
         tell,
@@ -151,9 +148,7 @@ impl VoiceHandle {
     pub async fn interpret(&self, transcript: String) -> Decision {
         let (answer, decided) = oneshot::channel();
         self.ask(Request::Interpret(transcript, answer));
-        decided
-            .await
-            .unwrap_or_else(|_| undecided(Verdict::Unavailable("host_stopping".into())))
+        decided.await.unwrap_or_else(|_| undecided(stopping()))
     }
 
     pub fn watch(&self) -> watch::Receiver<Status> {
@@ -169,6 +164,10 @@ impl VoiceHandle {
     fn ask(&self, request: Request) {
         let _ = self.requests.send(request);
     }
+}
+
+fn stopping() -> Verdict {
+    Verdict::Unavailable("host_stopping".into())
 }
 
 fn undecided(verdict: Verdict) -> Decision {
@@ -192,7 +191,7 @@ fn counter_ms() -> i64 {
 }
 
 struct Listening {
-    turn: Turn,
+    sound: UnboundedSender<Piece>,
     over: Arc<AtomicBool>,
     opening: AbortHandle,
 }
@@ -205,9 +204,17 @@ impl Drop for Listening {
 }
 
 struct Asked {
-    number: u64,
     answer: oneshot::Sender<Decision>,
-    work: AbortHandle,
+    work: JoinHandle<Decision>,
+}
+
+async fn interpreted(asked: &mut Option<Asked>) -> Decision {
+    match asked {
+        Some(asked) => (&mut asked.work)
+            .await
+            .unwrap_or_else(|_| undecided(Verdict::Unavailable("classifier_failed".into()))),
+        None => std::future::pending().await,
+    }
 }
 
 struct Owner {
@@ -225,12 +232,10 @@ struct Owner {
     child: Option<(Uuid, Child<&'static str>)>,
     hold: Option<Hold>,
     listening: Option<Listening>,
-    sound: Option<(Turn, UnboundedSender<Piece>)>,
-    recording: Option<(Turn, UnboundedReceiver<Piece>)>,
-    recognizing: Option<(Turn, AbortHandle)>,
+    recording: Option<UnboundedReceiver<Piece>>,
+    recognizing: Option<AbortHandle>,
     deciding: Option<AbortHandle>,
     asked: Option<Asked>,
-    questions_asked: u64,
     waiting: Vec<oneshot::Sender<Status>>,
     prepared: bool,
     tell: UnboundedSender<Told>,
@@ -270,6 +275,9 @@ impl Owner {
                         closing.push(answer);
                         self.close();
                     }
+                    Some(Request::Interpret(_, answer)) if !closing.is_empty() => {
+                        let _ = answer.send(undecided(stopping()));
+                    }
                     Some(request) => self.requested(request),
                     None => {
                         open = false;
@@ -282,6 +290,10 @@ impl Owner {
                 },
                 news = next_news(&mut self.child) => self.program_news(news),
                 Some(told) = told.recv() => self.told(told),
+                decision = interpreted(&mut self.asked) => {
+                    let asked = self.asked.take().expect("a question just finished");
+                    let _ = asked.answer.send(decision);
+                }
                 () = alarm => self.handle(Event::Tick),
             }
         }
@@ -293,17 +305,11 @@ impl Owner {
     fn configure(&mut self) {
         let settings = self.settings.borrow_and_update().clone();
         let voice = &settings.intent.voice_input;
-        if voice.enabled && !std::mem::replace(&mut self.prepared, true) {
-            spawn_blocking(|| {
-                local::prepare();
-                questions::prepare();
-            });
-        }
         self.handle(Event::Wanted(voice.enabled.then_some(voice.hand)));
     }
 
     fn close(&mut self) {
-        self.answer_asked(Verdict::Unavailable("host_stopping".into()));
+        self.answer_asked(stopping());
         self.handle(Event::Close);
     }
 
@@ -336,19 +342,9 @@ impl Owner {
             return;
         }
         self.answer_asked(Verdict::Cancelled("superseded".into()));
-        self.questions_asked += 1;
-        let number = self.questions_asked;
-        let (decider, tell) = (self.decider.clone(), self.tell.clone());
-        let work = async move {
-            let decision = decider.decide(transcript.into(), &|_| {}).await;
-            let _ = tell.send(Told::Interpreted(number, decision));
-        };
-        let work = tokio::spawn(work).abort_handle();
-        self.asked = Some(Asked {
-            number,
-            answer,
-            work,
-        });
+        let decider = self.decider.clone();
+        let work = tokio::spawn(async move { decider.decide(transcript.into(), &|_| {}).await });
+        self.asked = Some(Asked { answer, work });
     }
 
     fn answer_asked(&mut self, verdict: Verdict) {
@@ -409,19 +405,14 @@ impl Owner {
                     self.journal.sound(turn, &piece.samples);
                     let samples = piece.samples.len();
                     self.handle(Event::Microphone(turn, Microphone::Sound(samples)));
-                    if let Some((_, sound)) = self.sound.as_ref().filter(|(of, _)| *of == turn) {
-                        let _ = sound.send(piece);
+                    if let Some(listening) = &self.listening {
+                        let _ = listening.sound.send(piece);
                     }
                 }
             }
             Told::Recognized(turn, result) => self.handle(Event::Recognized(turn, result)),
             Told::Tried(turn, trial) => self.journal.tried(turn, trial),
             Told::Decided(turn, decision) => self.handle(Event::Decided(turn, decision)),
-            Told::Interpreted(number, decision) => {
-                if let Some(asked) = self.asked.take_if(|asked| asked.number == number) {
-                    let _ = asked.answer.send(decision);
-                }
-            }
         }
     }
 
@@ -431,6 +422,12 @@ impl Owner {
             self.carry_out(now, effect);
         }
         let status = self.machine.status();
+        if status.available && !std::mem::replace(&mut self.prepared, true) {
+            local::with_rules(|| {
+                local::prepare();
+                questions::prepare();
+            });
+        }
         if self.machine.settled() {
             for answer in self.waiting.drain(..) {
                 let _ = answer.send(status.clone());
@@ -481,7 +478,7 @@ impl Owner {
             Effect::GiveBackMicrophone => self.hold = None,
             Effect::Record(turn) => self.record(turn),
             Effect::Recognize(turn) => {
-                if let Some((_, recording)) = self.recording.take_if(|(of, _)| *of == turn) {
+                if let Some(recording) = self.recording.take() {
                     let settings = self.settings.borrow().clone();
                     self.journal
                         .recognizer(turn, settings.intent.stt.provider.as_str());
@@ -495,18 +492,14 @@ impl Owner {
                     let work = async move {
                         let _ = tell.send(Told::Recognized(turn, recognizing.await));
                     };
-                    self.recognizing = Some((turn, tokio::spawn(work).abort_handle()));
+                    self.recognizing = Some(tokio::spawn(work).abort_handle());
                 }
             }
-            Effect::SoundComplete(turn) => {
-                self.sound.take_if(|(of, _)| *of == turn);
-                self.listening.take_if(|listening| listening.turn == turn);
-            }
-            Effect::Forget(turn) => {
-                self.sound.take_if(|(of, _)| *of == turn);
-                self.listening.take_if(|listening| listening.turn == turn);
-                self.recording.take_if(|(of, _)| *of == turn);
-                if let Some((_, work)) = self.recognizing.take_if(|(of, _)| *of == turn) {
+            Effect::SoundComplete(_) => self.listening = None,
+            Effect::Forget(_) => {
+                self.listening = None;
+                self.recording = None;
+                if let Some(work) = self.recognizing.take() {
                     work.abort();
                 }
             }
@@ -568,8 +561,7 @@ impl Owner {
 
     fn record(&mut self, turn: Turn) {
         let (sound, recording) = mpsc::unbounded_channel();
-        self.sound = Some((turn, sound));
-        self.recording = Some((turn, recording));
+        self.recording = Some(recording);
         let over = Arc::new(AtomicBool::new(false));
         let (microphone, tell) = (self.tools.microphone.clone(), self.tell.clone());
         let ended = over.clone();
@@ -586,7 +578,7 @@ impl Owner {
             }
         };
         self.listening = Some(Listening {
-            turn,
+            sound,
             over,
             opening: tokio::spawn(opening).abort_handle(),
         });

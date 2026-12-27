@@ -4,7 +4,8 @@
 
 const int protocolVersion = 2;
 
-Map<String, Object?> _map(Object? value) => (value as Map).cast<String, Object?>();
+Map<String, Object?> _map(Object? value) =>
+    value is Map<String, Object?> ? value : (value as Map).cast<String, Object?>();
 
 Object _plainOrMessage(Object? value) =>
     value is Map ? Message.fromJson(_map(value)) : value as Object;
@@ -312,6 +313,7 @@ final class SettingsChanges {
 /// Every setting. One listed in withheld is empty because it holds private data.
 final class SettingsValues {
   const SettingsValues({
+    required this.raw,
     required this.audioInputDevice,
     required this.audioInputHostApi,
     required this.audioLoopbackTarget,
@@ -382,6 +384,7 @@ final class SettingsValues {
   });
 
   factory SettingsValues.fromJson(Map<String, Object?> json) => SettingsValues(
+    raw: json,
     audioInputDevice: json["audio.input_device"] as String,
     audioInputHostApi: json["audio.input_host_api"] as String,
     audioLoopbackTarget: json["audio.loopback_target"] as String,
@@ -451,6 +454,7 @@ final class SettingsValues {
     vrcMicInterceptEnabled: json["vrc_mic_intercept.enabled"] as bool,
   );
 
+  final Map<String, Object?> raw;
   final String audioInputDevice;
   final String audioInputHostApi;
   final String audioLoopbackTarget;

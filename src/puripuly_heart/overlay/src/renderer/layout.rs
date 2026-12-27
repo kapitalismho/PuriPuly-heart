@@ -9,15 +9,14 @@ use super::font_resolver::{FontResolver, TextStyleKey};
 #[cfg(windows)]
 use super::types::RenderDiagnostics;
 use super::types::{
-    BlockBounds, CaptionBlock, CaptionBlockVariant, CaptionFitScales, CaptionLayoutResult,
-    CaptionPresentation, LayoutCacheKey, LineRole, ResolvedBlockLayout, ResolvedFrameLayout,
-    ResolvedLineLayout, SpeakerDividerBand, TextStyleDescriptor, VisualBounds,
-    DEFAULT_AVERAGE_GLYPH_ADVANCE_PX, DEFAULT_BLOCK_SPACING_PX, DEFAULT_FONT_SIZE_PX,
-    DEFAULT_HORIZONTAL_PADDING_PX, DEFAULT_PRIMARY_LINE_HEIGHT_PX,
-    DEFAULT_SECONDARY_LINE_HEIGHT_PX, DEFAULT_STRIP_HORIZONTAL_PADDING_PX,
-    DEFAULT_STRIP_VERTICAL_PADDING_PX, DEFAULT_SURFACE_HEIGHT_PX, DEFAULT_SURFACE_WIDTH_PX,
-    DEFAULT_VERTICAL_PADDING_PX, PRIMARY_SECONDARY_GAP_PX, SECONDARY_FONT_SCALE,
-    TEXT_OUTLINE_OVERHANG_PX,
+    BlockBounds, CaptionBlock, CaptionBlockVariant, CaptionFitScales, CaptionPresentation,
+    LayoutCacheKey, LineRole, ResolvedBlockLayout, ResolvedFrameLayout, ResolvedLineLayout,
+    SpeakerDividerBand, TextStyleDescriptor, VisualBounds, DEFAULT_AVERAGE_GLYPH_ADVANCE_PX,
+    DEFAULT_BLOCK_SPACING_PX, DEFAULT_FONT_SIZE_PX, DEFAULT_HORIZONTAL_PADDING_PX,
+    DEFAULT_PRIMARY_LINE_HEIGHT_PX, DEFAULT_SECONDARY_LINE_HEIGHT_PX,
+    DEFAULT_STRIP_HORIZONTAL_PADDING_PX, DEFAULT_STRIP_VERTICAL_PADDING_PX,
+    DEFAULT_SURFACE_HEIGHT_PX, DEFAULT_SURFACE_WIDTH_PX, DEFAULT_VERTICAL_PADDING_PX,
+    PRIMARY_SECONDARY_GAP_PX, SECONDARY_FONT_SCALE, TEXT_OUTLINE_OVERHANG_PX,
 };
 #[cfg(windows)]
 use std::cell::RefCell;
@@ -161,10 +160,6 @@ impl CaptionLayoutPolicy {
         self.block_spacing_px
     }
 
-    pub fn default_surface_size(&self) -> (u32, u32) {
-        (DEFAULT_SURFACE_WIDTH_PX, DEFAULT_SURFACE_HEIGHT_PX)
-    }
-
     pub(crate) fn surface_size_for_presentation(
         &self,
         presentation: &CaptionPresentation,
@@ -227,36 +222,6 @@ impl CaptionLayoutPolicy {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn strip_horizontal_padding_px(&self) -> u32 {
         self.strip_horizontal_padding_px
-    }
-
-    pub fn layout_blocks(
-        &self,
-        blocks: Vec<CaptionBlock>,
-        surface_width_px: u32,
-        surface_height_px: u32,
-    ) -> CaptionLayoutResult {
-        self.layout_blocks_for_presentation(
-            blocks,
-            surface_width_px,
-            surface_height_px,
-            &CaptionPresentation::default(),
-        )
-    }
-
-    pub fn layout_blocks_for_presentation(
-        &self,
-        blocks: Vec<CaptionBlock>,
-        surface_width_px: u32,
-        surface_height_px: u32,
-        presentation: &CaptionPresentation,
-    ) -> CaptionLayoutResult {
-        self.resolve_blocks_for_presentation(
-            blocks,
-            surface_width_px,
-            surface_height_px,
-            presentation,
-        )
-        .into()
     }
 
     pub fn resolve_blocks_for_presentation(

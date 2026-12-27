@@ -313,54 +313,54 @@ fn a_typed_line_enters_the_history_with_its_first_result() {
     let ready = TargetState::Ready("answer".into());
     let pending = TargetState::Pending;
     assert!(!history.apply(
-        Time(1),
         &turn(
             1,
             true,
             TurnPhase::Closed,
             &[pending.clone(), pending.clone()]
-        )
+        ),
+        || "1".to_owned(),
     ));
-    assert!(!history.apply(Time(1), &turn(9, true, TurnPhase::Complete, &[])));
+    assert!(!history.apply(&turn(9, true, TurnPhase::Complete, &[]), || "1".to_owned()));
     assert!(history.apply(
-        Time(2),
         &turn(
             1,
             true,
             TurnPhase::Closed,
             &[pending.clone(), ready.clone()]
-        )
+        ),
+        || "2".to_owned(),
     ));
     assert!(!history.apply(
-        Time(3),
         &turn(
             1,
             true,
             TurnPhase::Failed,
             &[TargetState::Failed, ready.clone()]
-        )
+        ),
+        || "3".to_owned(),
     ));
     let entry = &history.entries()[0];
     assert_eq!(
         (
-            entry.at,
+            &*entry.time,
             entry.active,
             entry.failed,
             entry.translations.len()
         ),
-        (Time(2), false, false, 1)
+        ("2", false, false, 1)
     );
     assert!(history.apply(
-        Time(4),
-        &turn(2, true, TurnPhase::Failed, &[TargetState::Failed])
+        &turn(2, true, TurnPhase::Failed, &[TargetState::Failed]),
+        || "4".to_owned(),
     ));
     assert!(history.apply(
-        Time(5),
-        &turn(3, true, TurnPhase::Expired, &[TargetState::SourceOnly])
+        &turn(3, true, TurnPhase::Expired, &[TargetState::SourceOnly]),
+        || "5".to_owned(),
     ));
     assert!(history.apply(
-        Time(6),
-        &turn(4, true, TurnPhase::Cancelled, &[TargetState::Cancelled])
+        &turn(4, true, TurnPhase::Cancelled, &[TargetState::Cancelled]),
+        || "6".to_owned(),
     ));
     let shown: Vec<_> = history
         .entries()
@@ -382,11 +382,11 @@ fn a_typed_line_enters_the_history_with_its_first_result() {
 fn a_spoken_line_is_in_the_history_while_it_is_open() {
     let mut history = History::default();
     assert!(history.apply(
-        Time(1),
-        &turn(1, false, TurnPhase::Open, &[TargetState::Pending])
+        &turn(1, false, TurnPhase::Open, &[TargetState::Pending]),
+        || "1".to_owned(),
     ));
     assert!(history.entries()[0].active);
-    assert!(history.withdraw(TurnId(1)));
+    assert_eq!(history.withdraw(TurnId(1)), Some(Channel::Own));
     assert!(history.entries().is_empty());
 }
 
@@ -395,14 +395,14 @@ fn the_history_drops_five_hundred_entries_above_fifteen_hundred() {
     let mut history = History::default();
     for id in 1..=1_500 {
         history.apply(
-            Time(id),
             &turn(id, true, TurnPhase::Complete, &[TargetState::SourceOnly]),
+            String::new,
         );
     }
     assert_eq!(history.entries().len(), 1_500);
     history.apply(
-        Time(1_501),
         &turn(1_501, true, TurnPhase::Complete, &[TargetState::SourceOnly]),
+        String::new,
     );
     assert_eq!(
         (history.entries().len(), history.entries()[0].id),

@@ -52,7 +52,6 @@ final class CaptionLine {
     this.promoted = false,
     this.size = 0,
     this.readingSize = 0,
-    this.fit = 1,
   });
 
   final CaptionText text;
@@ -60,7 +59,6 @@ final class CaptionLine {
   final bool promoted;
   final double size;
   final double readingSize;
-  final double fit;
 
   int get rows => main ? 2 : 1;
 }
@@ -108,7 +106,6 @@ final class CaptionPlan {
   final bool divided;
 
   double get slotHeight => (size.height - scale.gap) / 2;
-  double get textWidth => size.width - 2 * scale.across;
   double top(int index) => (lower ? 1 : index) * (slotHeight + scale.gap);
 }
 
@@ -134,25 +131,12 @@ final _narrow = 'ilI|'.runes.toSet();
 typedef _Turn = ({bool peer, String occupant, int order});
 
 final class CaptionPlanner {
-  final _widths = <(String, _Turn), double>{};
+  final _widths = <_Turn, double>{};
   final _fits = <(_Turn, bool), double>{};
-  final _tokens = <_Turn, int>{};
-  int _serial = 0;
   int epoch = 0;
   List<CaptionTurn> turns = const [];
 
   void forgetWidths() => _widths.clear();
-
-  void pass(CaptionPlan plan) {
-    if (_tokens.isEmpty) {
-      return;
-    }
-    final present = {for (final slot in plan.slots) _turn(slot.block)};
-    _tokens.removeWhere((turn, _) => !present.contains(turn));
-    if (_tokens.isEmpty) {
-      epoch++;
-    }
-  }
 
   void settle(CaptionPlan plan, {required bool moving}) {
     if (!moving || plan.slots.isEmpty) {
@@ -161,13 +145,11 @@ final class CaptionPlanner {
     turns = [
       for (final (index, slot) in plan.slots.indexed)
         (
-          token: _tokens[_turn(slot.block)] ??= ++_serial,
+          token: _turn(slot.block),
           top: plan.top(index),
           expiry: slot.block.expiry,
         ),
     ];
-    final present = {for (final slot in plan.slots) _turn(slot.block)};
-    _tokens.removeWhere((turn, _) => !present.contains(turn));
   }
 
   static _Turn _turn(CaptionBlock block) =>
@@ -185,9 +167,7 @@ final class CaptionPlanner {
       for (final block in scene.blocks) ?_slot(block, swapped: swapped),
     ].take(2).toList();
     _widths.removeWhere(
-      (key, _) => !slots.any(
-        (slot) => slot.block.id == key.$1 && _turn(slot.block) == key.$2,
-      ),
+      (key, _) => !slots.any((slot) => _turn(slot.block) == key),
     );
     _fits.removeWhere(
       (key, _) => !slots.any((slot) => _turn(slot.block) == key.$1),
@@ -250,7 +230,7 @@ final class CaptionPlanner {
         for (final line in [?slot.main, ?slot.sub])
           estimatedWidth(line.text.text, base(line)),
       ].reduce(math.max);
-      final key = (slot.block.id, _turn(slot.block));
+      final key = _turn(slot.block);
       width = _widths[key] = math
           .max(
             math.max(math.min(320, full), text + 2 * scale.across + 24),
@@ -288,7 +268,6 @@ final class CaptionPlanner {
         promoted: line.promoted,
         size: size * (line.main && slot.annotated ? math.min(fit, .9) : fit),
         readingSize: math.max(18, size * fit * (line.main ? 22 / 41 : 18 / 25)),
-        fit: fit,
       );
     }
 

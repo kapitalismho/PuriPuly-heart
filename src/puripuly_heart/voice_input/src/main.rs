@@ -8,6 +8,7 @@ use puripuly_heart_voice_input::{
     haptic::{HapticCue, Schedule},
     notice::{place, Notice},
     panel::Panel,
+    server,
     text::{self, Image},
     Attached, Fault, Input, NativeResult, Session, POLL, RETRY,
 };
@@ -17,7 +18,7 @@ use std::{
     io::{self, BufRead, BufWriter},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     thread,
     time::{Duration, Instant},
 };
@@ -103,57 +104,27 @@ impl Feedback {
     }
 }
 
-fn fire_due(schedule: &mut Schedule, input: Option<&Input<'_>>) {
-    schedule.fire_due(Instant::now(), |pulse| {
-        if let Some(input) = input {
-            let _ = input.trigger_haptic(pulse);
-        }
-    });
-}
-
-fn settle(control: &Receiver<Control>, feedback: &mut Feedback, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match control.recv_timeout(remaining) {
-            Ok(control) => if feedback.accept(control, false) { return true; },
-            Err(RecvTimeoutError::Disconnected) => return true,
-            Err(RecvTimeoutError::Timeout) => return false,
-        }
-    }
-}
-
 fn pump(
     control: &Receiver<Control>,
     feedback: &mut Feedback,
-    input: Option<&Input<'_>>,
-    observing: bool,
+    observed: Option<&Input<'_>>,
     timeout: Duration,
 ) -> bool {
     let deadline = Instant::now() + timeout;
+    let mut remaining = Duration::ZERO;
     loop {
-        loop {
-            match control.try_recv() {
-                Ok(control) => if feedback.accept(control, observing) { return true; },
-                Err(TryRecvError::Disconnected) => return true,
-                Err(TryRecvError::Empty) => break,
-            }
-        }
-        if observing {
-            fire_due(&mut feedback.schedule, input);
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return false;
-        }
         match control.recv_timeout(remaining) {
-            Ok(control) => if feedback.accept(control, observing) { return true; },
+            Ok(control) => {
+                if feedback.accept(control, observed.is_some()) { return true; }
+                remaining = Duration::ZERO;
+            }
             Err(RecvTimeoutError::Disconnected) => return true,
             Err(RecvTimeoutError::Timeout) => {
-                if observing {
-                    fire_due(&mut feedback.schedule, input);
+                if let Some(input) = observed {
+                    feedback.schedule.fire_due(Instant::now(), || { let _ = input.trigger_haptic(); });
                 }
-                return false;
+                remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() { return false; }
             }
         }
     }
@@ -172,7 +143,7 @@ fn poll(
     }).map_err(|e| e.to_string())?;
     let mut feedback = Feedback::default();
     loop {
-        if settle(&control, &mut feedback, Duration::ZERO) { return Ok(()); }
+        if pump(&control, &mut feedback, None, Duration::ZERO) { return Ok(()); }
         let attached = Session::attach().and_then(|session| -> NativeResult<()> {
             let mut device = Attached::new(&session, hand, actions)?;
             let mut panel = None;
@@ -194,8 +165,9 @@ fn poll(
                     feedback.notice = None;
                     panel = None;
                 }
+                let observed = device.input.as_ref().filter(|_| observing);
                 let timeout = if observing { POLL } else { RETRY };
-                if pump(&control, &mut feedback, device.input.as_ref(), observing, timeout) {
+                if pump(&control, &mut feedback, observed, timeout) {
                     return Ok(());
                 }
             }
@@ -208,7 +180,10 @@ fn poll(
         };
         let ms = clock.sample().map_err(|e| e.to_string())?.0;
         stream.unavailable(ms, reason).map_err(|e| e.to_string())?;
-        if settle(&control, &mut feedback, RETRY) { return Ok(()); }
+        loop {
+            if pump(&control, &mut feedback, None, RETRY) { return Ok(()); }
+            if server::may_run("vrserver.exe") { break; }
+        }
     }
 }
 

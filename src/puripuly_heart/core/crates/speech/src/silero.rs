@@ -2,7 +2,7 @@ use std::path::Path;
 
 use ort::session::Session;
 use ort::value::TensorRef;
-use puripuly_base::speech::{BLOCK, RATE};
+use puripuly_base::speech::BLOCK;
 use puripuly_base::{Channel, Failure, FailureCategory};
 
 use crate::runtime::Runtime;
@@ -46,7 +46,6 @@ impl Silero {
         let outputs = self.session.run(ort::inputs![
             "input" => TensorRef::from_array_view(([1, CONTEXT + BLOCK], &self.input[..]))?,
             "state" => TensorRef::from_array_view(([2_usize, 1, 128], &self.state[..]))?,
-            "sr" => TensorRef::from_array_view(([0_usize; 0], &[RATE as i64][..]))?,
         ])?;
         let (_, likeness) = outputs["output"].try_extract_tensor::<f32>()?;
         let (_, state) = outputs["stateN"].try_extract_tensor::<f32>()?;

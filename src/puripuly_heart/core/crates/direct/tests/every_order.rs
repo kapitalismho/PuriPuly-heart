@@ -6,7 +6,8 @@ use std::sync::Arc;
 use puripuly_base::voice::{VoiceEnd, VoiceId, Voiced};
 use puripuly_base::{Channel, Time};
 use puripuly_direct::Languages;
-use puripuly_direct::machine::{Effect, Event, LaneId, LaneNews, Machine, Sound};
+use puripuly_direct::machine::{Effect, Event, LaneId, Machine, Sound};
+use puripuly_services::LiveNews as LaneNews;
 
 const LONGEST_MS: u64 = 30_000;
 

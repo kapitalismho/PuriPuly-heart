@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use puripuly_captions::Programs;
+use puripuly_captions::{Programs, steamvr_absent};
 use puripuly_child::Launch;
 use puripuly_messages::photo::{PHOTO_CONTRACT, PhotoBackend, PhotoStart, ToPhoto};
 use puripuly_messages::to_line;
@@ -38,6 +38,9 @@ impl Start {
     pub(crate) fn launch(self) -> Result<Launch, String> {
         let (program, arguments) = match self.program {
             Program::Overlay(programs) => {
+                if self.backend == PhotoBackend::Openvr && steamvr_absent() {
+                    return Err("SteamVrNotRunning: vrserver.exe is not running".to_owned());
+                }
                 let program = programs
                     .steamvr()
                     .map_err(|unusable| format!("{:?}: {}", unusable.cause, unusable.detail))?;

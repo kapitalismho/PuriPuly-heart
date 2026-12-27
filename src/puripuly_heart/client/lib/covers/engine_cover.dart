@@ -227,15 +227,14 @@ class _EngineSheet extends StatelessWidget {
 }
 
 class SheetHeading extends StatelessWidget {
-  const SheetHeading(this.text, {super.key, this.size = 22, this.gap = 12});
+  const SheetHeading(this.text, {super.key, this.size = 22});
 
   final String text;
   final double size;
-  final double gap;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(left: 4, bottom: gap),
+    padding: const EdgeInsets.only(left: 4, bottom: 12),
     child: FitText(
       text,
       size: size,

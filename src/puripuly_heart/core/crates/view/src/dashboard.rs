@@ -70,7 +70,7 @@ fn talk(
     let failure = talk.failure.clone().filter(|_| talk.tried || talk.wanted);
     let state = if talk.active {
         TileState::On
-    } else if status.starting.talk {
+    } else if talk.starting {
         TileState::Starting
     } else if failure.is_some() {
         TileState::Warning
@@ -80,7 +80,7 @@ fn talk(
         TileState::Off
     };
     CaptureTile {
-        on: talk.wanted || status.starting.talk,
+        on: talk.wanted || talk.starting,
         state,
         code: failure
             .or_else(|| (talk.phase == TalkPhase::Stopping).then(|| "stopping".to_owned())),
@@ -101,14 +101,10 @@ fn listen(
 ) -> CaptureTile {
     let listen = &status.listen;
     let warning = listen_warning(listen, captions);
-    let state = if !listen.wanted {
-        if status.starting.listen {
-            TileState::Starting
-        } else {
-            TileState::Off
-        }
-    } else if listen.starting || warning == Some("overlay_starting") {
+    let state = if listen.starting || warning == Some("overlay_starting") {
         TileState::Starting
+    } else if !listen.wanted {
+        TileState::Off
     } else if listen.active {
         TileState::On
     } else {
@@ -119,7 +115,7 @@ fn listen(
         .map(|warning| Message::new(format!("settings.peer_translation.warning.{warning}")));
     let retry = capture.is_some();
     CaptureTile {
-        on: listen.wanted || status.starting.listen,
+        on: listen.wanted || listen.starting,
         state,
         code: warning.map(str::to_owned),
         message: capture.or_else(|| first_message(reasons)),
@@ -149,21 +145,17 @@ fn listen_warning<'a>(listen: &'a ListenStatus, captions: &CaptionsStatus) -> Op
 
 fn translation(status: &DashboardStatus, reasons: &[UnavailableReason]) -> Tile {
     let translation = status.translation;
-    let state = if !translation.on {
-        if status.starting.translation {
-            TileState::Starting
-        } else {
-            TileState::Off
-        }
-    } else if translation.starting {
+    let state = if translation.starting {
         TileState::Starting
-    } else if translation.needs_key || !translation.ready {
+    } else if !translation.on {
+        TileState::Off
+    } else if !translation.ready {
         TileState::Warning
     } else {
         TileState::On
     };
     Tile {
-        on: translation.on || status.starting.translation,
+        on: translation.on || translation.starting,
         state,
         code: None,
         message: first_message(reasons),
