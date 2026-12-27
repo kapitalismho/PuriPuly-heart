@@ -98,25 +98,18 @@ describe.each(['discord', 'qq'] as const)('%s original persisted late-create fai
 describe('stored attempts from before exact ownership', () => {
   const source = 'qq';
 
-  it('keeps complete empty inventory UNKNOWN until a late old resource appears after auth expiry', async () => {
+  it('settles an old attempt once the complete listing has no key with its name', async () => {
     vi.useFakeTimers(); vi.setSystemTime(now);
     const env = createTestBrokerEnv({ throughMigration: '0025_drop_legacy_translation_telemetry.sql' });
     const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
     const seeded = await seedOriginalFailure(env, provider, source); migrate(env); const before = retained(env, seeded);
-    for (const minutes of [6, 62]) {
-      await sweepAt(env, minutes);
-      expect(env.__db.prepare('SELECT legacy_cleanup_state,managed_credential_ref FROM managed_operation_attempts WHERE operation_id=? AND attempt_index=2').get(seeded.operationId))
-        .toEqual({ legacy_cleanup_state: 'pending', managed_credential_ref: null });
-      expect(retained(env, seeded)).toEqual(before);
-    }
-    const oldHash = await createOld(provider, seeded);
+    await sweepAt(env, 62);
+    expect(env.__db.prepare('SELECT outcome,create_in_flight,legacy_cleanup_state,managed_credential_ref FROM managed_operation_attempts WHERE operation_id=? AND attempt_index=2').get(seeded.operationId))
+      .toEqual({ outcome: 'cleaned', create_in_flight: 0, legacy_cleanup_state: 'resolved', managed_credential_ref: null });
     const calls = provider.calls.length;
-    const changes = env.__db.prepare('SELECT total_changes() AS count').get()!.count;
-    for (const minutes of [63, 64, 365]) await sweepAt(env, minutes);
+    await sweepAt(env, 62 + 366);
     expect(provider.calls).toHaveLength(calls);
-    expect(env.__db.prepare('SELECT total_changes() AS count').get()!.count).toBe(changes);
-    await sweepAt(env, 366);
-    expect(provider.keys.has(oldHash)).toBe(false); expect(provider.keys.has(seeded.currentHash)).toBe(true);
+    expect(provider.keys.has(seeded.currentHash)).toBe(true);
     expect(retained(env, seeded)).toEqual(before);
   });
 

@@ -29,6 +29,7 @@ export const MANAGED_OPERATION_RESUME_HASH_PREFIX = 'ph-mop-resume-v1_';
 export const MANAGED_OPERATION_AUTH_TTL_MS = 60 * 60_000;
 
 export const STALE_CREATING_THRESHOLD_MS = 5 * 60_000;
+const LONGEST_KEY_CREATION_MS = 60 * 60_000;
 
 export const MANAGED_OPERATION_STATES = [
   'AUTHENTICATED',
@@ -725,6 +726,21 @@ export async function listManagedOperationAttempts(db: D1Database, operationId: 
   return result.results ?? [];
 }
 
+async function searchAttemptKey(
+  managementApiKey: string,
+  target: ManagedOperationAttemptRecord,
+  now: Date,
+  budget?: ManagedCleanupBudget,
+  fetchImpl?: typeof fetch,
+): Promise<{ keyHash: string | null; absent: boolean; nextOffset: number }> {
+  const found = await findManagedChildKeyByName({
+    managementApiKey, keyName: target.provider_key_name, offset: target.scan_offset, pageBudget: budget, fetchImpl,
+  });
+  if (found.found) return { keyHash: found.keyHash, absent: false, nextOffset: target.scan_offset };
+  const mayStillAppear = target.create_in_flight === 1
+    && Date.parse(target.created_at) > now.getTime() - LONGEST_KEY_CREATION_MS;
+  return { keyHash: null, absent: found.complete && !mayStillAppear, nextOffset: found.complete ? 0 : found.nextOffset };
+}
 
 export async function reconcileUnknownAttempt(
   db: D1Database,
@@ -804,15 +820,7 @@ export async function reconcileUnknownAttempt(
   let nextOffset = target.scan_offset;
   try {
     if (!credentialRef) {
-      const found = await findManagedChildKeyByName({
-        managementApiKey, keyName: target.provider_key_name, offset: target.scan_offset, pageBudget: budget, fetchImpl,
-      });
-      if (found.found) {
-        credentialRef = found.keyHash;
-      } else {
-        clean = found.complete && target.create_in_flight === 0;
-        nextOffset = found.complete ? 0 : found.nextOffset;
-      }
+      ({ keyHash: credentialRef, absent: clean, nextOffset } = await searchAttemptKey(managementApiKey, target, now, budget, fetchImpl));
     }
     if (credentialRef) {
       const pinned = await db.prepare(
@@ -845,7 +853,7 @@ export async function reconcileUnknownAttempt(
             AND EXISTS (SELECT 1 FROM managed_operation_attempts WHERE operation_id = ? AND attempt_index = ? AND cleanup_token = ?)`,
         ).bind(nowIso, operationId, attemptIndex, nowIso, operationId, attemptIndex, token),
         db.prepare(
-          `UPDATE managed_operation_attempts SET outcome = 'cleaned', legacy_cleanup_state = 'resolved', cleanup_token = NULL, cleanup_started_at = NULL, scan_offset = 0, updated_at = ?
+          `UPDATE managed_operation_attempts SET outcome = 'cleaned', create_in_flight = 0, legacy_cleanup_state = 'resolved', cleanup_token = NULL, cleanup_started_at = NULL, scan_offset = 0, updated_at = ?
             WHERE operation_id = ? AND attempt_index = ? AND cleanup_token = ?`,
         ).bind(nowIso, operationId, attemptIndex, token),
       ]);
@@ -954,35 +962,32 @@ async function cleanLegacyManagedAttempt(
     if (target.provider_key_name !== providerKeyNameForOperationAttempt(target.operation_id, target.issue_source, target.attempt_index)) return;
     let hash = target.managed_credential_ref;
     if (!hash) {
-      const found = await findManagedChildKeyByName({
-        managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY,
-        keyName: target.provider_key_name, offset: target.scan_offset, pageBudget: budget, fetchImpl,
-      });
-      if (!found.found) {
-        nextOffset = found.complete ? 0 : found.nextOffset;
-        return;
-      }
-      hash = found.keyHash;
+      const search = await searchAttemptKey(env.OPENROUTER_MANAGEMENT_API_KEY, target, now, budget, fetchImpl);
+      nextOffset = search.nextOffset;
+      if (!search.keyHash && !search.absent) return;
+      hash = search.keyHash;
     }
-    const pinned = await db.prepare(
-      `UPDATE managed_operation_attempts SET managed_credential_ref = ?, create_in_flight = 0
-        WHERE id = ? AND cleanup_token = ? AND legacy_cleanup_state = 'pending'
-          AND NOT EXISTS (SELECT 1 FROM managed_key_deliveries delivery
-            WHERE delivery.managed_credential_ref = ?
-              AND (delivery.status = 'acknowledged' OR (delivery.status = 'pending' AND delivery.expires_at >= ?)))
-          AND NOT EXISTS (SELECT 1 FROM managed_entitlements entitlement
-            WHERE entitlement.managed_credential_ref = ?
-              AND ((entitlement.status = 'active' AND entitlement.revoked = 0) OR entitlement.delivered_at IS NOT NULL))
-          AND NOT EXISTS (
-            SELECT 1 FROM managed_operation_attempts other
-            JOIN managed_operations operation ON operation.operation_id = other.operation_id
-            WHERE other.managed_credential_ref = ? AND operation.current_attempt_index = other.attempt_index
-              AND other.id <> managed_operation_attempts.id
-          )`,
-    ).bind(hash, target.id, token, hash, nowIso, hash, hash).run();
-    if (Number(pinned.meta.changes ?? 0) !== 1) return;
-    const cleanup = await cleanupManagedChildKey({ managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY, keyHash: hash, fetchImpl });
-    if (!cleanup.ok || !(await verifyManagedChildKeyAbsent({ managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY, keyHash: hash, fetchImpl }))) return;
+    if (hash) {
+      const pinned = await db.prepare(
+        `UPDATE managed_operation_attempts SET managed_credential_ref = ?, create_in_flight = 0
+          WHERE id = ? AND cleanup_token = ? AND legacy_cleanup_state = 'pending'
+            AND NOT EXISTS (SELECT 1 FROM managed_key_deliveries delivery
+              WHERE delivery.managed_credential_ref = ?
+                AND (delivery.status = 'acknowledged' OR (delivery.status = 'pending' AND delivery.expires_at >= ?)))
+            AND NOT EXISTS (SELECT 1 FROM managed_entitlements entitlement
+              WHERE entitlement.managed_credential_ref = ?
+                AND ((entitlement.status = 'active' AND entitlement.revoked = 0) OR entitlement.delivered_at IS NOT NULL))
+            AND NOT EXISTS (
+              SELECT 1 FROM managed_operation_attempts other
+              JOIN managed_operations operation ON operation.operation_id = other.operation_id
+              WHERE other.managed_credential_ref = ? AND operation.current_attempt_index = other.attempt_index
+                AND other.id <> managed_operation_attempts.id
+            )`,
+      ).bind(hash, target.id, token, hash, nowIso, hash, hash).run();
+      if (Number(pinned.meta.changes ?? 0) !== 1) return;
+      const cleanup = await cleanupManagedChildKey({ managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY, keyHash: hash, fetchImpl });
+      if (!cleanup.ok || !(await verifyManagedChildKeyAbsent({ managementApiKey: env.OPENROUTER_MANAGEMENT_API_KEY, keyHash: hash, fetchImpl }))) return;
+    }
     await db.batch([
       db.prepare(
         `UPDATE managed_key_deliveries SET status = 'expired', failed_at = ?, failure_reason = 'legacy_attempt_child_key_cleaned'

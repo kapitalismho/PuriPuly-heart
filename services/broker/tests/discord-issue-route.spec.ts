@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import app from '../src/index';
-import { getManagedOperation, listManagedOperationAttempts } from '../src/managed-operation';
+import { getManagedOperation, listManagedOperationAttempts, providerKeyNameForOperationAttempt } from '../src/managed-operation';
 import {
   insertSubjectHook,
   insertVelocityCapHook,
@@ -657,6 +657,29 @@ describe('Discord key issuance', () => {
     expect(entitlements(signIn.env)).toEqual([expect.objectContaining({ revoked: 1, status: 'issuing', issued_at: null })]);
   });
 
+  it('gives a key to a person whose old attempt has no key anywhere, once cron has read the whole listing', async () => {
+    const env = createTestBrokerEnv();
+    const operationId = buildManagedOperationId();
+    const then = '2026-02-10T06:00:00.000Z';
+    env.__db.prepare(
+      `INSERT INTO managed_operations (operation_id, issue_source, subject_ref, installation_id, state, attempt_count, current_attempt_index,
+         resume_token_hash, auth_expires_at, failure_reason, client_action, created_at, updated_at, cleanup_settled)
+       VALUES (?, 'discord', ?, ?, 'FAILED', 1, 1, 'ph-mop-resume-v1_' || printf('%064d', 0), ?, 'authorization_expired', 'action_required', ?, ?, 1)`,
+    ).run(operationId, subjectOf(ME), HOME, then, then, then);
+    env.__db.prepare(
+      `INSERT INTO managed_operation_attempts (operation_id, attempt_index, provider_key_name, outcome, created_at, updated_at,
+         create_in_flight, legacy_cleanup_state, legacy_cleanup_checked_at, scan_offset)
+       VALUES (?, 1, ?, 'cleaned', ?, ?, 0, 'pending', ?, 600)`,
+    ).run(operationId, providerKeyNameForOperationAttempt(operationId, 'discord', 1), then, then, then);
+    upstream({ otherKeys: 605 });
+
+    await app.scheduled({ scheduledTime: Date.now() } as never, env as never, {} as never);
+    const answer = await postDiscordIssue(env, await issueRequest(await start(env)));
+
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ openrouter_api_key: 'sk-child-1' });
+  });
+
   it('gives one key to a sign-in used twice at once', async () => {
     const signIn = await start();
     const outside = upstream();
@@ -743,6 +766,7 @@ interface Upstream {
   tokenStatus?: number;
   userStatus?: number;
   create?: 'lost' | 400 | 503;
+  otherKeys?: number;
   guardrailFails?: boolean;
   cleanupFails?: boolean;
   failure?: string;
@@ -754,6 +778,7 @@ interface Upstream {
 function upstream(options: Upstream = {}) {
   const requests: { call: string; body: string }[] = [];
   const keys = new Map<string, string>();
+  const others = Array.from({ length: options.otherKeys ?? 0 }, (_, index) => [`other-${index}`, `other-${index}`]);
   const fails = (status: number) => Response.json({ error: { message: options.failure ?? 'failed' } }, { status });
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
@@ -773,7 +798,7 @@ function upstream(options: Upstream = {}) {
       if (options.users) return Response.json({ id: options.users[token], verified: true });
       return token === 'discord-access-token' ? Response.json(options.user ?? { id: ME, verified: true }) : fails(401);
     }
-    if (call === `POST ${ALERT_URL}`) return new Response(null, { status: 204 });
+    if (call.startsWith('POST https://discord.test/')) return new Response(null, { status: 204 });
     if (call === `POST ${KEYS_URL}`) {
       await options.onCreate?.();
       if (options.create === 'lost') throw new TypeError(options.failure ?? 'lost');
@@ -787,7 +812,8 @@ function upstream(options: Upstream = {}) {
       return options.guardrailFails ? fails(500) : Response.json({ assigned_count: 1 });
     }
     if (url.startsWith(`${KEYS_URL}?`)) {
-      return Response.json({ data: [...keys].map(([hash, name]) => ({ hash, name, limit: 0.07 })) });
+      const offset = Number(new URL(url).searchParams.get('offset'));
+      return Response.json({ data: [...others, ...keys].slice(offset, offset + 100).map(([hash, name]) => ({ hash, name, limit: 0.07 })) });
     }
     if (options.cleanupFails) return fails(500);
     const hash = url.slice(KEYS_URL.length + 1);
