@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+puripuly-audio.workspace = true
 puripuly-base.workspace = true
 puripuly-child.workspace = true
 puripuly-messages.workspace = true
@@ -21,7 +22,6 @@ unicode-script = "0.5"
 unicode-segmentation = "1"
 windows = { workspace = true, features = [
     "Win32_Foundation",
-    "Win32_System_Diagnostics_ToolHelp",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

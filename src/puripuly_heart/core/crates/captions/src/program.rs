@@ -2,12 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use puripuly_audio::program::running;
 use puripuly_base::paths;
 use sha2::{Digest, Sha256};
-use windows::Win32::Foundation::{CloseHandle, RECT};
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
@@ -193,39 +191,7 @@ fn hash(content: &[u8]) -> String {
 }
 
 pub fn steamvr_absent() -> bool {
-    lacks_steamvr(&running_programs())
-}
-
-fn lacks_steamvr(running: &[String]) -> bool {
-    !running.is_empty()
-        && !running
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(STEAMVR_SERVER))
-}
-
-fn running_programs() -> Vec<String> {
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    let mut names = Vec::new();
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return names;
-        };
-        let mut found = Process32FirstW(snapshot, &mut entry).is_ok();
-        while found {
-            let length = entry
-                .szExeFile
-                .iter()
-                .position(|unit| *unit == 0)
-                .unwrap_or(entry.szExeFile.len());
-            names.push(String::from_utf16_lossy(&entry.szExeFile[..length]));
-            found = Process32NextW(snapshot, &mut entry).is_ok();
-        }
-        let _ = CloseHandle(snapshot);
-    }
-    names
+    running(STEAMVR_SERVER).is_ok_and(|found| found.is_empty())
 }
 
 pub fn centered(width: f64, height: f64) -> (f64, f64) {
@@ -261,18 +227,6 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, content).unwrap();
         path
-    }
-
-    #[test]
-    fn steamvr_is_missing_only_when_the_running_programs_are_known() {
-        for (running, missing) in [
-            (&[][..], false),
-            (&["explorer.exe", "VRServer.EXE"], false),
-            (&["explorer.exe", "vrserver.exe.bak"], true),
-        ] {
-            let running: Vec<_> = running.iter().copied().map(str::to_owned).collect();
-            assert_eq!(lacks_steamvr(&running), missing, "{running:?}");
-        }
     }
 
     #[test]

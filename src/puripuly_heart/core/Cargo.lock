@@ -2490,6 +2490,7 @@ dependencies = [
  "anyhow",
  "icu_properties",
  "log",
+ "puripuly-audio",
  "puripuly-base",
  "puripuly-child",
  "puripuly-messages",
