@@ -699,7 +699,6 @@ pub struct LineCacheKey {
     pub style_key: TextStyleKey,
     pub channel: Option<CaptionChannel>,
     pub speaker_style: SpeakerStyle,
-    pub block_variant: CaptionBlockVariant,
     pub font_size_key: u32,
     pub content_width_key: u32,
     pub text_scale_key: u32,

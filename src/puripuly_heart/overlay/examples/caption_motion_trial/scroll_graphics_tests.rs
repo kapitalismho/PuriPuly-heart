@@ -1,5 +1,6 @@
 use super::quality_tests::{observe, transition};
 use super::*;
+use puripuly_heart_overlay::CaptionBlockVariant;
 use puripuly_heart_overlay::basic_scroll::{progress, Geometry};
 use reference_tests::{canonical, compose, plain};
 
@@ -276,5 +277,20 @@ async fn coalesced_reappearance_does_not_retarget_from_retired_or_unsubmitted_pi
     assert_eq!(frame.source_generation(), Some(accepted.generation()));
     assert_eq!(correct.deadline(), Some(now + Duration::from_millis(325)));
     assert!(gpu.pixels(&frame)?.chunks_exact(4).any(|p| p[3] > 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_settled_line_keeps_the_glyphs_it_was_spoken_with() -> Result<()> {
+    let mut gpu = Gpu::new(None, 1., true, true)?;
+    let geometry = gpu.geometry;
+    let settled = graphics::blocks(&[plain("Spoken and settled", false)], geometry);
+    let live = vec![settled[0].clone().with_variant(CaptionBlockVariant::ActiveSelf)];
+    canonical(&mut gpu, live, false).await?;
+    let source = gpu.prepare(settled.clone(), false)?;
+    assert_eq!(source.diagnostics().line_cache_misses, 0);
+    let reused = canonical(&mut gpu, settled.clone(), false).await?;
+    let fresh = canonical(&mut Gpu::new(None, 1., true, true)?, settled, false).await?;
+    assert_eq!(reused, fresh);
     Ok(())
 }

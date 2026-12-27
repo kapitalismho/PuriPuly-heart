@@ -1352,7 +1352,6 @@ impl WindowsCaptionRenderer {
             style_key: line.style_key,
             channel: block.channel,
             speaker_style: block.speaker_style,
-            block_variant: block.block_variant,
             font_size_key: (line.font_size_px * 100.0).round() as u32,
             content_width_key: block.content_width_px.round() as u32,
             text_scale_key: block.layout_cache_key.text_scale_key,
