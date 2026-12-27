@@ -3240,6 +3240,7 @@ dependencies = [
  "hyper-util",
  "log",
  "mdns-sd",
+ "puripuly-audio",
  "puripuly-base",
  "puripuly-host",
  "quint-connect",

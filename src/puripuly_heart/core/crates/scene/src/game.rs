@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::os::windows::io::AsRawHandle;
 
-use puripuly_audio::program::{Gone, Instance, Process, Watch, file_name, processes};
+use puripuly_audio::program::{
+    Gone, Instance, Process, Watch, everyone, file_name, processes, running,
+};
 use puripuly_settings::ProcessTarget;
 use windows::Wdk::Storage::FileSystem::{FILE_INFORMATION_CLASS, NtQueryInformationFile};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
-use windows::Win32::System::ProcessStatus::K32EnumProcesses;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
 use windows::core::Owned;
 
@@ -57,7 +58,7 @@ impl Scout {
             known.everyone = everyone;
             return Ok(known.games.clone());
         }
-        let running = puripuly_vrchat::running(&self.program)?;
+        let running = running(&self.program)?;
         let games = match self.known.take() {
             Some(known) if known.running == running => known.games,
             _ if running.is_empty() => Games::default(),
@@ -100,20 +101,6 @@ impl Known {
                     !self.running.contains(pid)
                         && file_name(*pid).is_some_and(|name| !name.eq_ignore_ascii_case(program))
                 })
-    }
-}
-
-fn everyone() -> windows::core::Result<Vec<u32>> {
-    let mut pids = vec![0; 1024];
-    loop {
-        let size = size_of_val(pids.as_slice()) as u32;
-        let mut used = 0;
-        unsafe { K32EnumProcesses(pids.as_mut_ptr(), size, &mut used).ok()? };
-        if used < size {
-            pids.truncate(used as usize / size_of::<u32>());
-            return Ok(pids);
-        }
-        pids.resize(pids.len() * 2, 0);
     }
 }
 
@@ -182,6 +169,8 @@ mod tests {
     fn a_program_that_took_over_a_number_is_looked_at() {
         let me = std::process::id();
         let program = file_name(me).unwrap();
+        assert!(running(&program).unwrap().contains(&me));
+        assert!(running("another.exe").unwrap().is_empty());
         let known = Known {
             everyone: vec![0, me, 4],
             running: BTreeSet::new(),

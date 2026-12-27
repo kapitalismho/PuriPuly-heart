@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+puripuly-audio.workspace = true
 puripuly-base.workspace = true
 puripuly-host.workspace = true
 log.workspace = true
@@ -26,7 +27,6 @@ windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",
-    "Win32_System_Diagnostics_ToolHelp",
 ] }
 
 [dev-dependencies]

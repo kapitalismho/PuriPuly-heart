@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::mem::size_of;
 
@@ -9,6 +10,7 @@ use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::ProcessStatus::K32EnumProcesses;
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
@@ -66,9 +68,35 @@ pub fn processes() -> Result<Vec<Process>> {
     Ok(processes)
 }
 
+pub fn everyone() -> Result<Vec<u32>> {
+    let mut pids = vec![0; 1024];
+    loop {
+        let size = size_of_val(pids.as_slice()) as u32;
+        let mut used = 0;
+        unsafe { K32EnumProcesses(pids.as_mut_ptr(), size, &mut used).ok()? };
+        if used < size {
+            pids.truncate(used as usize / size_of::<u32>());
+            return Ok(pids);
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
+}
+
+pub fn running(program: &str) -> Result<BTreeSet<u32>> {
+    let mut buffer = vec![0; LONGEST_PATH + 1];
+    let mut runs = |pid: &u32| {
+        native_path(*pid, &mut buffer).is_some_and(|path| name(&path).eq_ignore_ascii_case(program))
+    };
+    Ok(everyone()?.into_iter().filter(|pid| runs(pid)).collect())
+}
+
 pub fn file_name(pid: u32) -> Option<String> {
     let path = native_path(pid, &mut vec![0; LONGEST_PATH + 1])?;
-    path.rsplit('\\').next().map(str::to_owned)
+    Some(name(&path).to_owned())
+}
+
+fn name(path: &str) -> &str {
+    path.rsplit_once('\\').map_or(path, |(_, name)| name)
 }
 
 pub(super) fn listed(pid: u32) -> Result<bool> {
