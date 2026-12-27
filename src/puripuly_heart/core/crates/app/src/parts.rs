@@ -555,7 +555,7 @@ impl Runtime for Parts {
         }
     }
 
-    async fn use_service(&self, service: Option<ServiceConfig>) -> Result<(), Failure> {
+    async fn use_service(&self, service: Option<ServiceConfig>) {
         let selection = match &service {
             Some(ServiceConfig::Gemma(selection)) => Some(selection.clone()),
             _ => None,
@@ -579,7 +579,6 @@ impl Runtime for Parts {
         });
         self.demand.choose(selection);
         self.turns.serve(translator).await;
-        Ok(())
     }
 
     async fn probe(&self, request: Request) -> Result<Answer, Failure> {
@@ -906,7 +905,7 @@ impl Runtime for Parts {
         })
     }
 
-    async fn close(&self, part: Part) -> Result<(), Failure> {
+    async fn close(&self, part: Part) {
         match part {
             Part::Voice => self.voice.close().await,
             Part::Link => self.link.link.close().await,
@@ -939,6 +938,5 @@ impl Runtime for Parts {
             Part::Vrchat => self.vrchat.close().await,
             Part::Accounts => self.accounts.close().await,
         }
-        Ok(())
     }
 }

@@ -1256,9 +1256,8 @@ impl<R: Runtime> Shared<R> {
             Err(service::Unusable::Unreadable(failure)) => (None, Some(failure)),
         };
         if self.look(|core| core.service != service) {
-            let used = self.runtime.use_service(service.clone()).await;
-            self.change(|core| core.service = service.filter(|_| used.is_ok()));
-            used?;
+            self.runtime.use_service(service.clone()).await;
+            self.change(|core| core.service = service);
         }
         failure.map_or(Ok(()), Err)
     }
@@ -1453,14 +1452,9 @@ impl<R: Runtime> Shared<R> {
             self.failures.report(&late("drain"));
         }
         for part in Part::CLOSING_ORDER {
-            match tokio::time::timeout(CLOSED_BY, self.runtime.close(part)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(failure)) => {
-                    self.failures.report(&failure);
-                }
-                Err(_) => {
-                    self.failures.report(&late(part.as_str()));
-                }
+            let closing = tokio::time::timeout(CLOSED_BY, self.runtime.close(part));
+            if closing.await.is_err() {
+                self.failures.report(&late(part.as_str()));
             }
         }
         self.publish();
