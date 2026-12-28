@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <utility>
@@ -39,6 +40,38 @@ constexpr double kScreenHeight = 1440;
 constexpr double kSmallest = 0.75;
 
 AppWindow *g_order_watcher = nullptr;
+
+bool PutOnClipboard(UINT format, const void *data, size_t size) {
+  const HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, size);
+  if (memory == nullptr) {
+    return false;
+  }
+  std::memcpy(::GlobalLock(memory), data, size);
+  ::GlobalUnlock(memory);
+  if (::SetClipboardData(format, memory) == nullptr) {
+    ::GlobalFree(memory);
+    return false;
+  }
+  return true;
+}
+
+bool CopySecret(HWND window, const std::wstring &text) {
+  if (!::OpenClipboard(window)) {
+    return false;
+  }
+  constexpr DWORD kNo = 0;
+  bool copied = ::EmptyClipboard() != FALSE;
+  for (const auto *mark : {L"ExcludeClipboardContentFromMonitorProcessing",
+                           L"CanIncludeInClipboardHistory",
+                           L"CanUploadToCloudClipboard"}) {
+    copied = copied && PutOnClipboard(::RegisterClipboardFormatW(mark), &kNo,
+                                      sizeof(kNo));
+  }
+  copied = copied && PutOnClipboard(CF_UNICODETEXT, text.c_str(),
+                                    (text.size() + 1) * sizeof(wchar_t));
+  ::CloseClipboard();
+  return copied;
+}
 
 void MakeTransparent(HWND window) {
   struct AccentPolicy {
@@ -642,6 +675,11 @@ void AppWindow::HandleCall(
         PickFolder(window_, text == nullptr ? L"" : Utf16FromUtf8(*text));
     result->Success(folder ? Value(Utf8FromUtf16(folder->c_str())) : Value());
     return;
+  } else if (name == "copySecret" && text != nullptr) {
+    if (!CopySecret(window_, Utf16FromUtf8(*text))) {
+      result->Error("clipboard", "The clipboard did not take the text");
+      return;
+    }
   } else if (name == "playing") {
     result->Success(Value(PlayingVr()));
     return;

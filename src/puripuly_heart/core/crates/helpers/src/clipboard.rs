@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::thread;
 
-use clipboard_win::{Clipboard, ErrorCode, formats, get, is_format_avail};
+use clipboard_win::{Clipboard, ErrorCode, formats, get, is_format_avail, register_format};
 use puripuly_base::{Failure, FailureCategory};
 use tokio::sync::{mpsc, oneshot, watch};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -17,6 +17,7 @@ use windows::core::{PCWSTR, w};
 const LONGEST_LINE: usize = 300;
 const ATTEMPTS: usize = 10;
 const STOP: u32 = WM_APP;
+const PRIVATE: &str = "ExcludeClipboardContentFromMonitorProcessing";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Report {
@@ -190,9 +191,14 @@ impl Window {
         if !is_new_text(self.read_at) {
             return Ok(None);
         }
-        let text = get(formats::Unicode)?;
+        let private = register_format(PRIVATE).is_some_and(|mark| is_format_avail(mark.get()));
+        let text = if private {
+            None
+        } else {
+            Some(get(formats::Unicode)?)
+        };
         self.read_at = Some(unsafe { GetClipboardSequenceNumber() });
-        Ok(Some(text))
+        Ok(text)
     }
 }
 

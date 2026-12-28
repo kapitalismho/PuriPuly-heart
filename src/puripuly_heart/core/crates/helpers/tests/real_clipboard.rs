@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use clipboard_win::{formats, set_clipboard};
+use clipboard_win::{Clipboard, formats, raw, register_format, set_clipboard};
 use puripuly_helpers::{ClipboardReport, start_clipboard};
 use tokio::time::{sleep, timeout};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
@@ -106,6 +106,24 @@ fn copy(text: &str) {
     set_clipboard(formats::Unicode, text).unwrap();
 }
 
+fn copy_private(text: &str) {
+    assert_ne!(
+        own_station(),
+        "WinSta0",
+        "this is the clipboard of the user"
+    );
+    let mark = register_format("ExcludeClipboardContentFromMonitorProcessing").unwrap();
+    let _open = Clipboard::new_attempts(10).unwrap();
+    raw::empty().unwrap();
+    raw::set_without_clear(mark.get(), &[0; 4]).unwrap();
+    let text: Vec<u8> = text
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    raw::set_without_clear(formats::CF_UNICODETEXT, &text).unwrap();
+}
+
 #[tokio::test]
 async fn copied_texts_arrive_only_while_it_is_on() {
     if own_station() == "WinSta0" {
@@ -124,6 +142,10 @@ async fn copied_texts_arrive_only_while_it_is_on() {
     assert_eq!(next().await, line("first"));
     copy("first");
     assert_eq!(next().await, line("first"));
+    copy_private("private");
+    sleep(Duration::from_millis(500)).await;
+    copy("after private");
+    assert_eq!(next().await, line("after private"));
     for round in 0..50 {
         copy(&"x".repeat(301));
         let (first, second) = (format!("{round} one"), format!("{round} two"));

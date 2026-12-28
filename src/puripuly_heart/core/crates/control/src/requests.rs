@@ -46,7 +46,7 @@ fn object(value: Value) -> Map<String, Value> {
 }
 
 impl<R: Runtime> Shared<R> {
-    pub async fn answer(self: Arc<Self>, method: Method) -> Reply {
+    pub async fn answer(self: Arc<Self>, method: Method, by: Option<&'static str>) -> Reply {
         match method {
             Method::Capabilities => {
                 let extensions = self.look(|core| core.evidence.clone());
@@ -79,7 +79,7 @@ impl<R: Runtime> Shared<R> {
                 if name == "audio.target.set" {
                     self.look_for_devices().await;
                 }
-                self.submit_request(&name, values, request_id, expected_revision)
+                self.submit_request(&name, values, request_id, expected_revision, by)
             }
             Method::Operation { operation_id } => {
                 let op = self.operation(&operation_id)?;
@@ -168,6 +168,7 @@ impl<R: Runtime> Shared<R> {
         values: Map<String, Value>,
         request_id: String,
         expected_revision: Option<Value>,
+        by: Option<&'static str>,
     ) -> Reply {
         let length = request_id.chars().count();
         let known = Command::known(name);
@@ -188,7 +189,10 @@ impl<R: Runtime> Shared<R> {
             Ok(command) => work::run_command(command),
             Err(error) => Plan::answer(Outcome::from(error).into()).on(Lane::Ordered),
         };
-        let plan = plan.based_on(base);
+        let mut plan = plan.based_on(base);
+        if let Some(by) = by {
+            plan = plan.noted("by", by);
+        }
         self.change(|core| {
             if core.schedule.frozen() {
                 return Err(not_now());

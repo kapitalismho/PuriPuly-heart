@@ -115,7 +115,7 @@ fn translate_with(settings: &mut Settings, model: TranslationModel, wanted: Opti
 impl<R: Runtime> Shared<R> {
     pub fn avatar_wants(self: &Arc<Self>, ticket: Ticket, wish: Wish) {
         let (name, plan) = command(wish);
-        let plan = plan.telling(move |answer, core| {
+        let plan = plan.noted("by", "avatar").telling(move |answer, core| {
             let kept = matches!(answer.outcome.status, Status::Applied | Status::Noop);
             core.decided.push((ticket, kept));
             answer

@@ -12,8 +12,10 @@ import '../core/paths.dart';
 import '../core/protocol.dart';
 import '../core/state.dart';
 import '../covers/letter_cover.dart';
+import '../ui/fonts.dart';
 import '../ui/press.dart';
 import 'choosing.dart';
+import 'graphics.dart';
 import 'history.dart';
 import 'links.dart';
 import 'native.dart';
@@ -141,6 +143,7 @@ final class AppModel {
   int _navigated = 0;
   bool _letterShown = false;
   bool _leaving = false;
+  bool _drawable = false;
 
   Catalog get text => core.catalog.value;
 
@@ -149,8 +152,22 @@ final class AppModel {
   Choosing choosing(int? slot) => slot == null ? live : _slots[slot - 1];
 
   void start() {
+    if (!_drawable) {
+      unawaited(_prepare());
+    }
     unawaited(core.link.start());
     _moved();
+  }
+
+  Future<void> _prepare() async {
+    try {
+      await loadUiFonts();
+      await WidgetsBinding.instance.endOfFrame;
+      await graphicsReady();
+    } finally {
+      _drawable = true;
+      _wait();
+    }
   }
 
   Future<void> greet() async {
@@ -166,6 +183,7 @@ final class AppModel {
       _markIntroduced();
     }
     intro.value = null;
+    _wait();
     _openLetter();
   }
 
@@ -705,18 +723,24 @@ final class AppModel {
 
   String? _picked;
   VoidCallback? _unpick;
+  bool _secret = false;
 
   bool get hasPick => _picked != null;
 
-  void pick(String? text, VoidCallback clear) {
+  void pick(String? text, VoidCallback clear, {bool secret = false}) {
     _picked = text == null || text.isEmpty ? null : text;
     _unpick = clear;
+    _secret = secret;
   }
 
   void copyPick() {
     final picked = _picked;
     if (picked != null) {
-      unawaited(Clipboard.setData(ClipboardData(text: picked)));
+      unawaited(
+        _secret
+            ? window.copySecret(picked)
+            : Clipboard.setData(ClipboardData(text: picked)),
+      );
       _picked = null;
       _unpick?.call();
     }
@@ -895,9 +919,7 @@ final class AppModel {
   }
 
   void _openLetter() {
-    if ((core.launch.value?.founderLetter ?? false) &&
-        !_letterShown &&
-        intro.value == null) {
+    if ((core.launch.value?.founderLetter ?? false) && !_letterShown && !shut) {
       _letterShown = true;
       nav.open(LetterCover());
     }
@@ -946,8 +968,8 @@ final class AppModel {
   }
 
   void _navigate() {
-    final wanted = core.navigation.value!;
-    if (wanted.sequence == _navigated) {
+    final wanted = core.navigation.value;
+    if (wanted == null || waiting.value || wanted.sequence == _navigated) {
       return;
     }
     _navigated = wanted.sequence;
@@ -957,13 +979,25 @@ final class AppModel {
     }
   }
 
-  void _phase() {
+  void _wait() {
     final waited = waiting.value;
     waiting.value =
-        core.app.value == null && core.phase.value != LinkPhase.failed;
-    if (waited && !waiting.value && intro.value == null) {
+        !_drawable ||
+        core.app.value == null &&
+            core.phase.value != LinkPhase.failed &&
+            (waited || intro.value == null);
+    if (!waited || waiting.value) {
+      return;
+    }
+    if (intro.value == null) {
       nav.enter();
     }
+    _openLetter();
+    _navigate();
+  }
+
+  void _phase() {
+    _wait();
     final starting = core.phase.value == LinkPhase.starting;
     if (core.app.value == null ||
         !starting && core.phase.value != LinkPhase.failed) {

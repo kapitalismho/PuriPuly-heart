@@ -183,12 +183,12 @@ class _WindowState extends State<_Window> with SingleTickerProviderStateMixin {
         fit: StackFit.expand,
         children: [
           Shut(shut: context.app.shut, child: child!),
-          const LoadingCover(),
-          if (intro != null)
+          if (intro != null && !context.app.waiting.value)
             FirstRun(
               dashboard: _dashboard,
               returning: intro == Intro.returning,
             ),
+          const LoadingCover(),
           _OverBar(raised: intro == null),
         ],
       );

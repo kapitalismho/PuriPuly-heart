@@ -625,7 +625,7 @@
   "settings.chatgpt_account.reopen": "ブラウザを再度開く",
   "settings.chatgpt_account.manage_usage": "利用量を管理",
   "settings.chatgpt_account.sign_out": "ログアウト",
-  "chatgpt_auth.body": "ChatGPT アカウントで GPT-6 Luna を使います。\nChatGPT Plus・Pro プランの利用枠から消費され、API キーは不要です。\n\n利用上限は ChatGPT の設定で管理できます。",
+  "chatgpt_auth.body": "ChatGPT アカウントでログインします。\nご利用中のプランから消費されます。",
   "chatgpt_auth.continue": "ChatGPTでログイン",
   "chatgpt_auth.waiting_body": "ブラウザで ChatGPT へのログインを完了すると、PuriPuly が自動で続行します。",
   "chatgpt_auth.retrying": "ChatGPT との接続をもう一度確認しています。ブラウザに確認画面が表示されたら、案内に従ってください。",

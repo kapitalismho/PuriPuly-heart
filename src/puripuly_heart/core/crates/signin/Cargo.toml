@@ -18,6 +18,7 @@ getrandom = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+log.workspace = true
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 reqwest.workspace = true
 serde.workspace = true

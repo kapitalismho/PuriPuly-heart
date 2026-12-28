@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-heart-overlay"
-version = "3.0.0"
+version = "3.0.9"
 dependencies = [
  "embed-resource",
  "futures-util",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-messages"
-version = "3.0.0"
+version = "3.0.9"
 dependencies = [
  "serde",
  "serde_json",

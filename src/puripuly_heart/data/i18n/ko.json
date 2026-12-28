@@ -625,7 +625,7 @@
   "settings.chatgpt_account.reopen": "브라우저 다시 열기",
   "settings.chatgpt_account.manage_usage": "사용량 관리",
   "settings.chatgpt_account.sign_out": "로그아웃",
-  "chatgpt_auth.body": "GPT-6 Luna를 ChatGPT 계정으로 사용해요.\nChatGPT Plus·Pro 플랜의 사용량에서 차감되고, API 키는 필요 없어요.\n\n사용량 한도는 ChatGPT 설정에서 직접 관리할 수 있어요.",
+  "chatgpt_auth.body": "ChatGPT 계정으로 로그인합니다.\n사용하는 플랜에서 차감이 되어요.",
   "chatgpt_auth.continue": "ChatGPT로 로그인하기",
   "chatgpt_auth.waiting_body": "브라우저에서 ChatGPT 로그인을 마치면 PuriPuly가 자동으로 이어서 진행해요.",
   "chatgpt_auth.retrying": "ChatGPT 연결을 다시 확인하고 있어요.\n브라우저에 확인 화면이 나타나면 안내를 따라주세요.",

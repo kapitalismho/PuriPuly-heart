@@ -606,11 +606,16 @@ class _KeySheetState extends State<KeySheet> {
     final ink = Ink.of(context);
     final words = warn ? ink.withValues(alpha: .85) : null;
     final typed = _typed.text;
+    final bare = _busy || !_open
+        ? null
+        : typed.isEmpty
+        ? _shown
+        : typed;
     final says = switch (_work) {
-      _ when !_busy && typed.isNotEmpty => breakable(
-        _open ? typed : '•' * typed.length,
-      ),
-      _ when !_busy && _shown != null => breakable(_shown!),
+      _ when !_busy && typed.isNotEmpty => List.filled(
+        typed.length,
+        '•',
+      ).join('\u200B'),
       KeyWork.verifying => text('api_key.status.verifying'),
       KeyWork.verified => text('api_key.status.success'),
       KeyWork.idle =>
@@ -678,12 +683,9 @@ class _KeySheetState extends State<KeySheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Flexible(
-                          child: FitText(
-                            says,
-                            size: 44,
-                            lines: 2,
-                            height: 1.35,
-                          ),
+                          child: bare == null
+                              ? FitText(says, size: 44, lines: 2, height: 1.35)
+                              : KeyText(bare, size: 44, lines: 2, height: 1.35),
                         ),
                         if (!_busy && (present || typed.isNotEmpty))
                           Padding(

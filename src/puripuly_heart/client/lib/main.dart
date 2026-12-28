@@ -23,10 +23,7 @@ Future<void> main(List<String> arguments) async {
     return false;
   };
   await model.greet();
-  await (model.intro.value == null
-      ? loadUiFont(model.text.locale)
-      : loadUiFonts());
+  await loadUiFont(model.text.locale);
   runApp(AppWindow(model: model));
   model.start();
-  await loadUiFonts();
 }

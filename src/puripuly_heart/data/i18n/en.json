@@ -625,7 +625,7 @@
   "settings.chatgpt_account.reopen": "Reopen browser",
   "settings.chatgpt_account.manage_usage": "Manage usage",
   "settings.chatgpt_account.sign_out": "Sign out",
-  "chatgpt_auth.body": "Use GPT-6 Luna with your ChatGPT account.\nIt counts toward the usage in your ChatGPT Plus or Pro plan. No API key needed.\n\nYou can manage usage limits in ChatGPT settings.",
+  "chatgpt_auth.body": "Sign in with your ChatGPT account.\nUsage counts toward the plan you use.",
   "chatgpt_auth.continue": "Sign in with ChatGPT",
   "chatgpt_auth.waiting_body": "Finish signing in to ChatGPT in your browser and PuriPuly will continue automatically.",
   "chatgpt_auth.retrying": "Checking your ChatGPT connection again. If your browser asks you to confirm, follow the prompts.",

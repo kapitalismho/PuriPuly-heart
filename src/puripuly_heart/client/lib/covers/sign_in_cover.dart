@@ -489,7 +489,6 @@ class _SignInSheetState extends State<_SignInSheet> {
 
   Widget _chatGpt() {
     final text = _app.text;
-    final parts = text('chatgpt_auth.body').split('\n\n');
     return SheetBody(
       top: 44,
       bottom: 58,
@@ -500,18 +499,12 @@ class _SignInSheetState extends State<_SignInSheet> {
             kind: EnterKind.item,
             child: Padding(
               padding: const EdgeInsets.only(right: 90),
-              child: FitText(parts.first, size: 34, lines: 3, height: 1.4),
-            ),
-          ),
-          const SizedBox(height: 28),
-          Enter(
-            kind: EnterKind.item,
-            child: FitText(
-              parts.skip(1).join('\n'),
-              size: 26,
-              lines: 3,
-              height: 1.45,
-              color: Tones.of(context).label,
+              child: FitText(
+                text('chatgpt_auth.body'),
+                size: 34,
+                lines: 3,
+                height: 1.4,
+              ),
             ),
           ),
           const SizedBox(height: 28),
