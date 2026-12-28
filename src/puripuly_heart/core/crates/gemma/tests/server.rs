@@ -185,6 +185,29 @@ async fn a_crash_at_start_falls_back_and_a_second_one_is_told() {
     let status = room.handle.status();
     assert_eq!(status.route, Some(Route::Cpu));
     assert_eq!(status.reason, Some(Reason::StartFailed(Route::Vulkan)));
+    let gemma = room.handle.with(gpu());
+    let early = gemma.translate(prefix("a"), "deaf work:300".into(), Completion::Early);
+    tokio::select! {
+        _ = early => panic!("stale completion"),
+        () = room.until("complete", 1) => {}
+    }
+    assert_eq!(
+        ask(&gemma, "replacement").await.unwrap().text,
+        "[replacement]"
+    );
+    let other = gemma
+        .translate(prefix("b"), "other".into(), Completion::Preview)
+        .await
+        .unwrap();
+    assert_eq!(other.text, "[other]");
+    let delayed = gemma.translate(prefix("a"), "late:450".into(), Completion::Early);
+    tokio::select! {
+        _ = delayed => panic!("answered before withdrawal"),
+        () = room.until("delayed", 1) => {}
+    }
+    assert_eq!(ask(&gemma, "current").await.unwrap().text, "[current]");
+    assert_eq!(room.count("late answer"), 1);
+    assert_eq!(room.count("progress"), 3);
     room.handle.close().await;
     room.check();
 
@@ -310,6 +333,7 @@ async fn a_revised_draft_does_not_interrupt_the_other_channel() {
         count += 3;
     }
     room.until("cancelled", 2).await;
+    assert_eq!(room.count("progress"), 0);
     for (text, code, starts) in [
         ("refuse", "provider.service_unavailable", 1),
         ("status:503", "provider.service_unavailable", 1),
@@ -391,11 +415,19 @@ async fn a_lost_request_leaves_the_one_beside_it_its_answer() {
     let room = Room::new("cpu", "vulkan");
     let gemma = room.handle.with(gpu());
     ask(&gemma, "warm").await.expect("an answer");
-    let (lost, other) = tokio::join!(ask(&gemma, "drop"), ask(&gemma, "work:500"));
-    assert!(lost.is_err());
-    assert_eq!(other.expect("an answer").text, "[work:500]");
-    ask(&gemma, "next").await.expect("an answer");
-    assert_eq!(room.count("start"), 2);
+    for (lost, kept, starts) in [
+        (Completion::Final, Completion::Final, 2),
+        (Completion::Early, Completion::Preview, 3),
+    ] {
+        let (lost, other) = tokio::join!(
+            gemma.translate(prefix("a"), "work:100 drop".into(), lost),
+            gemma.translate(prefix("a"), "work:500".into(), kept),
+        );
+        assert_eq!(lost.unwrap_err().code, "provider.network");
+        assert_eq!(other.expect("an answer").text, "[work:500]");
+        assert_eq!(ask(&gemma, "next").await.unwrap().text, "[next]");
+        assert_eq!(room.count("start"), starts);
+    }
     room.handle.close().await;
     room.check();
 }

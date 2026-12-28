@@ -702,7 +702,7 @@ impl Owner {
             }
             Task::Complete(job) => {
                 let Some(asked) = asked(job) else { return };
-                let stream = asked.stream;
+                let stream = asked.stream.then_some(running.route);
                 let prompt = self.lanes[slot].prompt.take().unwrap_or_default();
                 Box::pin(async move { (llama.complete(slot, &prompt, stream).await, None) })
             }

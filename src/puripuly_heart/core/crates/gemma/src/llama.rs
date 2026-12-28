@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use puripuly_network::TransportError;
 
+use crate::choice::Route;
 use crate::machine::SlotId;
 use crate::slot::{Heard, View};
 use crate::trouble::Trouble;
@@ -121,6 +122,7 @@ struct Piece<'a> {
     #[serde(default)]
     timings: Value,
     error: Option<serde::de::IgnoredAny>,
+    prompt_progress: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Default)]
@@ -153,7 +155,13 @@ impl Stream {
                 if self.needs_separator || self.timings.is_some() {
                     return Err(INVALID_STREAM);
                 }
-                let data = line.strip_prefix(b"data:").ok_or(INVALID_STREAM)?;
+                let data = line
+                    .strip_prefix(b"data:")
+                    .ok_or(INVALID_STREAM)?
+                    .trim_ascii_start();
+                if !data.starts_with(b"{") {
+                    return Err(INVALID_STREAM);
+                }
                 let piece: Piece<'_> = serde_json::from_slice(data).map_err(|_| {
                     let error = serde_json::from_slice::<Value>(data).unwrap_or_default();
                     error["error"]["code"]
@@ -161,7 +169,10 @@ impl Stream {
                         .filter(|code| (400..600).contains(code))
                         .map_or(INVALID_STREAM, |code| Trouble::Status(code as u16))
                 })?;
-                if piece.error.is_some() {
+                if piece.error.is_some()
+                    || (piece.prompt_progress.is_some()
+                        && (piece.stop || !piece.content.is_empty()))
+                {
                     return Err(INVALID_STREAM);
                 }
                 self.text.push_str(&piece.content);
@@ -277,10 +288,13 @@ impl Llama {
         }
     }
 
-    pub async fn complete(&self, slot: SlotId, prompt: &str, stream: bool) -> Heard {
-        let body = completion_body(prompt, slot, None, stream);
+    pub async fn complete(&self, slot: SlotId, prompt: &str, stream: Option<Route>) -> Heard {
+        let mut body = completion_body(prompt, slot, None, stream.is_some());
+        if stream == Some(Route::Cpu) {
+            body["return_progress"] = true.into();
+        }
         let request = self.post("/completion", &body);
-        if stream {
+        if stream.is_some() {
             return streamed(request)
                 .await
                 .unwrap_or_else(|error| Heard::Lost(transport(error)));
@@ -335,6 +349,7 @@ mod tests {
     fn only_a_complete_stream_yields_the_joined_translation() {
         let data = concat!(
             ":\n\n",
+            "data: {\"content\":\"\",\"stop\":false,\"prompt_progress\":{\"processed\":128}}\n\n",
             "data: {\"content\":\"  안녕\",\"stop\":false}\r\n\r\n",
             "data: {\"content\":\"\\n世界! \",\"stop\":false}\n\n",
             "data: {\"content\":\"\",\"stop\":true,\"timings\":{\"predicted_n\":4,\"cache_n\":9,",
@@ -368,6 +383,15 @@ mod tests {
         for (last, expected) in [
             ("data: {\"error\":{\"code\":503}}\n\n", Trouble::Status(503)),
             ("data: {broken}\n\n", INVALID_STREAM),
+            ("data: [\"late\",true,null,null,null]\n\n", INVALID_STREAM),
+            (
+                "data: {\"content\":\"\",\"stop\":true,\"prompt_progress\":{}}\n\n",
+                INVALID_STREAM,
+            ),
+            (
+                "data: {\"content\":\"late\",\"stop\":false,\"prompt_progress\":{}}\n\n",
+                INVALID_STREAM,
+            ),
             (
                 "data: {\"error\":{},\"content\":\"\",\"stop\":true}\n\n",
                 INVALID_STREAM,

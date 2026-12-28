@@ -106,6 +106,10 @@ impl Llama {
             }
             "/completion" => {
                 let streaming = body["stream"] == true;
+                let progress = body["return_progress"] == true;
+                if progress {
+                    note(&self.folder, "progress");
+                }
                 let prompt = body["prompt"].as_str().unwrap();
                 if streaming {
                     if prompt.ends_with("|refuse") {
@@ -116,6 +120,12 @@ impl Llama {
                         stream,
                         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n"
                     );
+                    if progress {
+                        chunk(
+                            &mut stream,
+                            json!({"content": "", "stop": false, "prompt_progress": {"processed": 128}}),
+                        );
+                    }
                     chunk(&mut stream, json!({"content": "[", "stop": false}));
                 }
                 match self.complete(&stream, &body) {
@@ -180,7 +190,10 @@ impl Llama {
             let found = words.find_map(|word| word.strip_prefix(name));
             found.map(|value| value.parse::<u64>().expect("a number"))
         };
-        std::thread::sleep(Duration::from_millis(word("late:").unwrap_or(0)));
+        if let Some(delay) = word("late:") {
+            note(&self.folder, "delayed");
+            std::thread::sleep(Duration::from_millis(delay));
+        }
         let cached = {
             let mut slots = self.slots.lock().expect("slots");
             slots.1 += 1;
@@ -214,6 +227,9 @@ impl Llama {
         self.slots.lock().expect("slots").0[slot].busy = false;
         if left || user.contains("drop") {
             return None;
+        }
+        if user.contains("late:") {
+            note(&self.folder, "late answer");
         }
         let status = word("status:").unwrap_or(200) as u16;
         let timings = json!({"cache_n": if cached { 10 } else { 0 }, "predicted_n": 2});
