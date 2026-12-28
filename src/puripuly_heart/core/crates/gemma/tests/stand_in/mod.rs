@@ -286,6 +286,8 @@ pub fn alone(folder: &Path) -> Option<File> {
 }
 
 fn note(folder: &Path, line: &str) {
+    static WRITER: Mutex<()> = Mutex::new(());
+    let _guard = WRITER.lock().expect("notes");
     let path = folder.join("seen");
     let mut file = OpenOptions::new()
         .create(true)
