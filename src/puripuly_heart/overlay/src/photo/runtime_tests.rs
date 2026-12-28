@@ -508,6 +508,51 @@ async fn blocks_arriving_behind_a_fence_keep_their_timings_and_draw_cutoff() {
 
 #[cfg(windows)]
 #[tokio::test]
+async fn a_finished_photo_keeps_its_picture_without_what_it_was_drawn_from() {
+    use super::super::compositor::{PhotoCompositor, BLOCK_FADE};
+    use super::super::typeset::PhotoTypesetter;
+    let directory = std::env::temp_dir().join(format!("puri-photo-finished-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let mut compositor = PhotoCompositor::new(None).unwrap();
+    let (working, region) = synthetic_drawable();
+    let text = PhotoTypesetter::new().unwrap().typeset(&working, &region, "Finished").unwrap();
+    compositor.set_original(working.clone(), "finished.png").unwrap();
+    compositor.render(Instant::now(), false).unwrap();
+    compositor.wait_for_completion().await.unwrap();
+    compositor.save(&directory.join("original.png")).unwrap();
+    compositor.mark_presented(&compositor.completed_texture().unwrap());
+    compositor.add_block(1, Some(region), Some(text), 0.0, Instant::now() - BLOCK_FADE).unwrap();
+    while compositor.needs_frame(Instant::now()) {
+        compositor.render(Instant::now(), false).unwrap();
+        compositor.wait_for_completion().await.unwrap();
+    }
+    compositor.save(&directory.join("before.png")).unwrap();
+    compositor.release_drawn_parts(1);
+    assert!(compositor.holds_parts());
+    compositor.mark_presented(&compositor.completed_texture().unwrap());
+    compositor.release_drawn_parts(2);
+    assert!(compositor.holds_parts());
+    compositor.release_drawn_parts(1);
+    assert!(!compositor.holds_parts());
+    assert!(!compositor.needs_frame(Instant::now()));
+    assert_eq!(compositor.dimensions(), Some([320, 180]));
+    assert_eq!(compositor.first_drawn_block_in([0.0, 0.0, 1.0, 1.0]), Some(1));
+    compositor.save(&directory.join("after.png")).unwrap();
+    let read = |name: &str| image::open(directory.join(name)).unwrap().to_rgba8();
+    assert_ne!(read("original.png"), read("before.png"));
+    assert_eq!(read("before.png"), read("after.png"));
+    compositor.clear_attempt();
+    compositor.set_original(working, "finished.png").unwrap();
+    compositor.render(Instant::now(), false).unwrap();
+    compositor.wait_for_completion().await.unwrap();
+    compositor.save(&directory.join("again.png")).unwrap();
+    assert_eq!(read("original.png"), read("again.png"));
+    assert_eq!(compositor.original_uploads, 2);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
 async fn verified_preview_private_handoff_and_fresh_retry_keep_one_original_upload() {
     use std::sync::Arc;
     use super::super::prepare::{file_identity, recover_original, PrepareRequest};

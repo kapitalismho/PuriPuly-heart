@@ -31,20 +31,28 @@ class _AudioScreenState extends State<AudioScreen> {
   final _last = <bool, String>{};
   bool _turned = false;
   late final AppModel _app = context.app;
+  late final AppLifecycleListener _life;
 
   @override
   void initState() {
     super.initState();
     _app.core.levels.value = null;
-    _app.core.link.watch({..._always, Feed.levelsSelf, Feed.levelsPeer});
+    _watch();
+    _life = AppLifecycleListener(onShow: _watch, onHide: _rest);
     unawaited(_app.core.run(const AudioRefreshDevicesCommand()));
   }
 
   @override
   void dispose() {
-    _app.core.link.watch(_always);
+    _life.dispose();
+    _rest();
     super.dispose();
   }
+
+  void _watch() =>
+      _app.core.link.watch({..._always, Feed.levelsSelf, Feed.levelsPeer});
+
+  void _rest() => _app.core.link.watch(_always);
 
   String _name(String field) {
     final chosen = _app.core.chosen(field);

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use log::warn;
 use lru::LruCache;
 use puripuly_base::Failure;
+use puripuly_base::speech::LanguageRun;
 use tokio::sync::{Mutex as Turnstile, OwnedMutexGuard, watch};
 use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
@@ -13,7 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::annotation::Token;
 use crate::dictionary::{DictionaryState, DictionaryStatus, Problem, Stamp, Store, UNIDIC_LITE};
 use crate::japanese::Japanese;
-use crate::resolution::{LanguageRun, Run, resolve};
+use crate::resolution::{Run, resolve};
 use crate::{Annotation, Language, chinese, korean};
 
 const DOWNLOAD_SHARE: u16 = 30;

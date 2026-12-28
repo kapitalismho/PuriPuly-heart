@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use puripuly_base::speech::LanguageRun;
-use puripuly_base::{Channel, Failure, FailureCategory, Seen, TurnId};
+use puripuly_base::{Failure, FailureCategory, Seen, TurnId};
 use puripuly_messages::renderer::{Calibration, ReadingSpan};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -277,12 +277,9 @@ pub struct Status {
     pub effective: Option<Target>,
     pub compatibility: Option<bool>,
     pub lifecycle: Lifecycle,
-    pub running: bool,
-    pub visible: bool,
     pub cause: Option<Cause>,
     pub failure: Option<Arc<Failure>>,
     pub restarting: bool,
-    pub recovering: Option<Cause>,
     pub fallback: Option<Cause>,
     pub locked: bool,
     pub draft: Option<Calibration>,
@@ -294,6 +291,14 @@ impl Status {
             self.lifecycle,
             Lifecycle::Starting | Lifecycle::Recovering | Lifecycle::Stopping
         )
+    }
+
+    pub fn running(&self) -> bool {
+        !matches!(self.lifecycle, Lifecycle::Off | Lifecycle::Failed)
+    }
+
+    pub fn recovering(&self) -> Option<Cause> {
+        (self.lifecycle == Lifecycle::Recovering).then_some(Cause::WindowRevealLost)
     }
 }
 
@@ -313,7 +318,6 @@ pub enum Line {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GuideRequest {
     pub turn: TurnId,
-    pub channel: Channel,
     pub line: Line,
     pub text: Arc<str>,
     pub language: Arc<str>,

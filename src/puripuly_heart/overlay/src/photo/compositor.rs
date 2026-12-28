@@ -52,7 +52,6 @@ struct OriginalMetadata {
 
 struct PendingCompletion {
     started: Instant,
-    upload_serial: u64,
     frame_timed: bool,
 }
 
@@ -74,8 +73,6 @@ struct BlockVisual {
     typeset: Option<TypesetBlock>,
     start: Instant,
     metadata: Value,
-    roi_timer: Option<GpuTimer>,
-    upload_serial: u64,
 }
 
 pub struct PhotoCompositor {
@@ -105,7 +102,6 @@ pub struct PhotoCompositor {
     pending: Option<PendingCompletion>,
     rendered: Option<RenderedFrame>,
     completed: Option<RenderedFrame>,
-    upload_serial: u64,
     warming_up: bool,
     warmed_up: bool,
     #[cfg(test)]
@@ -191,7 +187,6 @@ impl PhotoCompositor {
             pending: None,
             rendered: None,
             completed: None,
-            upload_serial: 0,
             warming_up: false,
             warmed_up: false,
             #[cfg(test)]
@@ -274,7 +269,6 @@ impl PhotoCompositor {
         self.clear_photo();
         self.pending = None;
         self.original_uploads = 0;
-        self.upload_serial = 0;
         self.frame_gpu_ms = None;
         self.warming_up = false;
         self.warmed_up = result.is_ok();
@@ -310,7 +304,7 @@ impl PhotoCompositor {
 
     pub fn set_original(&mut self, working: Arc<WorkingPhoto>, source_key: &str) -> Result<(), PhotoError> {
         let (width, height) = working.pixels.dimensions();
-        if self.original_metadata.as_ref().is_some_and(|old| {
+        if self.original.is_some() && self.original_metadata.as_ref().is_some_and(|old| {
             old.source_key == source_key
                 && old.dimensions == [width, height]
                 && old.reference_scale == working.reference_scale
@@ -402,17 +396,12 @@ impl PhotoCompositor {
             return Ok(0.0);
         }
         let upload_start = Instant::now();
-        let mut roi_timer = None;
         let erase = region
             .as_mut()
             .and_then(|region| region.erase.as_mut())
             .map(|patch| {
                 premultiply_bgra(patch.pixels.as_mut());
-                let timer = GpuTimer::new(&self.device)?;
-                timer.begin(&self.d3d);
                 let bitmap = self.upload(patch.rect.width, patch.rect.height, patch.pixels.as_raw())?;
-                timer.end(&self.d3d);
-                roi_timer = Some(timer);
                 Ok::<_, PhotoError>((bitmap, patch.rect))
             })
             .transpose()?;
@@ -473,7 +462,6 @@ impl PhotoCompositor {
             "mask_ms": costs.map_or_else(||region.as_ref().map_or(0.0,|region|region.mask_ms),|cost|cost[0]),
             "erase_ms": costs.map_or_else(||region.as_ref().map_or(0.0,|region|region.erase_ms),|cost|cost[1]),
             "typeset_ms": costs.map_or(typeset_ms,|cost|cost[2]), "roi_upload_ms": roi_upload_ms,
-            "roi_gpu_ms": null, "roi_gpu_timing_valid": false,
             "bbox": region.as_ref().map(|region| rect_array(region.bbox)),
             "roi": region.as_ref().map(|region| [region.roi.x, region.roi.y, region.roi.width, region.roi.height]),
             "collision": typeset.as_ref().is_some_and(|block| block.collision),
@@ -489,7 +477,6 @@ impl PhotoCompositor {
         if erase.is_some() || !runs.is_empty() {
             self.fade_until = Some(now + BLOCK_FADE);
         }
-        self.upload_serial += 1;
         self.blocks.push(BlockVisual {
             id,
             erase,
@@ -497,8 +484,6 @@ impl PhotoCompositor {
             typeset,
             start: now,
             metadata,
-            roi_timer,
-            upload_serial: self.upload_serial,
         });
         self.dirty = true;
         Ok(roi_upload_ms)
@@ -759,7 +744,6 @@ impl PhotoCompositor {
         }
         self.pending = Some(PendingCompletion {
             started: Instant::now(),
-            upload_serial: self.upload_serial,
             frame_timed,
         });
         Ok(())
@@ -791,18 +775,6 @@ impl PhotoCompositor {
         }
         if pending.frame_timed {
             self.frame_gpu_ms = self.frame_timer.elapsed_ms(&self.d3d)?;
-        }
-        for block in &mut self.blocks {
-            if block.upload_serial > pending.upload_serial {
-                continue;
-            }
-            if let Some(timer) = block.roi_timer.take() {
-                let elapsed = timer.elapsed_ms(&self.d3d)?;
-                block.metadata["roi_gpu_ms"] = json!(elapsed);
-                block.metadata["roi_gpu_timing_valid"] = json!(elapsed.is_some());
-            }
-        }
-        if pending.frame_timed {
             self.completed = self.rendered.take();
         }
         self.pending = None;
@@ -823,8 +795,8 @@ impl PhotoCompositor {
         self.presented_texture = Some(texture.pointer() as usize);
     }
 
-    pub(super) fn release_settled_spare(&mut self, expected_blocks: usize) {
-        if self.spare_target.is_some()
+    pub(super) fn release_drawn_parts(&mut self, expected_blocks: usize) {
+        if self.original.is_some()
             && self.pending.is_none()
             && !self.dirty
             && self.fade_until.is_none()
@@ -832,8 +804,21 @@ impl PhotoCompositor {
             && self.texture.as_ref().is_some_and(|texture| self.presented_texture == Some(texture.as_raw() as usize))
         {
             self.spare_target = None;
+            self.original = None;
+            self.completed_text = None;
+            for block in &mut self.blocks {
+                block.erase = None;
+            }
             unsafe { self.d3d.Flush() };
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn holds_parts(&self) -> bool {
+        self.original.is_some()
+            || self.spare_target.is_some()
+            || self.completed_text.is_some()
+            || self.blocks.iter().any(|block| block.erase.is_some())
     }
 
     pub fn completed_texture(&self) -> Option<PhotoTexture> {

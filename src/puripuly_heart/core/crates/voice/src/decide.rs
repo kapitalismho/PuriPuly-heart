@@ -14,7 +14,6 @@ use puripuly_settings::{
 use reqwest::{Client, Response, StatusCode, Url};
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
-use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout_at};
 
 use crate::answer::{self, Answered};
@@ -133,7 +132,7 @@ impl Decider {
         let slots = Arc::new(slots(&settings));
         let understood = {
             let (transcript, slots) = (transcript.clone(), slots.clone());
-            spawn_blocking(move || local::interpret(&transcript, &slots)).await
+            local::with_rules(move || local::interpret(&transcript, &slots)).await
         };
         match understood {
             Ok(Ok(Some(wanted))) => return accepted("local", wanted),

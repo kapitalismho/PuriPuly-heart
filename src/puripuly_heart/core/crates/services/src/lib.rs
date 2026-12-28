@@ -23,7 +23,7 @@ pub use custom::Custom;
 pub use deepgram::Deepgram;
 pub use free_tier::{Build, Builds, FreeTier};
 pub use gemini::{GeminiTranscribe, LiveNews, LiveTranslation};
-pub use qwen::{Qwen, QwenHost};
+pub use qwen::Qwen;
 pub use scribe::Scribe;
 pub use soniox::Soniox;
 pub use verify::KeyCheck;

@@ -3,7 +3,8 @@ use std::sync::Arc;
 use puripuly_base::voice::Voiced;
 use puripuly_base::{Channel, Time};
 use puripuly_direct::Languages;
-use puripuly_direct::machine::{Effect, Event, LaneId, LaneNews, Machine, Sound};
+use puripuly_direct::machine::{Effect, Event, LaneId, Machine, Sound};
+use puripuly_services::LiveNews as LaneNews;
 
 struct Talk {
     now: Time,

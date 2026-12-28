@@ -1,8 +1,7 @@
 use puripuly_base::{Failure, FailureCategory};
 
 use super::choice::{Choice, Way};
-use super::opener::{Attempt, Ending, Outcome, Status, Step};
-use super::owner::State;
+use super::opener::{Attempt, Ending, Outcome, State, Step};
 use crate::Format;
 
 const COMPONENT: &str = "capture.self";
@@ -72,8 +71,8 @@ pub(super) fn attempt(attempt: &Attempt) {
     }
 }
 
-pub(super) fn opened(choice: &Choice, status: &Status) {
-    let (Some(device), Some(way)) = (&status.device, status.way) else {
+pub(super) fn opened(choice: &Choice, state: &State) {
+    let (Some(device), Some(way)) = (&state.device, state.way) else {
         return;
     };
     log::info!(
@@ -84,14 +83,14 @@ pub(super) fn opened(choice: &Choice, status: &Status) {
         choice.device,
         device.name,
         way.as_str(),
-        status.fallback,
+        state.fallback,
         shown(device.own),
-        shown(status.format),
+        shown(state.format),
     );
 }
 
-pub(super) fn only_zeros(status: &Status, only: bool) {
-    let way = status.way.map_or("none", Way::as_str);
+pub(super) fn only_zeros(state: &State, only: bool) {
+    let way = state.way.map_or("none", Way::as_str);
     if only {
         log::warn!("[Capture] microphone_only_zeros channel=self way={way} state=true");
     } else {
@@ -109,15 +108,15 @@ pub(super) fn lost(before: &State, ending: Option<Ending>) {
     );
 }
 
-pub(super) fn failure(choice: &Choice, status: &Status) -> Failure {
+pub(super) fn failure(choice: &Choice, state: &State) -> Failure {
     let failed = Failure::new(
         COMPONENT,
         "source_open",
         "capture.self.source_open_failed",
         FailureCategory::Unavailable,
     )
-    .with("attempts", status.attempts.len());
-    if status.attempts.is_empty() {
+    .with("attempts", state.attempts.len());
+    if state.attempts.is_empty() {
         return failed.because(
             Failure::new(
                 COMPONENT,
@@ -128,7 +127,7 @@ pub(super) fn failure(choice: &Choice, status: &Status) -> Failure {
             .with("saved_host_api", &*choice.host_api),
         );
     }
-    status.attempts.iter().fold(failed, |failed, attempt| {
+    state.attempts.iter().fold(failed, |failed, attempt| {
         let mut cause = Failure::new(
             COMPONENT,
             "source_open",

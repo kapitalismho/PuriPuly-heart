@@ -9,7 +9,7 @@ import 'caption_fade.dart';
 const _entryMs = 105.0;
 const _expiryMs = 140.0;
 
-typedef CaptionTurn = ({int token, double top, int? expiry});
+typedef CaptionTurn = ({Object token, double top, int? expiry});
 typedef _Pose = ({double shift, double velocity});
 const _rest = (shift: 0.0, velocity: 0.0);
 
@@ -83,8 +83,8 @@ class _CaptionColumnState extends State<CaptionColumn>
   _Glide? _glide;
   _Pose _pose = _rest;
   double _published = 0;
-  final _entries = <int, double?>{};
-  final _deadlines = <int, double>{};
+  final _entries = <Object, double?>{};
+  final _deadlines = <Object, double>{};
 
   double get _now =>
       SchedulerBinding.instance.currentFrameTimeStamp.inMicroseconds / 1000;

@@ -4,9 +4,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
-use puripuly_base::speech::{
-    Arrival, BLOCK, Heard, Interruption, Position, SegmentId, SoundSource,
-};
+use puripuly_base::speech::{Arrival, BLOCK, Heard, Interruption, Position, SoundSource};
 use puripuly_base::{Channel, Clock, Failure, Time};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
@@ -38,24 +36,6 @@ pub struct Setup {
     pub smart_turn: Option<SmartTurn>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum Presence {
-    #[default]
-    Awaited,
-    Arriving,
-    Missing {
-        since: Time,
-    },
-    Ended(Option<Failure>),
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct EarState {
-    pub presence: Presence,
-    pub muted: bool,
-    pub segment: Option<SegmentId>,
-}
-
 enum Request {
     Change(Settings),
     Mute(Mute),
@@ -65,7 +45,7 @@ enum Request {
 
 pub struct Ear {
     requests: Sender<Request>,
-    state: watch::Receiver<EarState>,
+    failure: watch::Receiver<Option<Failure>>,
     level: watch::Receiver<Level>,
 }
 
@@ -86,8 +66,8 @@ impl Ear {
         let _ = self.requests.send(Request::Direct(direct));
     }
 
-    pub fn state(&self) -> watch::Receiver<EarState> {
-        self.state.clone()
+    pub fn failure(&self) -> watch::Receiver<Option<Failure>> {
+        self.failure.clone()
     }
 
     pub fn level(&self) -> watch::Receiver<Level> {
@@ -95,9 +75,9 @@ impl Ear {
     }
 
     pub async fn stop(self) {
-        let mut state = self.state.clone();
+        let mut failure = self.failure.clone();
         drop(self);
-        while state.changed().await.is_ok() {}
+        while failure.changed().await.is_ok() {}
     }
 }
 
@@ -114,7 +94,7 @@ impl Timeline {
     pub fn listen(&self, setup: Setup) -> std::io::Result<(Ear, UnboundedReceiver<Heard>)> {
         let (requests, inbox) = mpsc::channel();
         let (heard, outbox) = unbounded_channel();
-        let (state, watching) = watch::channel(EarState::default());
+        let (failure, failed) = watch::channel(None);
         let (level, levels) = watch::channel(Level::default());
         let hearing = Hearing::new(
             self.channel,
@@ -137,9 +117,9 @@ impl Timeline {
             held: Held::default(),
             requests: inbox,
             heard,
-            state,
+            failure,
             level,
-            presence: Presence::Awaited,
+            missing: false,
             last_sound: self.clock.now(),
         };
         thread::Builder::new()
@@ -147,7 +127,7 @@ impl Timeline {
             .spawn(move || listener.run())?;
         let ear = Ear {
             requests,
-            state: watching,
+            failure: failed,
             level: levels,
         };
         Ok((ear, outbox))
@@ -171,9 +151,9 @@ struct Listener {
     held: Held,
     requests: Receiver<Request>,
     heard: UnboundedSender<Heard>,
-    state: watch::Sender<EarState>,
+    failure: watch::Sender<Option<Failure>>,
     level: watch::Sender<Level>,
-    presence: Presence,
+    missing: bool,
     last_sound: Time,
 }
 
@@ -187,11 +167,7 @@ impl Listener {
         if let Some(failure) = &failure {
             log::warn!("[Capture] ended channel={} {failure}", self.name);
         }
-        self.state.send_replace(EarState {
-            presence: Presence::Ended(failure),
-            muted: false,
-            segment: None,
-        });
+        self.failure.send_replace(failure);
     }
 
     fn hear_everything(&mut self) -> Result<(), Failure> {
@@ -227,7 +203,9 @@ impl Listener {
                     {
                         break Some(failure);
                     }
-                    self.level.send_replace(self.hearing.level());
+                    if self.hearing.measured() || self.held.direct() {
+                        self.level.send_replace(self.hearing.level());
+                    }
                 }
                 Arrival::Interrupted(interruption) => {
                     self.held.forget_sound();
@@ -239,7 +217,7 @@ impl Listener {
                 Arrival::Nothing => {}
                 Arrival::Ended(failure) => break failure,
             }
-            self.publish(now);
+            self.notice_silence(now);
         };
         let now = self.clock.now();
         match ended {
@@ -288,38 +266,23 @@ impl Listener {
     }
 
     fn arrived(&mut self, now: Time) {
-        if let Presence::Missing { .. } = self.presence {
+        if std::mem::take(&mut self.missing) {
             log::info!(
                 "[Capture] progress channel={} state=frames_resumed",
                 self.name
             );
         }
-        self.presence = Presence::Arriving;
         self.last_sound = now;
     }
 
-    fn publish(&mut self, now: Time) {
+    fn notice_silence(&mut self, now: Time) {
         let waited = now.since(self.last_sound);
-        if waited >= QUIET_MS && !matches!(self.presence, Presence::Missing { .. }) {
+        if waited >= QUIET_MS && !self.missing {
             log::info!(
                 "[Capture] progress channel={} state=no_frames wait_ms={waited}",
                 self.name
             );
-            self.presence = Presence::Missing {
-                since: self.last_sound,
-            };
+            self.missing = true;
         }
-        let state = EarState {
-            presence: self.presence.clone(),
-            muted: self.hearing.muted(),
-            segment: self.hearing.open(),
-        };
-        self.state.send_if_modified(|shown| {
-            let changed = *shown != state;
-            if changed {
-                *shown = state;
-            }
-            changed
-        });
     }
 }

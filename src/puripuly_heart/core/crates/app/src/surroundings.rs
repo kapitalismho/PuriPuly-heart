@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use puripuly_base::{Failure, FailureCategory};
 use puripuly_conversation::TypedLine;
@@ -13,38 +13,28 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::link::DirectLink;
 use crate::turns::Turns;
 
-pub struct Scene {
-    handle: SceneHandle,
-    wanted: Mutex<Wanted>,
-}
+pub struct Scene(SceneHandle);
 
 impl Scene {
     pub fn configure(&self, settings: &Settings) {
-        self.want(|wanted| Wanted {
-            room: wanted.room,
-            ..scene(settings)
+        self.0.configure(|wanted| {
+            *wanted = Wanted {
+                room: wanted.room,
+                ..scene(settings)
+            }
         });
     }
 
     pub fn follow_room(&self, follows: bool) {
-        self.want(|wanted| Wanted {
-            room: follows,
-            ..wanted.clone()
-        });
+        self.0.configure(|wanted| wanted.room = follows);
     }
 
     pub fn status(&self) -> puripuly_scene::Status {
-        self.handle.watch().borrow().clone()
+        self.0.watch().borrow().clone()
     }
 
     pub async fn close(&self) {
-        self.handle.close().await;
-    }
-
-    fn want(&self, change: impl FnOnce(&Wanted) -> Wanted) {
-        let mut wanted = self.wanted.lock().unwrap_or_else(PoisonError::into_inner);
-        *wanted = change(&wanted);
-        self.handle.configure(wanted.clone());
+        self.0.close().await;
     }
 }
 
@@ -66,8 +56,7 @@ pub fn watch_scene(
     link: &DirectLink,
     failures: &Failures,
 ) -> Option<Arc<Scene>> {
-    let wanted = scene(settings);
-    match puripuly_scene::start(Setup::new(wanted.clone())) {
+    match puripuly_scene::start(Setup::new(scene(settings))) {
         Ok((handle, reports)) => {
             tokio::spawn(count_people(handle.clone(), turns.clone()));
             tokio::spawn(tell_scene(
@@ -76,8 +65,7 @@ pub fn watch_scene(
                 link.clone(),
                 failures.clone(),
             ));
-            let wanted = Mutex::new(wanted);
-            Some(Arc::new(Scene { handle, wanted }))
+            Some(Arc::new(Scene(handle)))
         }
         Err(error) => {
             let category = FailureCategory::Unavailable;
@@ -90,10 +78,10 @@ pub fn watch_scene(
 }
 
 async fn count_people(scene: SceneHandle, turns: Turns) {
-    let mut people = scene.people();
-    people.mark_changed();
-    while people.changed().await.is_ok() {
-        turns.people(*people.borrow_and_update());
+    let mut status = scene.watch();
+    status.mark_changed();
+    while status.changed().await.is_ok() {
+        turns.people(status.borrow_and_update().crowd.people());
     }
 }
 

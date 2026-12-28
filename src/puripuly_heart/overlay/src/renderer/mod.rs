@@ -23,8 +23,8 @@ pub(crate) use layout::ReadingRegion;
 pub(crate) use types::has_drawable_caption_text;
 pub use types::{
     BlockBounds, BlockCacheKey, CaptionBlock, CaptionBlockVariant, CaptionChannel,
-    CaptionDebugOverlay, CaptionLayoutResult, CaptionLineLayout, CaptionPresentation,
-    CaptionRenderError, DamageBand, LayoutCacheKey, LineCacheKey, LineRole, RenderDiagnostics,
-    ResolvedBlockLayout, ResolvedFrameLayout, ResolvedLineLayout, SpeakerDividerBand, SpeakerStyle,
+    CaptionLayoutResult, CaptionLineLayout, CaptionPresentation, CaptionRenderError, DamageBand,
+    LayoutCacheKey, LineCacheKey, LineRole, RenderDiagnostics, ResolvedBlockLayout,
+    ResolvedFrameLayout, ResolvedLineLayout, SpeakerDividerBand, SpeakerStyle,
     StyleBucketSourceCount, TextStyleDescriptor, VisibleCaptionBlock, VisualBounds,
 };

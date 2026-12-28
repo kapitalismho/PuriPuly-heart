@@ -150,7 +150,7 @@ struct Session {
     id: SessionId,
     choice: Arc<Choice>,
     opened: Time,
-    ready: Option<(Manners, Time)>,
+    ready: Option<Manners>,
     stream: u64,
     whole_from: u64,
     heard: Sound,
@@ -167,7 +167,7 @@ impl Session {
     }
 
     fn manners(&self) -> Option<&Manners> {
-        self.ready.as_ref().map(|(manners, _)| manners)
+        self.ready.as_ref()
     }
 
     fn ends_at(&self) -> Option<Time> {

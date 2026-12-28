@@ -327,10 +327,6 @@ impl BlockBounds {
         }
     }
 
-    pub fn center_x(&self) -> f32 {
-        (self.left_px + self.right_px) * 0.5
-    }
-
     pub fn translate(self, offset_x: f32, offset_y: f32) -> Self {
         Self::new(
             self.left_px + offset_x,
@@ -513,28 +509,6 @@ impl Default for CaptionPresentation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CaptionDebugOverlay {
-    label: String,
-}
-
-impl CaptionDebugOverlay {
-    pub fn new(label: impl Into<String>) -> Option<Self> {
-        let label = label.into();
-        let trimmed = label.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        Some(Self {
-            label: trimmed.chars().take(96).collect(),
-        })
-    }
-
-    pub fn label(&self) -> &str {
-        &self.label
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LineRole {
     Primary,
@@ -699,7 +673,6 @@ pub struct LineCacheKey {
     pub style_key: TextStyleKey,
     pub channel: Option<CaptionChannel>,
     pub speaker_style: SpeakerStyle,
-    pub block_variant: CaptionBlockVariant,
     pub font_size_key: u32,
     pub content_width_key: u32,
     pub text_scale_key: u32,
@@ -744,8 +717,6 @@ pub struct RenderDiagnostics {
     pub line_cache_misses: u32,
     pub block_cache_hits: u32,
     pub block_cache_misses: u32,
-    pub debug_overlay_draw_count: u32,
-    pub debug_overlay_clear_count: u32,
     pub style_bucket_source_counts: Vec<StyleBucketSourceCount>,
 }
 

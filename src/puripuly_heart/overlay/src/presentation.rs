@@ -8,7 +8,6 @@ use std::time::Instant;
 use serde::Serialize;
 
 const MAX_PRESENTATION_DIAGNOSTIC_RECORDS: usize = 128;
-const MAX_PENDING_PRESENTATION_DIAGNOSTIC_RECORDS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,7 +20,6 @@ pub enum PresentationStage {
     SubmissionReturned,
     VisibilityRequested,
     VisibilityObserved,
-    CompositorObserved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -294,12 +292,6 @@ impl PresentationCauses {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CompositorAttribution {
-    NotOverlayAttributable,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PresentationDiagnosticRecord {
     pub schema_version: u8,
@@ -324,23 +316,11 @@ pub struct PresentationDiagnosticRecord {
     pub cpu_render_us: Option<u64>,
     pub readiness_us: Option<u64>,
     pub submission_return_us: Option<u64>,
-    pub compositor_frame_index: Option<u32>,
-    pub compositor_dropped_frames: Option<u32>,
-    pub compositor_mis_presented: Option<u32>,
-    pub compositor_render_cpu_us: Option<u64>,
-    pub compositor_total_render_gpu_us: Option<u64>,
-    pub compositor_post_submit_gpu_us: Option<u64>,
-    pub compositor_attribution: Option<CompositorAttribution>,
     pub build_version: &'static str,
     pub build_profile: &'static str,
     pub target_os: &'static str,
     pub retry_profile: &'static str,
     pub candidate_build_identity: &'static str,
-    pub environment_identity: &'static str,
-    pub baseline_checkpoint_identity: &'static str,
-    pub manual_hmd_observation: &'static str,
-    pub dropped_unacknowledged_records: u64,
-    pub logger_dropped_records: u64,
     pub observed_at_ms: u64,
     pub reason: &'static str,
     pub handoff_mode: HandoffMode,
@@ -357,26 +337,15 @@ pub struct PresentationCorrelation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingPresentationDiagnostics {
-    pub records: Vec<String>,
-    pub through_sequence: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresentationDiagnostics {
     records: VecDeque<PresentationDiagnosticRecord>,
     retention_limit: usize,
-    acknowledged_through_sequence: u64,
     next_sequence: u64,
     next_logical_revision: u64,
     next_render_generation: u64,
     next_submission_attempt: u64,
     active_logical_revision: u64,
-    active_scene_generation: u64,
-    active_logical_causes: PresentationCauses,
     stopped: bool,
-    dropped_unacknowledged_records: u64,
-    logger_dropped_records: u64,
     strategy: PresentationStrategy,
     openvr_adapter_identity: AdapterIdentity,
     renderer_adapter_identity: AdapterIdentity,
@@ -393,17 +362,12 @@ impl PresentationDiagnostics {
         Self {
             records: VecDeque::with_capacity(MAX_PRESENTATION_DIAGNOSTIC_RECORDS),
             retention_limit: MAX_PRESENTATION_DIAGNOSTIC_RECORDS,
-            acknowledged_through_sequence: 0,
             next_sequence: 1,
             next_logical_revision: 1,
             next_render_generation: 1,
             next_submission_attempt: 1,
             active_logical_revision: 0,
-            active_scene_generation: 0,
-            active_logical_causes: PresentationCauses::default(),
             stopped: false,
-            dropped_unacknowledged_records: 0,
-            logger_dropped_records: 0,
             strategy: PresentationStrategy::LegacyDirectTextureSubmit,
             openvr_adapter_identity: AdapterIdentity::NotObservedStageOne,
             renderer_adapter_identity: AdapterIdentity::NotObservedStageOne,
@@ -443,19 +407,6 @@ impl PresentationDiagnostics {
         self.content_identity = content_identity;
     }
 
-    pub fn sample_logger_dropped_records(&mut self, dropped_records: u64) {
-        self.logger_dropped_records = self.logger_dropped_records.max(dropped_records);
-        for record in self
-            .records
-            .iter_mut()
-            .filter(|record| record.sequence > self.acknowledged_through_sequence)
-        {
-            record.logger_dropped_records = record
-                .logger_dropped_records
-                .max(self.logger_dropped_records);
-        }
-    }
-
     pub fn accept_logical_revision(
         &mut self,
         backend: PresentationBackend,
@@ -467,8 +418,6 @@ impl PresentationDiagnostics {
         }
         self.active_logical_revision = self.next_logical_revision;
         self.next_logical_revision = self.next_logical_revision.saturating_add(1);
-        self.active_scene_generation = scene_generation;
-        self.active_logical_causes = logical_causes;
         self.push(
             PresentationStage::LogicalRevisionAccepted,
             PresentationOutcome::Accepted,
@@ -491,8 +440,6 @@ impl PresentationDiagnostics {
         if self.stopped {
             return None;
         }
-        self.active_scene_generation = scene_generation;
-        self.active_logical_causes = logical_causes;
         let correlation = PresentationCorrelation {
             logical_revision: self.active_logical_revision,
             render_generation: self.next_render_generation,
@@ -514,8 +461,6 @@ impl PresentationDiagnostics {
         if self.stopped {
             return None;
         }
-        self.active_scene_generation = scene_generation;
-        self.active_logical_causes = logical_causes;
         let correlation = PresentationCorrelation {
             logical_revision: self.active_logical_revision,
             render_generation: retained_render_generation,
@@ -638,39 +583,6 @@ impl PresentationDiagnostics {
         );
     }
 
-    pub fn record_compositor_observation(
-        &mut self,
-        backend: PresentationBackend,
-        frame_index: u32,
-        dropped_frames: u32,
-        mis_presented: u32,
-        render_cpu_us: Option<u64>,
-        total_render_gpu_us: Option<u64>,
-        post_submit_gpu_us: Option<u64>,
-    ) {
-        self.push(
-            PresentationStage::CompositorObserved,
-            PresentationOutcome::Success,
-            backend,
-            None,
-            None,
-            None,
-            None,
-            self.active_logical_revision,
-            self.active_scene_generation,
-            PresentationCauses::default(),
-        );
-        if let Some(record) = self.records.back_mut() {
-            record.compositor_frame_index = Some(frame_index);
-            record.compositor_dropped_frames = Some(dropped_frames);
-            record.compositor_mis_presented = Some(mis_presented);
-            record.compositor_render_cpu_us = render_cpu_us;
-            record.compositor_total_render_gpu_us = total_render_gpu_us;
-            record.compositor_post_submit_gpu_us = post_submit_gpu_us;
-            record.compositor_attribution = Some(CompositorAttribution::NotOverlayAttributable);
-        }
-    }
-
     pub fn record_visibility(
         &mut self,
         correlation: PresentationCorrelation,
@@ -691,40 +603,6 @@ impl PresentationDiagnostics {
             Some(desired_visible),
             Some(observed_runtime_visible),
         );
-    }
-
-    pub fn pending_json(&self) -> Vec<String> {
-        self.pending_batch().records
-    }
-
-    pub fn pending_batch(&self) -> PendingPresentationDiagnostics {
-        if self.stopped {
-            return PendingPresentationDiagnostics {
-                records: Vec::new(),
-                through_sequence: None,
-            };
-        }
-        let pending_records = self
-            .records
-            .iter()
-            .filter(|record| record.sequence > self.acknowledged_through_sequence)
-            .take(MAX_PENDING_PRESENTATION_DIAGNOSTIC_RECORDS)
-            .collect::<Vec<_>>();
-        let through_sequence = pending_records.last().map(|record| record.sequence);
-        let records = pending_records
-            .into_iter()
-            .filter_map(|record| serde_json::to_string(record).ok())
-            .collect();
-        PendingPresentationDiagnostics {
-            records,
-            through_sequence,
-        }
-    }
-
-    pub fn acknowledge_through(&mut self, sequence: u64) {
-        self.acknowledged_through_sequence = self
-            .acknowledged_through_sequence
-            .max(sequence.min(self.next_sequence.saturating_sub(1)));
     }
 
     pub fn records(&self) -> &VecDeque<PresentationDiagnosticRecord> {
@@ -797,14 +675,6 @@ impl PresentationDiagnostics {
             return;
         }
         if self.records.len() == self.retention_limit {
-            if self
-                .records
-                .front()
-                .is_some_and(|record| record.sequence > self.acknowledged_through_sequence)
-            {
-                self.dropped_unacknowledged_records =
-                    self.dropped_unacknowledged_records.saturating_add(1);
-            }
             self.records.pop_front();
         }
         self.records.push_back(PresentationDiagnosticRecord {
@@ -830,13 +700,6 @@ impl PresentationDiagnostics {
             cpu_render_us: None,
             readiness_us: None,
             submission_return_us: None,
-            compositor_frame_index: None,
-            compositor_dropped_frames: None,
-            compositor_mis_presented: None,
-            compositor_render_cpu_us: None,
-            compositor_total_render_gpu_us: None,
-            compositor_post_submit_gpu_us: None,
-            compositor_attribution: None,
             build_version: env!("CARGO_PKG_VERSION"),
             build_profile: if cfg!(debug_assertions) {
                 "debug"
@@ -848,11 +711,6 @@ impl PresentationDiagnostics {
             candidate_build_identity: allowlisted_build_identity(option_env!(
                 "PURIPULY_OVERLAY_BUILD_ID"
             )),
-            environment_identity: "not_recorded",
-            baseline_checkpoint_identity: "92eff4229021189b7e9a82288cfc4eb6d260e838",
-            manual_hmd_observation: "not_recorded",
-            dropped_unacknowledged_records: self.dropped_unacknowledged_records,
-            logger_dropped_records: self.logger_dropped_records,
             observed_at_ms: u64::try_from(self.observed_origin.elapsed().as_millis())
                 .unwrap_or(u64::MAX),
             reason: self.reason,
@@ -909,10 +767,6 @@ mod tests {
             diagnostics.records().len(),
             MAX_PRESENTATION_DIAGNOSTIC_RECORDS
         );
-        assert_eq!(
-            diagnostics.pending_json().len(),
-            MAX_PENDING_PRESENTATION_DIAGNOSTIC_RECORDS
-        );
 
         diagnostics.shutdown();
         diagnostics.accept_logical_revision(
@@ -922,7 +776,6 @@ mod tests {
         );
 
         assert!(diagnostics.records().is_empty());
-        assert!(diagnostics.pending_json().is_empty());
     }
 
     #[test]
@@ -970,29 +823,18 @@ mod tests {
             "cpu_render_us",
             "readiness_us",
             "submission_return_us",
-            "compositor_frame_index",
-            "compositor_dropped_frames",
-            "compositor_mis_presented",
-            "compositor_render_cpu_us",
-            "compositor_total_render_gpu_us",
-            "compositor_post_submit_gpu_us",
-            "compositor_attribution",
             "build_version",
             "build_profile",
             "target_os",
             "retry_profile",
             "candidate_build_identity",
-            "environment_identity",
-            "baseline_checkpoint_identity",
-            "manual_hmd_observation",
-            "dropped_unacknowledged_records",
-            "logger_dropped_records",
             "observed_at_ms",
             "reason",
             "handoff_mode",
             "content_identity",
         ];
-        for line in diagnostics.pending_json() {
+        for record in diagnostics.records() {
+            let line = serde_json::to_string(record).unwrap();
             let value: serde_json::Value = serde_json::from_str(&line).unwrap();
             let object = value.as_object().unwrap();
             assert!(object.keys().all(|key| allowed.contains(&key.as_str())));
@@ -1001,74 +843,6 @@ mod tests {
             assert!(!line.contains("exception"));
             assert!(!line.contains("stack"));
         }
-    }
-
-    #[test]
-    fn pending_records_require_explicit_acknowledgement() {
-        let mut diagnostics = PresentationDiagnostics::new();
-        diagnostics.accept_logical_revision(
-            PresentationBackend::Test,
-            0,
-            PresentationCauses::default(),
-        );
-
-        let first = diagnostics.pending_json();
-        let repeated = diagnostics.pending_json();
-        assert_eq!(first, repeated);
-
-        diagnostics.acknowledge_through(1);
-
-        assert!(diagnostics.pending_json().is_empty());
-    }
-
-    #[test]
-    fn logger_loss_sample_is_cumulative_and_refreshes_pending_records() {
-        let mut diagnostics = PresentationDiagnostics::new();
-        diagnostics.accept_logical_revision(
-            PresentationBackend::Test,
-            0,
-            PresentationCauses::default(),
-        );
-
-        diagnostics.sample_logger_dropped_records(7);
-        diagnostics.sample_logger_dropped_records(3);
-        assert_eq!(
-            diagnostics.records().back().unwrap().logger_dropped_records,
-            7
-        );
-
-        diagnostics.acknowledge_through(1);
-        diagnostics.sample_logger_dropped_records(u64::MAX);
-        diagnostics.accept_logical_revision(
-            PresentationBackend::Test,
-            1,
-            PresentationCauses::default(),
-        );
-        assert_eq!(
-            diagnostics.records().back().unwrap().logger_dropped_records,
-            u64::MAX
-        );
-    }
-
-    #[test]
-    fn bounded_overflow_accounts_for_unacknowledged_records() {
-        let mut diagnostics = PresentationDiagnostics::new();
-        for _ in 0..=MAX_PRESENTATION_DIAGNOSTIC_RECORDS {
-            diagnostics.accept_logical_revision(
-                PresentationBackend::Test,
-                0,
-                PresentationCauses::default(),
-            );
-        }
-
-        assert_eq!(
-            diagnostics
-                .records()
-                .back()
-                .unwrap()
-                .dropped_unacknowledged_records,
-            1
-        );
     }
 
     #[test]
@@ -1252,36 +1026,6 @@ mod tests {
         let submission = diagnostics.records().back().unwrap();
         assert_eq!(submission.handoff_mode, HandoffMode::CachedFrameRehandoff);
         assert_eq!(submission.content_identity, Some(42));
-    }
-
-    #[test]
-    fn compositor_observation_is_unattributed_and_preserves_unavailable_metrics() {
-        let mut diagnostics = PresentationDiagnostics::new();
-        diagnostics.record_compositor_observation(
-            PresentationBackend::Test,
-            0,
-            2,
-            3,
-            None,
-            Some(1_250),
-            None,
-        );
-
-        let record = diagnostics.records().back().unwrap();
-        assert_eq!(record.compositor_frame_index, Some(0));
-        assert_eq!(record.render_generation, None);
-        assert_eq!(record.submission_attempt, None);
-        assert_eq!(record.compositor_render_cpu_us, None);
-        assert_eq!(record.compositor_total_render_gpu_us, Some(1_250));
-        assert_eq!(record.compositor_post_submit_gpu_us, None);
-        assert_eq!(
-            record.compositor_attribution,
-            Some(CompositorAttribution::NotOverlayAttributable)
-        );
-        assert_eq!(
-            record.physical_hmd_visibility,
-            PhysicalHmdVisibility::NotObservable
-        );
     }
 
     #[test]

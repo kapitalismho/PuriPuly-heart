@@ -14,7 +14,6 @@ puripuly-network.workspace = true
 puripuly-settings.workspace = true
 clipboard-win = "5"
 jiff = { version = "0.2", default-features = false, features = ["std"] }
-log.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

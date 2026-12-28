@@ -1,8 +1,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
 
 use puripuly_settings::{LANGUAGES, alias_key};
 use regex::{Captures, Match, Regex};
+use tokio::sync::oneshot;
 
 use crate::phrases::{
     EN_MIC, EN_TEXT, JA_END, JA_MIC, JA_TEXT, KO_END, KO_MIC, KO_TEXT, RU_MIC, RU_TEXT, ZH_MIC,
@@ -983,6 +986,26 @@ pub fn interpret(text: &str, slots: &[Slot]) -> Result<Option<Wanted>, Rejected>
         Some(goals) => wanted(goals),
         None => compound(&phrase, slots),
     }
+}
+
+type Work = Box<dyn FnOnce() + Send>;
+
+static RULES: LazyLock<Sender<Work>> = LazyLock::new(|| {
+    let (wanted, asked) = channel::<Work>();
+    let _ = thread::Builder::new()
+        .name("phrase-rules".to_owned())
+        .spawn(|| asked.into_iter().for_each(|work| work()));
+    wanted
+});
+
+pub fn with_rules<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> oneshot::Receiver<T> {
+    let (answer, answered) = oneshot::channel();
+    let _ = RULES.send(Box::new(|| {
+        let _ = answer.send(work());
+    }));
+    answered
 }
 
 pub fn prepare() {

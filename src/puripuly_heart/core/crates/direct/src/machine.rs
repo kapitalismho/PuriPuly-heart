@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use puripuly_base::voice::{VoiceEnd, VoiceId, Voiced};
 use puripuly_base::{Channel, Failure, FailureCategory, Time};
+use puripuly_services::LiveNews;
 
 use crate::text::{
     blank, ends_sentence, family, first_chars, from_first_word, has_other_script, joiner,
@@ -62,24 +63,11 @@ pub enum Reason {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum LaneNews {
-    Ready,
-    Sent,
-    Source {
-        text: String,
-        language: Option<String>,
-    },
-    Translation(String),
-    MustGo,
-    Released(Option<Failure>),
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Prepare,
     Sound { samples: Arc<[f32]>, voiced: bool },
     Paused,
-    Lane { lane: LaneId, news: LaneNews },
+    Lane { lane: LaneId, news: LiveNews },
     Stop,
     Tick,
 }
@@ -402,7 +390,7 @@ impl Machine {
         let mut effects = Vec::new();
         if let Event::Lane {
             lane,
-            news: LaneNews::Released(cause),
+            news: LiveNews::Released(cause),
         } = event
         {
             self.released(now, lane, cause, &mut effects);
@@ -743,7 +731,7 @@ impl Machine {
         }
     }
 
-    fn lane_news(&mut self, now: Time, id: LaneId, news: LaneNews, effects: &mut Vec<Effect>) {
+    fn lane_news(&mut self, now: Time, id: LaneId, news: LiveNews, effects: &mut Vec<Effect>) {
         let found = self
             .places
             .iter_mut()
@@ -756,11 +744,11 @@ impl Machine {
             return;
         };
         match news {
-            LaneNews::Ready => {
+            LiveNews::Ready => {
                 lane.stage = Stage::Open;
                 lane.go_on(now, effects);
             }
-            LaneNews::Sent => {
+            LiveNews::Sent => {
                 if let Some(sent) = lane.writing.take()
                     && sent.speech
                     && lane.has_speech
@@ -769,20 +757,20 @@ impl Machine {
                 }
                 lane.go_on(now, effects);
             }
-            LaneNews::Source { text, language } => {
+            LiveNews::Source { text, language } => {
                 lane.heard = Some(now);
                 if lane.has_speech {
                     self.source_heard(now, index, &text, language.as_deref(), effects);
                 }
             }
-            LaneNews::Translation(text) => {
+            LiveNews::Translation(text) => {
                 lane.heard = Some(now);
                 if lane.has_speech {
                     self.translation_heard(now, index, text, effects);
                 }
             }
-            LaneNews::MustGo => lane.must_go = true,
-            LaneNews::Released(_) => {}
+            LiveNews::MustGo => lane.must_go = true,
+            LiveNews::Released(_) => {}
         }
     }
 

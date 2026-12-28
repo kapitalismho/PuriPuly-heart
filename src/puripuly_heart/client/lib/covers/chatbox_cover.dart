@@ -79,17 +79,15 @@ class Bubble extends StatelessWidget {
     required this.child,
     this.radius = 28,
     this.padding = const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
-    this.color,
   });
 
   final Widget child;
   final double radius;
   final EdgeInsets padding;
-  final Color? color;
 
   @override
   Widget build(BuildContext context) => CustomPaint(
-    painter: _BubblePainter(color ?? Tones.of(context).skin, radius),
+    painter: _BubblePainter(Tones.of(context).skin, radius),
     child: Padding(padding: padding, child: child),
   );
 }

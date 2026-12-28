@@ -236,8 +236,6 @@ impl Runner {
             } else {
                 captions::Lifecycle::Off
             },
-            running: on,
-            visible: on,
             effective: on.then_some(captions::Target::SteamVr),
             ..captions::Status::default()
         }
@@ -291,10 +289,7 @@ impl Runtime for Runner {
         }
     }
 
-    async fn use_service(
-        &self,
-        service: Option<translation::ServiceConfig>,
-    ) -> Result<(), Failure> {
+    async fn use_service(&self, service: Option<translation::ServiceConfig>) {
         self.note(if service.is_some() {
             "service"
         } else {
@@ -303,7 +298,6 @@ impl Runtime for Runner {
         let mut open = self.0.service_open.subscribe();
         let _ = open.wait_for(|open| *open).await;
         *self.0.service.lock().unwrap() = service;
-        Ok(())
     }
 
     async fn probe(&self, request: translation::Request) -> Result<translation::Answer, Failure> {
@@ -747,9 +741,8 @@ impl Runtime for Runner {
         Ok(answer)
     }
 
-    async fn close(&self, part: Part) -> Result<(), Failure> {
+    async fn close(&self, part: Part) {
         self.note(format!("close {}", part.as_str()));
-        Ok(())
     }
 }
 

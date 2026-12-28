@@ -3,8 +3,7 @@ use std::collections::BTreeSet;
 use puripuly_base::Channel;
 use puripuly_messages::{Message, Need, NeedKind, UnavailableReason};
 use puripuly_settings::{
-    EndpointMode, PeerSourceMode, QwenRegion, Settings, SttProvider, language_info,
-    normalize_api_host, normalize_local_llm_base_url,
+    PeerSourceMode, QwenRegion, Settings, SttProvider, language_info, normalize_local_llm_base_url,
 };
 
 use crate::choices::DIRECT_VOICE_LABEL;
@@ -709,9 +708,7 @@ fn target_languages(settings: &Settings) -> impl Iterator<Item = UnavailableReas
 
 fn qwen_connects(settings: &Settings) -> bool {
     let qwen = &settings.intent.translation.qwen;
-    let regional = qwen.endpoint(qwen.region);
-    regional.endpoint_mode == EndpointMode::LegacyShared
-        || normalize_api_host(&regional.api_host, qwen.region).is_ok_and(|host| !host.is_empty())
+    qwen.endpoint(qwen.region).host(qwen.region).is_some()
 }
 
 fn qwen_key(settings: &Settings) -> &'static str {

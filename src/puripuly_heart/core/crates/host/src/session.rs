@@ -18,7 +18,6 @@ use crate::line::{Line, Lines, Wire};
 use crate::state::{State, View};
 
 const STATE_INTERVAL: Duration = Duration::from_millis(30);
-const FIRST_STATE: Duration = Duration::from_secs(10);
 const LAST_WORDS: Duration = Duration::from_secs(5);
 const MOST_PENDING: usize = 512;
 
@@ -86,6 +85,10 @@ impl Client {
                 overflow: Notify::new(),
             }),
         }
+    }
+
+    pub fn number(&self) -> u64 {
+        self.shared.number.0
     }
 
     pub fn id(&self) -> &str {
@@ -186,12 +189,6 @@ pub(crate) async fn run<R, W>(
     host.notify(HostEvent::Joined(client.clone()));
     if *host.leaving.borrow() {
         client.close(ClosingReason::Stopping);
-    }
-    if tokio::time::timeout(FIRST_STATE, host.handler().prepare())
-        .await
-        .is_err()
-    {
-        log::warn!("[Lifecycle] client_state_late");
     }
     let parting = converse(host, &client, lines, wire).await;
     host.clients().retain(|other| *other != client);
@@ -297,7 +294,7 @@ async fn receive<R: AsyncRead + Unpin>(
             Ok(ClientMessage::Watch(watch)) => {
                 let feeds: BTreeSet<_> = watch.feeds.into_iter().collect();
                 client.look_again(|view| view.watch(feeds));
-                host.notify(HostEvent::FeedsChanged(client.clone()));
+                host.notify(HostEvent::FeedsChanged);
             }
             Ok(ClientMessage::Command(command)) => {
                 host.notify(HostEvent::Command {

@@ -115,11 +115,9 @@ class Slab extends StatelessWidget {
     required this.child,
     this.on = false,
     this.onTap,
-    this.onSecondaryTap,
     this.width,
     this.height,
     this.label,
-    this.radius,
     this.held = false,
     this.toggle = false,
   });
@@ -128,11 +126,9 @@ class Slab extends StatelessWidget {
   final Widget child;
   final bool on;
   final VoidCallback? onTap;
-  final VoidCallback? onSecondaryTap;
   final double? width;
   final double? height;
   final String? label;
-  final BorderRadius? radius;
   final bool held;
   final bool toggle;
 
@@ -148,7 +144,6 @@ class Slab extends StatelessWidget {
     height: height,
     child: Pressable(
       onTap: onTap,
-      onSecondaryTap: onSecondaryTap,
       radius: kind.radius,
       face: on ? kind.onFace ?? kind.face : kind.face,
       selected: on && !toggle ? true : null,
@@ -157,7 +152,7 @@ class Slab extends StatelessWidget {
       lift: (hover, down) => _look(hover, down).lift,
       builder: (context, hover, down) => SlabSurface(
         look: _look(hover, down),
-        radius: radius ?? BorderRadius.circular(kind.radius),
+        radius: BorderRadius.circular(kind.radius),
         child: child,
       ),
     ),

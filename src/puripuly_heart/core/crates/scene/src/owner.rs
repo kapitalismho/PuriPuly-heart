@@ -14,7 +14,7 @@ use windows::core::Owned;
 
 use crate::crowd::CrowdTracker;
 use crate::files::{self, Candidate, candidates, seconds, select};
-use crate::game::{Found, Game, Scout};
+use crate::game::{Found, Game, games};
 use crate::line::{Line, screenshot};
 use crate::room::RoomTracker;
 use crate::status::{Crowd, Report, Sight, Status};
@@ -60,8 +60,13 @@ unsafe impl Send for Orders {}
 unsafe impl Sync for Orders {}
 
 impl Orders {
-    fn set(&self, wanted: Option<Wanted>) {
-        *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = wanted;
+    fn change(&self, change: impl FnOnce(&mut Option<Wanted>)) {
+        let mut wanted = self.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = wanted.clone();
+        change(&mut wanted);
+        if *wanted == before {
+            return;
+        }
         if let Err(error) = unsafe { SetEvent(*self.news) } {
             log::error!("VRChat log reader could not be woken: {error}");
         }
@@ -78,7 +83,6 @@ impl Orders {
 #[derive(Clone)]
 pub struct SceneHandle {
     orders: Arc<Orders>,
-    people: watch::Receiver<Option<u32>>,
     status: watch::Receiver<Status>,
 }
 
@@ -89,7 +93,6 @@ pub fn start(setup: Setup) -> io::Result<(SceneHandle, mpsc::UnboundedReceiver<R
         news,
     });
     let (reports, outbox) = mpsc::unbounded_channel();
-    let (people, counted) = watch::channel(None);
     let (status, watched) = watch::channel(Status::default());
     let reader_orders = orders.clone();
     std::thread::Builder::new()
@@ -98,7 +101,7 @@ pub fn start(setup: Setup) -> io::Result<(SceneHandle, mpsc::UnboundedReceiver<R
             Reader {
                 orders: reader_orders,
                 directory: setup.directory,
-                scout: Scout::new(setup.program),
+                program: setup.program,
                 wanted: Wanted::default(),
                 games: None,
                 game: None,
@@ -109,26 +112,24 @@ pub fn start(setup: Setup) -> io::Result<(SceneHandle, mpsc::UnboundedReceiver<R
                 sight: Sight::NOTHING,
                 shutter: None,
                 reports,
-                people,
                 status,
             }
             .run();
         })?;
     let handle = SceneHandle {
         orders,
-        people: counted,
         status: watched,
     };
     Ok((handle, outbox))
 }
 
 impl SceneHandle {
-    pub fn configure(&self, wanted: Wanted) {
-        self.orders.set(Some(wanted));
-    }
-
-    pub fn people(&self) -> watch::Receiver<Option<u32>> {
-        self.people.clone()
+    pub fn configure(&self, change: impl FnOnce(&mut Wanted)) {
+        self.orders.change(|wanted| {
+            if let Some(wanted) = wanted {
+                change(wanted);
+            }
+        });
     }
 
     pub fn watch(&self) -> watch::Receiver<Status> {
@@ -136,7 +137,7 @@ impl SceneHandle {
     }
 
     pub async fn close(&self) {
-        self.orders.set(None);
+        self.orders.change(|wanted| *wanted = None);
         let mut status = self.status.clone();
         while status.changed().await.is_ok() {}
     }
@@ -167,7 +168,7 @@ struct Log {
 struct Reader {
     orders: Arc<Orders>,
     directory: PathBuf,
-    scout: Scout,
+    program: String,
     wanted: Wanted,
     games: Option<usize>,
     game: Option<Game>,
@@ -178,7 +179,6 @@ struct Reader {
     sight: Sight,
     shutter: Option<Shutter>,
     reports: mpsc::UnboundedSender<Report>,
-    people: watch::Sender<Option<u32>>,
     status: watch::Sender<Status>,
 }
 
@@ -263,9 +263,12 @@ impl Reader {
     }
 
     fn exited_within(&self, pause: Duration) -> bool {
-        let exit = self.game.as_ref().and_then(|game| game.exit.as_ref());
-        let handles = [Some(&self.orders.news), exit].map(|handle| handle.map(|handle| **handle));
-        let handles: Vec<_> = handles.into_iter().flatten().collect();
+        let mut handles = vec![*self.orders.news];
+        handles.extend(
+            self.game
+                .as_ref()
+                .and_then(|game| game.watch.as_ref()?.exit()),
+        );
         let pause = pause.as_millis().try_into().unwrap_or(u32::MAX);
         unsafe { WaitForMultipleObjects(&handles, false, pause) == EXITED }
     }
@@ -366,7 +369,7 @@ impl Reader {
     }
 
     fn look_for_game(&mut self) -> bool {
-        let games = match self.scout.look() {
+        let games = match games(&self.program, self.game.as_ref()) {
             Ok(games) => games,
             Err(error) => {
                 self.games = None;
@@ -433,7 +436,6 @@ impl Reader {
 
     fn game_gone(&mut self, gone: Gone) {
         self.games = None;
-        self.scout.forget();
         self.lose_room();
         let Gone::Unknown(error) = gone else {
             self.status
@@ -443,7 +445,6 @@ impl Reader {
         };
         if let Some(game) = &mut self.game {
             game.watch = None;
-            game.exit = None;
             if std::mem::replace(&mut game.unwatchable, true) {
                 return;
             }
@@ -594,11 +595,6 @@ impl Reader {
             let changed = status.crowd != crowd || status.following != following;
             status.crowd = crowd;
             status.following = following;
-            changed
-        });
-        self.people.send_if_modified(|people| {
-            let changed = *people != crowd.people();
-            *people = crowd.people();
             changed
         });
     }

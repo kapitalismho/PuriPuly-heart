@@ -546,9 +546,7 @@ async fn upload(
 
 async fn follow<A: App>(app: Arc<A>, events: UnboundedSender<Event>) {
     let wanted = Subscription {
-        topics: ["transcript", "translation", "capture"]
-            .map(str::to_owned)
-            .to_vec(),
+        topics: ["transcript", "translation"].map(str::to_owned).to_vec(),
         ..Subscription::default()
     };
     if let Ok(mut followed) = app.follow(wanted).await {

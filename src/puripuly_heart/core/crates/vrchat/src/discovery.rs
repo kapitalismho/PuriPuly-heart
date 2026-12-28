@@ -96,7 +96,6 @@ pub enum Found {
         service: Option<Service>,
         observation: Observation,
         failure: Option<Failure>,
-        changed: bool,
         announce: bool,
     },
     Avatar {
@@ -354,7 +353,6 @@ impl Seeker {
             service: self.current.clone(),
             observation,
             failure,
-            changed: changed || cause != Cause::Timer,
             announce: changed && cause == Cause::Timer && self.current.is_some(),
         });
         if (changed || cause != Cause::Timer)
@@ -685,7 +683,6 @@ pub mod tests {
                         }),
                         observation: Observation::Available,
                         failure: None,
-                        changed: true,
                         announce: false,
                     },
                     Found::Avatar {

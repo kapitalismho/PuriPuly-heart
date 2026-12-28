@@ -4,8 +4,8 @@ use puripuly_settings::{CaptureTarget, PhotoCoordinates, PhotoRoute, inferred_co
 use puripuly_view::{
     AccountsStatus, DashboardStatus, GemmaFailure, GemmaNotice, GpuNotice, GpuNoticeAction,
     GpuNoticeStatus, LinkParticipant, LinkPresence, LinkStatus, ListenStatus, LoopbackName,
-    ManagedStatus, ModelStatus, NoticeOrder, NoticeStatus, Program, RecognitionNotice, Starting,
-    TalkPhase, TalkStatus, TranslationStatus, VoiceStatus, accounts_section, captions_section,
+    ManagedStatus, ModelStatus, NoticeOrder, NoticeStatus, Program, RecognitionNotice, TalkPhase,
+    TalkStatus, TranslationStatus, VoiceStatus, accounts_section, captions_section,
     credentials_section, dashboard_section, direct_link_section, inspect_availability,
     loopback_options, loopback_target, loopback_value, models_section, photo_section,
     voice_control_section,
@@ -86,14 +86,10 @@ fn the_dashboard_reads_as_today() {
         let starting: Vec<String> = parsed(&status["starting"]);
         let starting = |name: &str| starting.iter().any(|starting| starting == name);
         let status = DashboardStatus {
-            starting: Starting {
-                talk: starting("self"),
-                listen: starting("peer"),
-                translation: starting("translation"),
-            },
             talk: TalkStatus {
                 wanted: flag(talk, "wanted"),
                 active: flag(talk, "active"),
+                starting: starting("self"),
                 tried: flag(talk, "tried"),
                 failure: text(&talk["failure"]),
                 phase: match talk["phase"].as_str() {
@@ -106,15 +102,22 @@ fn the_dashboard_reads_as_today() {
             listen: ListenStatus {
                 wanted: flag(listen, "wanted"),
                 active: flag(listen, "active"),
-                starting: flag(listen, "starting"),
+                starting: if flag(listen, "wanted") {
+                    flag(listen, "starting")
+                } else {
+                    starting("peer")
+                },
                 warning: text(&listen["warning"]),
                 device: parsed(&listen["device"]),
             },
             translation: TranslationStatus {
                 on: flag(translation, "on"),
-                starting: flag(translation, "starting"),
-                needs_key: flag(translation, "needs_key"),
-                ready: flag(translation, "ready"),
+                starting: if flag(translation, "on") {
+                    flag(translation, "starting")
+                } else {
+                    starting("translation")
+                },
+                ready: flag(translation, "ready") && !flag(translation, "needs_key"),
             },
         };
         let route = &case["route"];

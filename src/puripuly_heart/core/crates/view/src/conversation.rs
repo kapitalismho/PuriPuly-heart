@@ -107,7 +107,7 @@ struct Shown {
 }
 
 impl LiveSpeech {
-    pub fn show(&mut self, turn: &Turn, direct_voice: bool) -> bool {
+    pub fn show(&mut self, turn: &Turn) -> bool {
         let shown = self.shown(turn.channel);
         let newer = |shown: &Shown| (shown.place, shown.id) > (turn.place, turn.id);
         if shown.as_ref().is_some_and(newer) {
@@ -116,7 +116,7 @@ impl LiveSpeech {
         *shown = Some(Shown {
             place: turn.place,
             id: turn.id,
-            turn: Some(live_turn(turn, direct_voice)),
+            turn: Some(live_turn(turn)),
         });
         self.latest = Some(turn.channel);
         true
@@ -148,9 +148,9 @@ impl LiveSpeech {
     }
 }
 
-fn live_turn(turn: &Turn, direct_voice: bool) -> LiveTurn {
+fn live_turn(turn: &Turn) -> LiveTurn {
     let source = |text: &str, code: &str| LiveSource {
-        text: if direct_voice {
+        text: if turn.origin == puripuly_base::Origin::Direct {
             newest(text)
         } else {
             text.to_owned()
@@ -250,21 +250,19 @@ mod tests {
     fn a_translation_waits_for_the_ones_before_it() {
         let mut live = LiveSpeech::default();
         let ready = || TargetState::Ready("ready".into());
-        live.show(
-            &turn(1, vec![TargetState::Pending, ready()], TurnPhase::Closed),
-            false,
-        );
+        live.show(&turn(
+            1,
+            vec![TargetState::Pending, ready()],
+            TurnPhase::Closed,
+        ));
         assert!(shown(&live).is_empty());
-        live.show(
-            &turn(
-                1,
-                vec![ready(), TargetState::Failed, ready()],
-                TurnPhase::Failed,
-            ),
-            false,
-        );
+        live.show(&turn(
+            1,
+            vec![ready(), TargetState::Failed, ready()],
+            TurnPhase::Failed,
+        ));
         assert_eq!(shown(&live), ["ready"]);
-        live.show(&turn(1, vec![ready()], TurnPhase::Cancelled), false);
+        live.show(&turn(1, vec![ready()], TurnPhase::Cancelled));
         assert!(shown(&live).is_empty());
     }
 
@@ -275,7 +273,7 @@ mod tests {
             let mut live = LiveSpeech::default();
             let mut typed = turn(1, targets, phase);
             typed.origin = puripuly_base::Origin::Typed;
-            live.show(&typed, false);
+            live.show(&typed);
             let own = live.section().own.unwrap();
             (own.status, own.translations.len())
         };
@@ -309,11 +307,13 @@ mod tests {
     fn a_direct_voice_turn_shows_its_newest_characters() {
         let mut live = LiveSpeech::default();
         let mut long = turn(1, Vec::new(), TurnPhase::Open);
+        long.origin = puripuly_base::Origin::Direct;
         long.source.text = format!("{}가", "a".repeat(180)).into();
-        live.show(&long, true);
+        live.show(&long);
         let cut = live.section().own.unwrap().source.unwrap().text;
         assert_eq!(cut, format!("…{}가", "a".repeat(178)));
-        live.show(&long, false);
+        long.origin = puripuly_base::Origin::Spoken;
+        live.show(&long);
         assert_eq!(
             live.section()
                 .own
@@ -386,20 +386,20 @@ mod tests {
     #[test]
     fn a_late_change_to_an_older_turn_stays_hidden_even_after_the_newer_one_is_withdrawn() {
         let mut live = LiveSpeech::default();
-        live.show(&turn(2, Vec::new(), TurnPhase::Open), false);
-        assert!(!live.show(&turn(1, Vec::new(), TurnPhase::Complete), false));
+        live.show(&turn(2, Vec::new(), TurnPhase::Open));
+        assert!(!live.show(&turn(1, Vec::new(), TurnPhase::Complete)));
         assert!(live.withdraw(Channel::Own, TurnId(2)));
-        assert!(!live.show(&turn(1, Vec::new(), TurnPhase::Complete), false));
+        assert!(!live.show(&turn(1, Vec::new(), TurnPhase::Complete)));
         assert_eq!(live.section().own, None);
     }
 
     #[test]
     fn a_line_split_from_an_older_one_does_not_replace_the_newer_line() {
         let mut live = LiveSpeech::default();
-        live.show(&turn(2, Vec::new(), TurnPhase::Open), false);
+        live.show(&turn(2, Vec::new(), TurnPhase::Open));
         let mut split = turn(3, Vec::new(), TurnPhase::Open);
         split.place = TurnId(1);
-        assert!(!live.show(&split, false));
+        assert!(!live.show(&split));
         assert_eq!(live.section().own.unwrap().id.as_deref(), Some("2"));
     }
 }

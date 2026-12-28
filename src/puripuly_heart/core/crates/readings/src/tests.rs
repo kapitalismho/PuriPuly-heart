@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use puripuly_base::speech::LanguageRun;
 use puripuly_base::{Failure, FailureCategory};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -13,9 +14,7 @@ use crate::dictionary::{Package, Store, UNIDIC_LITE};
 use crate::japanese::Japanese;
 use crate::resolution::resolve;
 use crate::service::read;
-use crate::{
-    Annotation, Answer, DictionaryStatus, Language, LanguageRun, Languages, ReadingsHandle,
-};
+use crate::{Annotation, Answer, DictionaryStatus, Language, Languages, ReadingsHandle};
 
 const ARCHIVE: &str = "PURIPULY_UNIDIC_LITE_ARCHIVE";
 
@@ -60,13 +59,18 @@ fn payload(annotation: &Annotation) -> Value {
 
 fn annotate(case: &Value, japanese: Option<&Japanese>) -> Value {
     let text: Arc<str> = case["text"].as_str().unwrap().into();
+    let mut end = 0;
     let heard: Vec<_> = case["runs"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|run| LanguageRun {
-            text: run[0].as_str().unwrap(),
-            language: run[1].as_str().unwrap(),
+        .map(|run| {
+            let start = end;
+            end += run[0].as_str().unwrap().len();
+            LanguageRun {
+                text: start..end,
+                language: run[1].as_str().unwrap().into(),
+            }
         })
         .collect();
     let enabled = |language: &str| {
