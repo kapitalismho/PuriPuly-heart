@@ -232,6 +232,7 @@ jobs:
       - *checkout
       - *rust
       - uses: ./.github/actions/setup-vulkan
+      - uses: ./.github/actions/setup-asr-llvm
       - name: Locate worker build directory
         id: target
         run: |
@@ -241,7 +242,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: src/puripuly_heart/asr_worker -> ${{ steps.target.outputs.relative }}
-          key: ${{ hashFiles('.github/actions/setup-vulkan/action.yml', 'scripts/ci/build-asr-worker-release.ps1', 'src/puripuly_heart/asr_worker/cmake/**') }}
+          key: ${{ hashFiles('.github/actions/setup-vulkan/action.yml', '.github/actions/setup-asr-llvm/action.yml', 'scripts/ci/build-asr-worker-release.ps1', 'src/puripuly_heart/asr_worker/cmake/**') }}
           save-if: *save-cache
       - run: python -m scripts.ci.verify --job asr-worker
 

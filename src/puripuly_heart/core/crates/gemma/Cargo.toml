@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+bytes = "1"
 puripuly-base.workspace = true
 puripuly-models.workspace = true
 puripuly-network.workspace = true

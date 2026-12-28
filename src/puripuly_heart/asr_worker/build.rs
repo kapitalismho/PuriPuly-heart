@@ -38,7 +38,7 @@ fn record_runtime_sources(output: &std::path::Path) {
     );
     println!("cargo:rerun-if-changed={}", language_patch.display());
     println!("cargo:rerun-if-changed={}", installed_language_patch.display());
-    println!("cargo:rerun-if-changed=cmake/funasr-language.cmake");
+    println!("cargo:rerun-if-changed=cmake/transcribe-patches.cmake");
     let link_manifest = lib_dir.join("transcribe-link.json");
     let manifest: serde_json::Value = serde_json::from_slice(
         &std::fs::read(&link_manifest).expect("transcribe link manifest must exist"),

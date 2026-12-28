@@ -1,11 +1,15 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use reqwest::Client;
 use reqwest::header::CONTENT_TYPE;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use puripuly_network::TransportError;
 
+use crate::choice::Route;
 use crate::machine::SlotId;
 use crate::slot::{Heard, View};
 use crate::trouble::Trouble;
@@ -33,7 +37,7 @@ pub(crate) struct Llama {
 
 struct Response {
     status: u16,
-    body: Vec<u8>,
+    body: Bytes,
 }
 
 impl Response {
@@ -56,26 +60,35 @@ pub fn template_body(system: &str, user: &str) -> Value {
     })
 }
 
-pub fn completion_body(prompt: &str, slot: SlotId, tokens: Option<u32>) -> Value {
+pub fn completion_body(prompt: &str, slot: SlotId, tokens: Option<u32>, stream: bool) -> Value {
     let mut body = json!({
         "prompt": prompt,
-        "stream": false,
+        "stream": stream,
         "temperature": TEMPERATURE,
         "cache_prompt": true,
         "id_slot": slot,
     });
     if let Some(tokens) = tokens {
         body["n_predict"] = tokens.into();
+    } else {
+        body["response_fields"] = json!(["content", "stop", "timings"]);
     }
     body
 }
 
-pub fn read_reply(payload: &Value) -> Result<Reply, Trouble> {
-    let text = payload["content"].as_str().unwrap_or_default().trim();
+pub fn read_reply(mut payload: Value) -> Result<Reply, Trouble> {
+    let Some(Value::String(text)) = payload.get_mut("content").map(Value::take) else {
+        return Err(Trouble::Unusable("empty_content"));
+    };
+    reply(text, &payload["timings"])
+}
+
+fn reply(mut text: String, timings: &Value) -> Result<Reply, Trouble> {
+    text.truncate(text.trim_end().len());
     if text.is_empty() {
         return Err(Trouble::Unusable("empty_content"));
     }
-    let timings = &payload["timings"];
+    text.drain(..text.len() - text.trim_start().len());
     let number = |name: &str| timings[name].as_f64();
     let count = |name: &str| number(name).map(|value| value as u64);
     let generation_ms = number("predicted_ms")
@@ -89,7 +102,7 @@ pub fn read_reply(payload: &Value) -> Result<Reply, Trouble> {
         None => 0.0,
     };
     Ok(Reply {
-        text: text.to_owned(),
+        text,
         prompt_tokens: count("prompt_n").unwrap_or_default(),
         cached_tokens: count("cache_n"),
         completion_tokens,
@@ -99,6 +112,86 @@ pub fn read_reply(payload: &Value) -> Result<Reply, Trouble> {
         drafted: count("draft_n"),
         accepted: count("draft_n_accepted"),
     })
+}
+
+#[derive(Deserialize)]
+struct Piece<'a> {
+    #[serde(borrow)]
+    content: Cow<'a, str>,
+    stop: bool,
+    #[serde(default)]
+    timings: Value,
+    error: Option<serde::de::IgnoredAny>,
+    prompt_progress: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Default)]
+struct Stream {
+    pending: Vec<u8>,
+    text: String,
+    timings: Option<Value>,
+    needs_separator: bool,
+}
+
+const INVALID_STREAM: Trouble = Trouble::Unusable("invalid_stream");
+
+impl Stream {
+    fn push(&mut self, chunk: &[u8]) -> Result<(), Trouble> {
+        for part in chunk.split_inclusive(|byte| *byte == b'\n') {
+            let Some(line) = part.strip_suffix(b"\n") else {
+                self.pending.extend_from_slice(part);
+                continue;
+            };
+            let line = if self.pending.is_empty() {
+                line
+            } else {
+                self.pending.extend_from_slice(line);
+                &self.pending
+            };
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if line.is_empty() {
+                self.needs_separator = false;
+            } else if !line.starts_with(b":") {
+                if self.needs_separator || self.timings.is_some() {
+                    return Err(INVALID_STREAM);
+                }
+                let data = line
+                    .strip_prefix(b"data:")
+                    .ok_or(INVALID_STREAM)?
+                    .trim_ascii_start();
+                if !data.starts_with(b"{") {
+                    return Err(INVALID_STREAM);
+                }
+                let piece: Piece<'_> = serde_json::from_slice(data).map_err(|_| {
+                    let error = serde_json::from_slice::<Value>(data).unwrap_or_default();
+                    error["error"]["code"]
+                        .as_u64()
+                        .filter(|code| (400..600).contains(code))
+                        .map_or(INVALID_STREAM, |code| Trouble::Status(code as u16))
+                })?;
+                if piece.error.is_some()
+                    || (piece.prompt_progress.is_some()
+                        && (piece.stop || !piece.content.is_empty()))
+                {
+                    return Err(INVALID_STREAM);
+                }
+                self.text.push_str(&piece.content);
+                if piece.stop {
+                    self.timings = Some(piece.timings);
+                }
+                self.needs_separator = true;
+            }
+            self.pending.clear();
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Reply, Trouble> {
+        if !self.pending.is_empty() || self.needs_separator {
+            return Err(INVALID_STREAM);
+        }
+        reply(self.text, &self.timings.ok_or(INVALID_STREAM)?)
+    }
 }
 
 pub fn read_slot(payload: &Value, slot: SlotId) -> View {
@@ -128,13 +221,11 @@ impl Llama {
         receive(self.client.get(format!("{}{path}", self.address))).await
     }
 
-    async fn post(&self, path: &str, body: &Value) -> Result<Response, Trouble> {
-        let request = self
-            .client
+    fn post(&self, path: &str, body: &Value) -> reqwest::RequestBuilder {
+        self.client
             .post(format!("{}{path}", self.address))
             .header(CONTENT_TYPE, "application/json")
-            .body(body.to_string());
-        receive(request).await
+            .body(body.to_string())
     }
 
     pub async fn is_ready(&self) -> bool {
@@ -162,7 +253,7 @@ impl Llama {
 
     async fn keep(&self, slot: SlotId, action: &str, file: &str) -> Heard {
         let path = format!("/slots/{slot}?action={action}");
-        match self.post(&path, &json!({"filename": file})).await {
+        match receive(self.post(&path, &json!({"filename": file}))).await {
             Ok(response) if response.is_fine() => Heard::Done,
             Ok(response) if response.status == 404 => Heard::Absent,
             Ok(response) => Heard::Refused(Trouble::Status(response.status)),
@@ -172,13 +263,13 @@ impl Llama {
 
     pub async fn template(&self, system: &str, user: &str) -> Result<String, Trouble> {
         let body = template_body(system, user);
-        let response = self.post("/apply-template", &body).await?;
+        let response = receive(self.post("/apply-template", &body)).await?;
         if !response.is_fine() {
             return Err(Trouble::Status(response.status));
         }
-        let payload = response.json().ok_or(Trouble::Unusable("invalid_json"))?;
-        match payload["prompt"].as_str() {
-            Some(prompt) if !prompt.is_empty() => Ok(prompt.to_owned()),
+        let mut payload = response.json().ok_or(Trouble::Unusable("invalid_json"))?;
+        match payload.get_mut("prompt").map(Value::take) {
+            Some(Value::String(prompt)) if !prompt.is_empty() => Ok(prompt),
             _ => Err(Trouble::Unusable("missing_prompt")),
         }
     }
@@ -188,8 +279,8 @@ impl Llama {
             Ok(prompt) => prompt,
             Err(trouble) => return Heard::Refused(trouble),
         };
-        let body = completion_body(&prompt, slot, Some(1));
-        match self.post("/completion", &body).await {
+        let body = completion_body(&prompt, slot, Some(1), false);
+        match receive(self.post("/completion", &body)).await {
             Ok(response) if response.is_fine() && response.json().is_some() => Heard::Done,
             Ok(response) if response.is_fine() => Heard::Refused(Trouble::Unusable("invalid_json")),
             Ok(response) => Heard::Refused(Trouble::Status(response.status)),
@@ -197,14 +288,23 @@ impl Llama {
         }
     }
 
-    pub async fn complete(&self, slot: SlotId, prompt: &str) -> Heard {
-        let body = completion_body(prompt, slot, None);
-        match self.post("/completion", &body).await {
+    pub async fn complete(&self, slot: SlotId, prompt: &str, stream: Option<Route>) -> Heard {
+        let mut body = completion_body(prompt, slot, None, stream.is_some());
+        if stream == Some(Route::Cpu) {
+            body["return_progress"] = true.into();
+        }
+        let request = self.post("/completion", &body);
+        if stream.is_some() {
+            return streamed(request)
+                .await
+                .unwrap_or_else(|error| Heard::Lost(transport(error)));
+        }
+        match receive(request).await {
             Ok(response) if response.is_fine() => Heard::Answered(
                 response
                     .json()
                     .ok_or(Trouble::Unusable("invalid_json"))
-                    .and_then(|payload| read_reply(&payload))
+                    .and_then(read_reply)
                     .map(Arc::new),
             ),
             Ok(response) => Heard::Refused(Trouble::Status(response.status)),
@@ -213,14 +313,100 @@ impl Llama {
     }
 }
 
-async fn receive(request: reqwest::RequestBuilder) -> Result<Response, Trouble> {
-    let exchange = async {
-        let response = request.send().await?;
-        let status = response.status().as_u16();
-        let body = response.bytes().await?.to_vec();
-        Ok(Response { status, body })
-    };
-    exchange.await.map_err(|error: reqwest::Error| {
-        Trouble::Transport(TransportError::of(&error, false).reason())
+async fn streamed(request: reqwest::RequestBuilder) -> Result<Heard, reqwest::Error> {
+    let mut response = request.send().await?;
+    if !response.status().is_success() {
+        return Ok(Heard::Refused(Trouble::Status(response.status().as_u16())));
+    }
+    let mut stream = Stream::default();
+    while let Some(chunk) = response.chunk().await? {
+        if let Err(trouble) = stream.push(&chunk) {
+            return Ok(Heard::Refused(trouble));
+        }
+    }
+    Ok(match stream.finish() {
+        Ok(reply) => Heard::Answered(Ok(Arc::new(reply))),
+        Err(trouble) => Heard::Refused(trouble),
     })
+}
+
+fn transport(error: reqwest::Error) -> Trouble {
+    Trouble::Transport(TransportError::of(&error, false).reason())
+}
+
+async fn receive(request: reqwest::RequestBuilder) -> Result<Response, Trouble> {
+    let response = request.send().await.map_err(transport)?;
+    let status = response.status().as_u16();
+    let body = response.bytes().await.map_err(transport)?;
+    Ok(Response { status, body })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_complete_stream_yields_the_joined_translation() {
+        let data = concat!(
+            ":\n\n",
+            "data: {\"content\":\"\",\"stop\":false,\"prompt_progress\":{\"processed\":128}}\n\n",
+            "data: {\"content\":\"  안녕\",\"stop\":false}\r\n\r\n",
+            "data: {\"content\":\"\\n世界! \",\"stop\":false}\n\n",
+            "data: {\"content\":\"\",\"stop\":true,\"timings\":{\"predicted_n\":4,\"cache_n\":9,",
+            "\"prompt_n\":7,\"prompt_ms\":2.5,\"predicted_ms\":80,\"draft_n\":5,\"draft_n_accepted\":3}}\n\n"
+        );
+        for split in 0..=data.len() {
+            let (head, tail) = data.as_bytes().split_at(split);
+            let mut stream = Stream::default();
+            stream.push(head).unwrap();
+            stream.push(tail).unwrap();
+            let reply = stream.finish().unwrap();
+            assert_eq!(reply.text, "안녕\n世界!");
+            assert_eq!(reply.completion_tokens, 4);
+            assert_eq!(reply.cached_tokens, Some(9));
+            assert_eq!(reply.prompt_tokens, 7);
+            assert_eq!(reply.prompt_ms, 2.5);
+            assert_eq!(reply.generation_ms, 80.0);
+            assert_eq!(reply.tokens_per_second, 50.0);
+            assert_eq!(reply.drafted, Some(5));
+            assert_eq!(reply.accepted, Some(3));
+        }
+        for cut in 0..data.len() {
+            let mut stream = Stream::default();
+            stream.push(&data.as_bytes()[..cut]).unwrap();
+            assert!(stream.finish().is_err());
+        }
+    }
+
+    #[test]
+    fn errors_and_data_after_stop_never_return_partial_text() {
+        for (last, expected) in [
+            ("data: {\"error\":{\"code\":503}}\n\n", Trouble::Status(503)),
+            ("data: {broken}\n\n", INVALID_STREAM),
+            ("data: [\"late\",true,null,null,null]\n\n", INVALID_STREAM),
+            (
+                "data: {\"content\":\"\",\"stop\":true,\"prompt_progress\":{}}\n\n",
+                INVALID_STREAM,
+            ),
+            (
+                "data: {\"content\":\"late\",\"stop\":false,\"prompt_progress\":{}}\n\n",
+                INVALID_STREAM,
+            ),
+            (
+                "data: {\"error\":{},\"content\":\"\",\"stop\":true}\n\n",
+                INVALID_STREAM,
+            ),
+            ("data: {\"content\":\"x\"}\n\n", INVALID_STREAM),
+            (
+                "data: {\"content\":\"\",\"stop\":true}\n\ndata: {\"content\":\"late\",\"stop\":false}\n\n",
+                INVALID_STREAM,
+            ),
+        ] {
+            let mut stream = Stream::default();
+            stream
+                .push(b"data: {\"content\":\"old\",\"stop\":false}\n\n")
+                .unwrap();
+            assert_eq!(stream.push(last.as_bytes()), Err(expected));
+        }
+    }
 }

@@ -19,6 +19,16 @@ foreach ($relative in @("Include\vulkan\vulkan.h", "Lib\vulkan-1.lib", "Bin\glsl
         throw "Vulkan SDK input is missing: $relative"
     }
 }
+$compiler = if ($env:ASR_CLANG_CL) { $env:ASR_CLANG_CL } else { "clang-cl.exe" }
+$clang = Get-Command $compiler -CommandType Application -ErrorAction SilentlyContinue
+if (-not $clang -or $clang.Name -ne "clang-cl.exe") {
+    throw "ASR requires LLVM 22.1.8 x64. Add clang-cl.exe to PATH or set ASR_CLANG_CL to its full path."
+}
+$clangPath = $clang.Source.Replace("\", "/")
+$version = & $clangPath --version
+if ($LASTEXITCODE -ne 0 -or $version[0] -notmatch '^clang version 22\.1\.8( |$)' -or $version -notcontains "Target: x86_64-pc-windows-msvc") {
+    throw "Expected clang-cl 22.1.8 for x86_64-pc-windows-msvc, got $version at $clangPath"
+}
 $TargetDir = [System.IO.Path]::GetFullPath($TargetDir)
 if (-not $Test) { $OutputDir = [System.IO.Path]::GetFullPath($OutputDir) }
 $buildId = [Guid]::NewGuid().ToString("N")
@@ -34,10 +44,17 @@ foreach ($name in ($names | Sort-Object -Unique)) {
 }
 Push-Location $repoRoot
 try {
-    $languagePatch = (Join-Path $repoRoot "src/puripuly_heart/asr_worker/cmake/funasr-language.cmake").Replace("\", "/")
-    $patchHashes = (Get-FileHash -LiteralPath $languagePatch, (Join-Path (Split-Path -Parent $languagePatch) "funasr_language.h")).Hash
+    $patch = (Join-Path $repoRoot "src/puripuly_heart/asr_worker/cmake/transcribe-patches.cmake").Replace("\", "/")
+    $patchHashes = (Get-FileHash -LiteralPath $patch, (Join-Path (Split-Path -Parent $patch) "funasr_language.h")).Hash
     $patchFingerprint = ($patchHashes -join ":").ToLowerInvariant()
-    $env:TRANSCRIBE_CMAKE_ARGS = "-DTRANSCRIBE_USE_SYSTEM_BLAS=OFF -DTRANSCRIBE_USE_OPENMP=OFF -DCMAKE_SUPPRESS_REGENERATION=ON -DCMAKE_PROJECT_transcribe_INCLUDE=`"$languagePatch`" -DPURIPULY_FUNASR_PATCH_SHA256=$patchFingerprint"
+    $env:TRANSCRIBE_CMAKE_ARGS = @(
+        "-DTRANSCRIBE_USE_SYSTEM_BLAS=OFF"
+        "-DTRANSCRIBE_USE_OPENMP=OFF"
+        "-DCMAKE_SUPPRESS_REGENERATION=ON"
+        "-DCMAKE_PROJECT_transcribe_INCLUDE=`"$patch`""
+        "-DPURIPULY_TRANSCRIBE_PATCH_SHA256=$patchFingerprint"
+        "-DPURIPULY_CLANG_CL=`"$clangPath`""
+    ) -join " "
     $env:CMAKE_PREFIX_PATH = $env:VULKAN_SDK
     $env:RUSTFLAGS = "-C target-cpu=x86-64"
     if ($Test) {

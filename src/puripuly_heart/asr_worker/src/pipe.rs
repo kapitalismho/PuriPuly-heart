@@ -176,10 +176,13 @@ fn read_samples(input: &mut impl Read, count: usize) -> io::Result<Vec<f32>> {
     if count > MAX_SAMPLES {
         return Err(io::Error::other("too many samples in one request"));
     }
-    let mut bytes = vec![0; count * 4];
-    input.read_exact(&mut bytes)?;
-    let (samples, _) = bytes.as_chunks::<4>();
-    Ok(samples.iter().copied().map(f32::from_le_bytes).collect())
+    let mut samples = vec![0.0_f32; count];
+    input.read_exact(bytemuck::cast_slice_mut(&mut samples))?;
+    #[cfg(target_endian = "big")]
+    for sample in &mut samples {
+        *sample = f32::from_le_bytes(sample.to_ne_bytes());
+    }
+    Ok(samples)
 }
 
 fn work(orders: mpsc::Receiver<Work>, output: &Mutex<impl Write>) -> io::Result<()> {

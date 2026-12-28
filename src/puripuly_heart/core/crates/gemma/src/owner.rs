@@ -90,9 +90,17 @@ pub struct Status {
     pub blames_program_files: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Completion {
+    Final,
+    Early,
+    Preview,
+}
+
 struct Asked {
     job: Job,
     user: String,
+    stream: bool,
     reply: oneshot::Sender<Result<Arc<Reply>, Failure>>,
 }
 
@@ -248,13 +256,15 @@ impl GemmaHandle {
 }
 
 struct Withdrawal<'a> {
-    requests: &'a UnboundedSender<Request>,
+    requests: Option<&'a UnboundedSender<Request>>,
     job: JobId,
 }
 
 impl Drop for Withdrawal<'_> {
     fn drop(&mut self) {
-        let _ = self.requests.send(Request::Withdraw(self.job));
+        if let Some(requests) = self.requests {
+            let _ = requests.send(Request::Withdraw(self.job));
+        }
     }
 }
 
@@ -271,7 +281,7 @@ impl Gemma {
         &self,
         prefix: Arc<Prefix>,
         user: String,
-        preview: bool,
+        completion: Completion,
     ) -> Result<Arc<Reply>, Failure> {
         let id = self.handle.numbers.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
@@ -281,15 +291,19 @@ impl Gemma {
                 id,
                 selection: self.selection.clone(),
                 prefix,
-                preview,
+                preview: completion == Completion::Preview,
             },
             user,
+            stream: completion != Completion::Final,
             reply,
         }));
-        let _withdrawal = Withdrawal { requests, job: id };
-        answer
-            .await
-            .unwrap_or_else(|_| Err(Trouble::Released.failure()))
+        let mut withdrawal = Withdrawal {
+            requests: Some(requests),
+            job: id,
+        };
+        let result = answer.await.map_err(|_| Trouble::Released.failure())?;
+        withdrawal.requests = None;
+        result
     }
 }
 
@@ -686,9 +700,11 @@ impl Owner {
                     }
                 })
             }
-            Task::Complete(_) => {
+            Task::Complete(job) => {
+                let Some(asked) = asked(job) else { return };
+                let stream = asked.stream.then_some(running.route);
                 let prompt = self.lanes[slot].prompt.take().unwrap_or_default();
-                Box::pin(async move { (llama.complete(slot, &prompt).await, None) })
+                Box::pin(async move { (llama.complete(slot, &prompt, stream).await, None) })
             }
         };
         self.lanes[slot].talk = Some(Talk { task, waiting });

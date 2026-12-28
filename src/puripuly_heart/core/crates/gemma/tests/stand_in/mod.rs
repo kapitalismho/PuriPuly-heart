@@ -104,10 +104,52 @@ impl Llama {
                 let text = |at: usize| body["messages"][at]["content"].as_str().expect("text");
                 (200, json!({"prompt": format!("{}|{}", text(0), text(1))}))
             }
-            "/completion" => match self.complete(&stream, &body) {
-                Some(answer) => answer,
-                None => return,
-            },
+            "/completion" => {
+                let streaming = body["stream"] == true;
+                let progress = body["return_progress"] == true;
+                if progress {
+                    note(&self.folder, "progress");
+                }
+                let prompt = body["prompt"].as_str().unwrap();
+                if streaming {
+                    if prompt.ends_with("|refuse") {
+                        let _ = write!(stream, "HTTP/1.1 500 Error\r\ncontent-length: 0\r\n\r\n");
+                        return;
+                    }
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n"
+                    );
+                    if progress {
+                        chunk(
+                            &mut stream,
+                            json!({"content": "", "stop": false, "prompt_progress": {"processed": 128}}),
+                        );
+                    }
+                    chunk(&mut stream, json!({"content": "[", "stop": false}));
+                }
+                match self.complete(&stream, &body) {
+                    Some((status, answer)) if streaming => {
+                        if status != 200 {
+                            chunk(&mut stream, json!({"error": {"code": status}}));
+                        } else if !prompt.ends_with("|incomplete") {
+                            let content = answer["content"].as_str().unwrap();
+                            chunk(
+                                &mut stream,
+                                json!({"content": &content[1..], "stop": false}),
+                            );
+                            chunk(
+                                &mut stream,
+                                json!({"content": "", "stop": true, "timings": answer["timings"]}),
+                            );
+                        }
+                        let _ = write!(stream, "0\r\n\r\n");
+                        return;
+                    }
+                    Some(answer) => answer,
+                    None => return,
+                }
+            }
             path => self.keep(path, &body),
         };
         let answer = answer.to_string();
@@ -148,7 +190,10 @@ impl Llama {
             let found = words.find_map(|word| word.strip_prefix(name));
             found.map(|value| value.parse::<u64>().expect("a number"))
         };
-        std::thread::sleep(Duration::from_millis(word("late:").unwrap_or(0)));
+        if let Some(delay) = word("late:") {
+            note(&self.folder, "delayed");
+            std::thread::sleep(Duration::from_millis(delay));
+        }
         let cached = {
             let mut slots = self.slots.lock().expect("slots");
             slots.1 += 1;
@@ -183,6 +228,9 @@ impl Llama {
         if left || user.contains("drop") {
             return None;
         }
+        if user.contains("late:") {
+            note(&self.folder, "late answer");
+        }
         let status = word("status:").unwrap_or(200) as u16;
         let timings = json!({"cache_n": if cached { 10 } else { 0 }, "predicted_n": 2});
         Some((
@@ -190,6 +238,11 @@ impl Llama {
             json!({"content": format!("[{user}]"), "timings": timings}),
         ))
     }
+}
+
+fn chunk(stream: &mut TcpStream, value: Value) {
+    let data = format!("data: {value}\n\n");
+    let _ = write!(stream, "{:x}\r\n{data}\r\n", data.len());
 }
 
 fn is_gone(stream: &TcpStream) -> bool {
@@ -233,6 +286,8 @@ pub fn alone(folder: &Path) -> Option<File> {
 }
 
 fn note(folder: &Path, line: &str) {
+    static WRITER: Mutex<()> = Mutex::new(());
+    let _guard = WRITER.lock().expect("notes");
     let path = folder.join("seen");
     let mut file = OpenOptions::new()
         .create(true)
