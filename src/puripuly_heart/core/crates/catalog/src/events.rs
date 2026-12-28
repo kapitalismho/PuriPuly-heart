@@ -35,10 +35,6 @@ pub enum Event<'a> {
     ChatboxSent {
         turn: TurnId,
     },
-    CaptionShown {
-        turn: TurnId,
-        channel: Channel,
-    },
     VoiceInput(&'a Value),
     Auth {
         operation: &'a str,
@@ -164,12 +160,6 @@ impl EventLog {
                 "topic": "osc_sent",
                 "channel": "self",
                 "source": "osc",
-                "utterance_id": turn_identity(turn),
-            }),
-            Event::CaptionShown { turn, channel } => json!({
-                "topic": "caption_shown",
-                "channel": channel.as_str(),
-                "source": "captions",
                 "utterance_id": turn_identity(turn),
             }),
         };

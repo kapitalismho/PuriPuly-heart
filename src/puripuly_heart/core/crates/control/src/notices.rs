@@ -159,11 +159,6 @@ impl<R: Runtime> Core<R> {
             Report::Calibrated(draft) => Plan::change(move |held| {
                 edits::edit_settings(held, |settings| edits::place(settings, &draft))
             }),
-            Report::Drawn(turn, channel) => {
-                self.events
-                    .publish(Happened::CaptionShown { turn, channel });
-                return;
-            }
             Report::Seen(..) => return,
         };
         self.submit_own("settings.apply", plan);

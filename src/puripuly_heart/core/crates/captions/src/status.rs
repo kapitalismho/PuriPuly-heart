@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use puripuly_base::speech::LanguageRun;
-use puripuly_base::{Channel, Failure, FailureCategory, Seen, TurnId};
+use puripuly_base::{Failure, FailureCategory, Seen, TurnId};
 use puripuly_messages::renderer::{Calibration, ReadingSpan};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -307,7 +307,6 @@ pub enum Report {
     WindowMoved(Option<Position>),
     Calibrated(Calibration),
     Seen(TurnId, Seen),
-    Drawn(TurnId, Channel),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
