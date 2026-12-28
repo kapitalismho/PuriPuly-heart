@@ -6,11 +6,15 @@ import '../app/covers.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
 import '../core/protocol.dart';
+import '../core/tinyasr.dart';
 import '../ui/enter.dart';
 import '../ui/fit_text.dart';
+import '../ui/glide.dart';
+import '../ui/icons.dart';
 import '../ui/kit.dart';
 import '../ui/tokens.dart';
 import 'asking.dart';
+import 'engine_cover.dart';
 
 String fileSize(int bytes) {
   final megabytes = bytes / (1 << 20);
@@ -47,15 +51,37 @@ class _ModelsSheet extends StatefulWidget {
 class _ModelsSheetState extends State<_ModelsSheet> {
   late String? _open = widget.first;
   late final _asking = Asking(() => setState(() {}));
+  final _search = TextEditingController();
+  final _tinySectionKey = GlobalKey();
+  bool _scrolledToInitial = false;
 
   @override
   void initState() {
     super.initState();
     unawaited(context.app.core.run(const ModelsRefreshCommand()));
+    if (widget.first != null && isTinyAsrModelId(widget.first!)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _scrolledToInitial) {
+          return;
+        }
+        final target = _tinySectionKey.currentContext;
+        if (target != null) {
+          _scrolledToInitial = true;
+          unawaited(
+            Scrollable.ensureVisible(
+              target,
+              duration: const Duration(milliseconds: 220),
+              alignment: 0.0,
+            ),
+          );
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
+    _search.dispose();
     _asking.dispose();
     super.dispose();
   }
@@ -81,6 +107,14 @@ class _ModelsSheetState extends State<_ModelsSheet> {
             valueListenable: app.core.models,
             builder: (context, models, _) {
               final message = _message(app, models);
+              final usedBytes = (models?.entries ?? const <ModelEntry>[])
+                  .where((model) => model.status == 'installed')
+                  .fold<int>(0, (sum, model) => sum + model.sizeBytes);
+              final summary = message.isNotEmpty
+                  ? message
+                  : text('model_assets.disk_usage', {
+                      'size': fileSize(usedBytes),
+                    });
               return Row(
                 spacing: 48,
                 children: [
@@ -91,15 +125,17 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                       height: 1.3,
                     ),
                   ),
-                  if (message.isNotEmpty)
+                  if (summary.isNotEmpty)
                     Expanded(
                       child: FitText(
-                        message,
+                        summary,
                         size: 22,
                         lines: 2,
                         height: 1.25,
                         align: TextAlign.right,
-                        color: Tones.of(context).primary,
+                        color: message.isNotEmpty
+                            ? Tones.of(context).primary
+                            : Tones.of(context).label,
                       ),
                     ),
                 ],
@@ -108,15 +144,113 @@ class _ModelsSheetState extends State<_ModelsSheet> {
           ),
         ),
         SheetBody(
+          bottom: 0,
           child: ValueListenableBuilder(
             valueListenable: app.core.models,
-            builder: (context, models, _) => Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                for (final model in models?.entries ?? const <ModelEntry>[])
-                  _row(app, model),
-              ],
-            ),
+            builder: (context, models, _) {
+              final entries = models?.entries ?? const <ModelEntry>[];
+              final core = [
+                for (final model in entries)
+                  if (!isTinyAsrModelId(model.id)) model,
+              ];
+              final tinyAll = [
+                for (final model in entries)
+                  if (isTinyAsrModelId(model.id)) model,
+              ];
+              final query = _search.text;
+              final tiny = [
+                for (final model in tinyAll)
+                  if (matchesTinyAsrQuery(model, text, query) ||
+                      model.id == _open)
+                    model,
+              ];
+              final tinyInstalled = tinyAll
+                  .where((model) => model.status == 'installed')
+                  .toList();
+              final tinyBytes = tinyInstalled.fold<int>(
+                0,
+                (sum, model) => sum + model.sizeBytes,
+              );
+              final tinyHeader = tinyAll.isEmpty
+                  ? ''
+                  : '${text('model_assets.section.tinyasr')} · '
+                        '${tinyInstalled.length}/${tinyAll.length} · '
+                        '${fileSize(tinyBytes)}';
+              return Glide(
+                builder: (context, controller) => SingleChildScrollView(
+                  controller: controller,
+                  padding: const EdgeInsets.only(bottom: 36),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (core.isNotEmpty) ...[
+                        SheetHeading(text('model_assets.section.core')),
+                        for (final model in core) ...[
+                          _row(app, model),
+                          const SizedBox(height: 14),
+                        ],
+                      ],
+                      if (tinyAll.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Row(
+                          key: _tinySectionKey,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(child: SheetHeading(tinyHeader)),
+                            const SizedBox(width: 24),
+                            SizedBox(
+                              width: 340,
+                              child: Well(
+                                height: 54,
+                                padding: const EdgeInsets.fromLTRB(
+                                  18,
+                                  4,
+                                  12,
+                                  0,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Entry(
+                                        controller: _search,
+                                        size: 21,
+                                        hintSize: 20,
+                                        hint: text(
+                                          'model_assets.search_placeholder',
+                                        ),
+                                        onChanged: (_) => setState(() {}),
+                                      ),
+                                    ),
+                                    if (_search.text.isNotEmpty)
+                                      WordButton(
+                                        label: text('model_assets.action.cancel'),
+                                        onTap: () {
+                                          _search.clear();
+                                          setState(() {});
+                                        },
+                                        builder: (context, hover, down) =>
+                                            const DrawnIcon(
+                                              Drawn.cross,
+                                              size: 22,
+                                            ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        for (final model in tiny) ...[
+                          _row(app, model),
+                          const SizedBox(height: 14),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -149,6 +283,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
     final size = fileSize(model.sizeBytes);
     final missing = !installed && !working;
     final damaged = model.status == 'invalid';
+    final repairLabel = text('model_assets.action.repair');
     return Enter(
       kind: EnterKind.line,
       child: SizedBox(
@@ -206,10 +341,13 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                 ),
               if (model.canDownload)
                 _wide(
-                  installed
+                  damaged
+                      ? '$repairLabel $size'
+                      : installed
                       ? text('model_assets.action.redownload')
                       : '${text('model_assets.action.download')} $size',
                   () => app.run(ModelsDownloadCommand(model: model.id)),
+                  tone: damaged ? KeyTone.warn : KeyTone.normal,
                 ),
               if (model.canDelete)
                 _wide(
@@ -236,7 +374,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                 width: 270,
                 child: _small(
                   damaged
-                      ? '${text('model_assets.action.redownload')} $size'
+                      ? '$repairLabel $size'
                       : '${text('model_assets.action.download')} $size',
                   model.canDownload
                       ? () => app.run(ModelsDownloadCommand(model: model.id))
@@ -252,9 +390,13 @@ class _ModelsSheetState extends State<_ModelsSheet> {
     );
   }
 
-  Widget _wide(String label, VoidCallback onTap) => Padding(
+  Widget _wide(
+    String label,
+    VoidCallback onTap, {
+    KeyTone tone = KeyTone.normal,
+  }) => Padding(
     padding: const EdgeInsets.only(left: 12),
-    child: SizedBox(width: 190, child: _small(label, onTap)),
+    child: SizedBox(width: 190, child: _small(label, onTap, tone: tone)),
   );
 
   Widget _small(

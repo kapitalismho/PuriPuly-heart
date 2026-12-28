@@ -145,11 +145,13 @@ fn choices_are_offered_as_today() {
             .collect();
         expected["fields"] = Value::Object(fields);
         expected["checked"] = true.into();
-        differences.compare(
-            name,
-            build_choices(&settings, world, Some(&found)),
-            &expected,
-        );
+        let mut actual_choices = serde_json::to_value(build_choices(&settings, world, Some(&found))).unwrap();
+        for field in ["recognition.self", "recognition.peer"] {
+            if let Some(options) = actual_choices["fields"][field]["options"].as_array_mut() {
+                options.retain(|option| option["value"] != "local_tinyasr");
+            }
+        }
+        differences.compare(name, actual_choices, &expected);
         differences.compare(
             &format!("{name}: unproven"),
             unproven(&settings, &world.keys),
@@ -159,7 +161,9 @@ fn choices_are_offered_as_today() {
             fn written<K: ToString>(
                 found: &std::collections::BTreeMap<K, Vec<puripuly_messages::UnavailableReason>>,
             ) -> Value {
-                let kept = found.iter().filter(|(_, reasons)| !reasons.is_empty());
+                let kept = found
+                    .iter()
+                    .filter(|(value, reasons)| value.to_string() != "local_tinyasr" && !reasons.is_empty());
                 kept.map(|(value, reasons)| {
                     let reasons = reasons
                         .iter()

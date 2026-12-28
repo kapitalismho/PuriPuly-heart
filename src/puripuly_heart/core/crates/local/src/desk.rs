@@ -448,13 +448,13 @@ impl Desk {
         let ours = self
             .setup
             .as_ref()
-            .is_some_and(|setup| setup.model == model);
+            .is_some_and(|setup| setup.model.id() == model.id());
         let stopping = matches!(self.phase, Phase::Stopping(_));
         let unopened = matches!(self.phase, Phase::Empty | Phase::Looking { .. });
         let used = self
             .tenants
             .iter()
-            .any(|tenant| tenant.setup.model == model)
+            .any(|tenant| tenant.setup.model.id() == model.id())
             || ours && !stopping && self.phase != Phase::Empty && self.is_held();
         if used {
             effects.push(Effect::Released(number, false));

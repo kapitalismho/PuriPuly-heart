@@ -46,7 +46,13 @@ fn models_come_from_the_same_places() {
     let expected = exported("catalog.json");
     let catalog = Catalog::default();
     let order = [Source::HuggingFace, Source::ModelScope, Source::HfMirror];
-    let ours: Vec<_> = models(&catalog)
+    let ours: Vec<_> = catalog
+        .items
+        .iter()
+        .filter_map(|(package, item)| match item {
+            Item::Model(model) if !package.is_tinyasr() => Some(model),
+            _ => None,
+        })
         .map(|model| {
             let locales = expected["models"][0]["sources"].as_array().unwrap();
             let sources: Vec<_> = locales
@@ -91,6 +97,37 @@ fn models_come_from_the_same_places() {
         if let Item::Model(model) = item {
             assert_eq!(Package::from_id(model.id), Some(*package));
         }
+    }
+}
+
+#[test]
+fn tinyasr_packages_are_pinned_and_importable() {
+    let catalog = Catalog::default();
+    let mut seen_files = std::collections::BTreeSet::new();
+    for package in Package::TINYASR {
+        assert!(package.is_tinyasr());
+        assert!(package.importable());
+        assert_eq!(Package::from_id(package.id()), Some(package));
+        let Item::Model(model) = catalog.items[&package] else {
+            panic!("tinyasr package must be a model");
+        };
+        assert_eq!(model.repo, "TelegramMessenger/TinyASR");
+        assert_eq!(model.revision, "7a22af6ecb5b28aab96afb92be6b528b079a4d7d");
+        assert_eq!(model.files.len(), 1);
+        let file = model.files[0];
+        assert!(file.remote.starts_with("models/"));
+        assert!(file.path.ends_with(".tzf.gz"));
+        assert!(file.bytes > 0);
+        assert_eq!(file.sha256.len(), 64);
+        assert!(seen_files.insert(file.remote));
+        assert_eq!(
+            model.sources(None, "zh-CN"),
+            vec![Source::HfMirror, Source::HuggingFace]
+        );
+        assert_eq!(
+            model.sources(None, "en"),
+            vec![Source::HuggingFace, Source::HfMirror]
+        );
     }
 }
 

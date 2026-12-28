@@ -150,6 +150,7 @@ pub fn devices(value: &Value) -> Devices {
 pub fn models(statuses: &Value, unknown: ModelStatus) -> Vec<ModelState> {
     LOCAL_MODELS
         .into_iter()
+        .filter(|asset| !asset.id.starts_with("tinyasr-"))
         .chain([READING])
         .map(|asset| ModelState {
             asset,

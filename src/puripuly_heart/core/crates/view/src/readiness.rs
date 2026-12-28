@@ -317,7 +317,19 @@ impl Check<'_> {
                 .chain(self.recognizer_key(subject, settings, provider))
                 .collect();
         }
-        let required = recognition::required_models(provider);
+        let required: Vec<&'static str> = if provider == "local_tinyasr" {
+            let mut models = Vec::new();
+            for hint in hints {
+                for model in recognition::required_models_for(provider, hint) {
+                    if !models.contains(&model) {
+                        models.push(model);
+                    }
+                }
+            }
+            models
+        } else {
+            recognition::required_models(provider).to_vec()
+        };
         if !required.is_empty() {
             return required
                 .iter()

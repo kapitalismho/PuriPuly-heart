@@ -15,7 +15,7 @@ use puripuly_models::{Package, Snapshot, Source, Status as Kept};
 use puripuly_settings::{Connection, Settings, TranslationModel};
 use puripuly_view::{
     GPU_PROVIDERS, GemmaFailure, GemmaNotice, Gpu, GpuNotice, GpuNoticeAction, GpuNoticeStatus,
-    QWEN_GPU, RecognitionNotice, model_failure, required_models,
+    QWEN_GPU, RecognitionNotice, model_failure, required_models, required_models_for,
 };
 use serde_json::{Value, json};
 
@@ -422,12 +422,17 @@ impl<R: Runtime> Core<R> {
         if talk.phase == Phase::Failed && own_local {
             return Some(RecognitionNotice::StartFailed);
         }
-        let shown = if on_cpu(own) { own } else { peer };
+        let (shown, language) = if on_cpu(own) {
+            (own, self.settings.intent.languages.source_language.as_str())
+        } else {
+            (peer, self.settings.intent.languages.effective_peer_source())
+        };
         if !(own_local || peer_local) || !on_cpu(shown) {
             return None;
         }
+        let needed = required_models_for(shown, language);
         let states = || {
-            required_models(shown).iter().filter_map(|id| {
+            needed.iter().filter_map(|id| {
                 Some((
                     (*id).to_owned(),
                     self.machines.models.of(Package::from_id(id)?),
@@ -729,9 +734,10 @@ pub(crate) fn install<R: Runtime>(backend: Backend, ids: Vec<String>) -> Plan<R>
             let known = ids
                 .iter()
                 .map(|id| {
-                    CPU_MODELS
+                    Package::MODELS
                         .into_iter()
-                        .chain(GPU_MODELS.map(Package::id))
+                        .filter(|package| !package.importable() || package.is_tinyasr())
+                        .map(Package::id)
                         .find(|known| known == id && model_backend(known) == backend)
                 })
                 .collect::<Option<Vec<_>>>();

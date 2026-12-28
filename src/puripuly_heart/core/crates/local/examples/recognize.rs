@@ -195,6 +195,7 @@ async fn main() -> Result<()> {
     let programs = Programs {
         speech: next("speech worker")?.into(),
         kanaria: next("kanaria worker")?.into(),
+        tinyasr: Programs::from_environment().tinyasr,
     };
     let plan = Plan {
         provider: next("provider")?,

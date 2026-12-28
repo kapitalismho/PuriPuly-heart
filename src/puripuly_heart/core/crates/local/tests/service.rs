@@ -88,7 +88,8 @@ async fn a_model_stays_until_its_channel_is_off(provider: &str, model: Model) {
     let worker = std::env::current_exe().expect("this program");
     let programs = Programs {
         speech: worker.clone(),
-        kanaria: worker,
+        kanaria: worker.clone(),
+        tinyasr: worker,
     };
     let local = start(Arc::new(Folder), programs, Clock::default());
     let service = || local.service(provider, "auto", Vec::new());
@@ -106,7 +107,8 @@ async fn a_command_does_not_wait_for_a_busy_gpu() {
     let worker = std::env::current_exe().expect("this program");
     let programs = Programs {
         speech: worker.clone(),
-        kanaria: worker,
+        kanaria: worker.clone(),
+        tinyasr: worker,
     };
     let local = start(Arc::new(Folder), programs, Clock::default());
     let opened = |service: &dyn Service, channel, command| {
@@ -195,7 +197,8 @@ async fn kanaria_hears_the_words_of_a_command_only_in_that_command() {
     let worker = std::env::current_exe().expect("this program");
     let programs = Programs {
         speech: worker.clone(),
-        kanaria: worker,
+        kanaria: worker.clone(),
+        tinyasr: worker,
     };
     let local = start(Arc::new(Folder), programs, Clock::default());
     let own = || vec!["ことば".into()];

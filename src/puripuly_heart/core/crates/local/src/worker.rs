@@ -22,6 +22,7 @@ use crate::seat::Sound;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SPEECH: &str = "PuriPulyHeartASRWorker.exe";
 const KANARIA: &str = "PuriPulyHeartKanariaASRWorker.exe";
+const TINYASR: &str = "PuriPulyHeartTinyASRWorker.exe";
 const ONNX_RUNTIME: &str = "onnxruntime.dll";
 const CUDA_FOLDER: &str = "PURIPULY_ASR_CUDA_DIR";
 const THREADS: u32 = 2;
@@ -41,21 +42,39 @@ const HIDDEN_KINDS: [&str; 4] = ["LLAMA_ARG_", "CUDA_", "GGML_CUDA_", "GGML_VK_"
 pub struct Programs {
     pub speech: PathBuf,
     pub kanaria: PathBuf,
+    pub tinyasr: PathBuf,
 }
 
 impl Programs {
     pub fn from_environment() -> Self {
         let directory = paths::executable_directory();
-        let built = directory
+        let checkout = directory
             .ancestors()
             .find(|path| path.join("src/puripuly_heart/asr_worker/src").is_dir())
-            .map(|checkout| checkout.join("build"));
+            .map(Path::to_path_buf);
+        let built = checkout.as_ref().map(|root| root.join("build"));
         let program = |installed: PathBuf, folder: &str, name: &str| {
             let staged = built.as_ref().map(|build| build.join(folder).join(name));
             match staged {
                 Some(staged) if !installed.is_file() => staged,
                 _ => installed,
             }
+        };
+        let tinyasr_installed = directory.join(TINYASR);
+        let tinyasr = if tinyasr_installed.is_file() {
+            tinyasr_installed
+        } else {
+            let staged = built
+                .as_ref()
+                .map(|build| build.join("tinyasr_worker").join(TINYASR));
+            let target = checkout.as_ref().map(|root| {
+                root.join("src/puripuly_heart/tinyasr_worker/target/release")
+                    .join(TINYASR)
+            });
+            staged
+                .filter(|path| path.is_file())
+                .or_else(|| target.filter(|path| path.is_file()))
+                .unwrap_or(tinyasr_installed)
         };
         Self {
             speech: program(directory.join(SPEECH), "asr_worker", SPEECH),
@@ -64,6 +83,7 @@ impl Programs {
                 "kanaria_asr_worker",
                 KANARIA,
             ),
+            tinyasr,
         }
     }
 }
@@ -197,6 +217,7 @@ enum FromKanaria {
     Event {
         event: String,
         hotwords: Option<Hotwords>,
+        error: Option<String>,
     },
     Answer {
         status: String,
@@ -249,12 +270,20 @@ fn from_speech(line: &str) -> Option<News> {
 
 fn from_kanaria(line: &str) -> Option<News> {
     Some(match serde_json::from_str(line).ok()? {
-        FromKanaria::Event { event, hotwords } if event == "ready" => News::Loaded(Loaded {
+        FromKanaria::Event {
+            event, hotwords, ..
+        } if event == "ready" => News::Loaded(Loaded {
             backend: Route::Cpu.as_str().into(),
             device: Route::Cpu.as_str().into(),
             rejected_words: hotwords.map_or(0, |hotwords| hotwords.rejected),
         }),
-        FromKanaria::Event { .. } => News::Refused(Trouble::new("worker_activation_failed")),
+        FromKanaria::Event { error, .. } => {
+            let code = match error.as_deref() {
+                Some("model_invalid") => "model_invalid",
+                _ => "worker_activation_failed",
+            };
+            News::Refused(Trouble::new(code))
+        }
         FromKanaria::Answer {
             status,
             text,
@@ -271,19 +300,25 @@ fn from_kanaria(line: &str) -> Option<News> {
 }
 
 async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSender<News>) {
-    let tiny_program = paths::executable_directory().join("PuriPulyHeartTinyASRWorker.exe");
     let (program, arguments, words) = match &plan.kanaria {
-        None if plan.tiny.is_some() => (
-            &tiny_program,
-            vec![
-                OsString::from(plan.tiny.unwrap()),
-                paths::user_data().join("models/tinyasr").into_os_string(),
-                paths::shared_data()
-                    .join("vad/silero_vad.onnx")
-                    .into_os_string(),
-            ],
-            None,
-        ),
+        None if plan.tiny.is_some() => {
+            let code = plan.tiny.unwrap();
+            let Some(files) = plan.packages.installed(Model::Tiny(code)).await else {
+                let _ = news.send(News::Exited(Trouble::new("model_missing")));
+                return;
+            };
+            (
+                &plan.programs.tinyasr,
+                vec![
+                    OsString::from(code),
+                    files.model.into_os_string(),
+                    paths::shared_data()
+                        .join("vad/silero_vad.onnx")
+                        .into_os_string(),
+                ],
+                None,
+            )
+        }
         None => (&plan.programs.speech, vec![OsString::from("--pipe")], None),
         Some(words) => {
             let Some(files) = plan.packages.installed(Model::Kanaria).await else {

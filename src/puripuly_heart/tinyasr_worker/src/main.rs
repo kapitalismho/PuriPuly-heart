@@ -7,81 +7,78 @@ use std::time::Instant;
 use std::{env, fs};
 use tinyasr::{Files, Models, Transcription};
 
-const REV: &str = "7a22af6ecb5b28aab96afb92be6b528b079a4d7d";
+const VAD_SHA256: &str = "ec27d5c98bcd1f7936d0ff3fd6003eb937f8c431b9ab4da5843b40b73e403d82";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+fn expected_hash(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "zh-Hans" | "zh-Hant" => "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
+        "en" | "es" | "it" | "pt" => {
+            "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20"
+        }
+        "ja" => "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
+        "ko" => "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+        "fr" | "de" => "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
+        "ru" | "uk" => "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+        "nl" | "sv" | "no" | "da" => {
+            "f3953e13b986071c11fc333ae6d9ca973fc0a67e9364fb5203e4ac7082e8d234"
+        }
+        "pl" | "cs" | "sk" => "66ecf9a7b787e9dc77e8b1eb56357e38f309101ea8c531825b34961f8da891fd",
+        "hu" | "fi" | "et" => "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353",
+        "id" | "ms" => "5f4dc3a9a59b4ffbac3dfcef3cbd487c1859cb3967f38c1400e7a85230ae7eac",
+        "lt" | "lv" => "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991",
+        "ar" => "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3",
+        "bg" => "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189",
+        "el" => "d3f8672c1908d2bcc34c92ee33b32ea89deea0c0e94559b923d5b4a7f3cc2361",
+        "hi" => "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed",
+        "ro" => "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91",
+        "th" => "0293cfe94a3a344c308365e348570427d6436f7bcc737da961d69eedc4c2b7d8",
+        "tr" => "8c24de3262e4615cb0734a32be7ebf9e48eaddf60d9a9bfd4f95d16bb0691a78",
+        "vi" => "57435cb0ccc03aabd571b15fe550dcb5474f7abc75d4e7f541aaa7d5cf6d25fe",
+        _ => return None,
+    })
+}
+
 fn verified(path: &Path, hash: &str) -> Result<Vec<u8>> {
-    let bytes = fs::read(path)?;
+    let bytes = fs::read(path).map_err(|_| "model_invalid")?;
     if format!("{:x}", Sha256::digest(&bytes)) != hash {
-        return Err("SHA256 mismatch".into());
+        return Err("model_invalid".into());
     }
     Ok(bytes)
 }
 
-fn load(lang: &str, cache: &Path, vad: &Path) -> Result<Models> {
-    let (name, hash) = match lang {
-        "zh-Hans" | "zh-Hant" => (
-            "zh",
-            "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
-        ),
-        "en" => (
-            "en-es-it-pt",
-            "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
-        ),
-        "ja" => (
-            "ja",
-            "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
-        ),
-        "ko" => (
-            "ko",
-            "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
-        ),
-        _ => return Err("unsupported language".into()),
-    };
-    let vad = verified(
-        vad,
-        "ec27d5c98bcd1f7936d0ff3fd6003eb937f8c431b9ab4da5843b40b73e403d82",
-    )?;
-    fs::create_dir_all(cache)?;
-    let file = format!("{name}.tzf.gz");
-    let path = cache.join(&file);
-    if !path.exists() {
-        use std::os::windows::process::CommandExt;
-        let part = path.with_extension(format!("{}.part", std::process::id()));
-        let curl = std::path::PathBuf::from(env::var_os("SystemRoot").ok_or("SystemRoot")?)
-            .join("System32/curl.exe");
-        let url = format!(
-            "https://huggingface.co/TelegramMessenger/TinyASR/resolve/{REV}/models/{file}?download=true"
-        );
-        let done = std::process::Command::new(curl)
-            .creation_flags(0x08000000)
-            .args(["-fsSL", "--proto", "=https", "--max-time", "180", "-o"])
-            .arg(&part)
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .status()?;
-        if !done.success() || verified(&part, hash).is_err() {
-            let _ = fs::remove_file(part);
-            return Err("download or verification failed".into());
-        }
-        if path.exists() {
-            let _ = fs::remove_file(part);
-        } else {
-            fs::rename(part, &path)?;
-        }
+fn resolve_lang<'a>(models: &'a Models, requested: &str) -> Option<&'a str> {
+    let supported = models.langs();
+    if let Some(found) = supported.iter().find(|&&code| code == requested) {
+        return Some(found);
     }
-    let bytes = verified(&path, hash)?;
+    if requested == "no" {
+        return supported
+            .iter()
+            .find(|&&code| code == "nb" || code == "nn")
+            .copied();
+    }
+    None
+}
+
+fn load(lang: &str, model_path: &Path, vad_path: &Path) -> Result<(Models, String)> {
+    let hash = expected_hash(lang).ok_or("unsupported language")?;
+    let vad = verified(vad_path, VAD_SHA256).map_err(|_| "vad_invalid")?;
+    let bytes = verified(model_path, hash)?;
     let mut asr = Vec::new();
-    GzDecoder::new(&bytes[..]).read_to_end(&mut asr)?;
+    GzDecoder::new(&bytes[..])
+        .read_to_end(&mut asr)
+        .map_err(|_| "model_invalid")?;
     let mut models = Models::load(Files {
         asr: &asr,
         vad: &vad,
-    })?;
-    if !models.langs().contains(&lang) {
-        return Err("model language mismatch".into());
-    }
+    })
+    .map_err(|_| "model_invalid")?;
+    let resolved = resolve_lang(&models, lang)
+        .ok_or("model_invalid")?
+        .to_owned();
     models.set_threads(2);
-    Ok(models)
+    Ok((models, resolved))
 }
 
 fn run() -> Result<()> {
@@ -91,15 +88,13 @@ fn run() -> Result<()> {
         .ok_or("language")?
         .into_string()
         .map_err(|_| "language")?;
+    let model_path = args.next().ok_or("model")?;
+    let vad_path = args.next().ok_or("vad")?;
     let start = Instant::now();
-    let models = load(
-        &lang,
-        Path::new(&args.next().ok_or("cache")?),
-        Path::new(&args.next().ok_or("vad")?),
-    )?;
+    let (models, resolved) = load(&lang, Path::new(&model_path), Path::new(&vad_path))?;
     println!(
         "{}",
-        json!({"event":"ready","protocol":1,"language":lang,"load_ms":start.elapsed().as_millis()})
+        json!({"event":"ready","protocol":1,"language":resolved,"load_ms":start.elapsed().as_millis()})
     );
     let mut input = std::io::stdin().lock();
     loop {
@@ -129,7 +124,10 @@ fn run() -> Result<()> {
             continue;
         }
         let mut text = String::new();
-        for word in Transcription::new(&models, &audio, &[&lang], tinyasr::DEFAULT_BEAM).flatten() {
+        for word in
+            Transcription::new(&models, &audio, &[resolved.as_str()], tinyasr::DEFAULT_BEAM)
+                .flatten()
+        {
             if !word.join && !text.is_empty() {
                 text.push(' ');
             }

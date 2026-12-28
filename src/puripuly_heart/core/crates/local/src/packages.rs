@@ -59,13 +59,5 @@ impl Packages for ModelsHandle {
 }
 
 fn package(model: Model) -> Option<Package> {
-    Some(match model {
-        Model::Tiny(_) => return None,
-        Model::FunAsrNano => Package::FunAsrNano,
-        Model::Kanaria => Package::Kanaria,
-        Model::CohereNano => Package::CohereNano,
-        Model::GigaAm => Package::GigaAm,
-        Model::QwenGpu => Package::QwenGpu,
-        Model::CohereGpu => Package::CohereGpu,
-    })
+    Package::from_id(model.id())
 }

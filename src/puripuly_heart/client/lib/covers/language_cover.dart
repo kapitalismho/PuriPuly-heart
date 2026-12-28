@@ -10,6 +10,7 @@ import '../app/model.dart';
 import '../app/nav.dart';
 import '../core/language_order.dart';
 import '../core/protocol.dart';
+import '../core/tinyasr.dart';
 import '../screens/deck.dart';
 import '../ui/enter.dart';
 import '../ui/fit_text.dart';
@@ -18,6 +19,7 @@ import '../ui/icons.dart';
 import '../ui/kit.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
+import 'models_cover.dart';
 
 const _common = [
   'ja',
@@ -67,11 +69,11 @@ class _LanguageSheetState extends State<_LanguageSheet> {
   static const _leaf = 684.0;
 
   late final Set<String> _used;
-  late final List<String> _entries = [if (_second) '', ..._arrange()];
-  late final double _head = _source ? 144 : 0;
-  late final double _pitch = (_leaf - _head) / _rows;
+  late final List<String> _allEntries = [if (_second) '', ..._arrange()];
   late final LeafController _leaves;
   late final OpenCover _cover = CoverScope.of(context);
+  final _search = TextEditingController();
+  String? _pendingDownloadCode;
 
   String get _field => widget.page.field;
   bool get _source => _field == 'languages.peer_source';
@@ -81,6 +83,30 @@ class _LanguageSheetState extends State<_LanguageSheet> {
   bool get _hinting =>
       _auto && _live && (widget.choosing.rule(_hints)?.applies ?? false);
 
+  bool get _isTinyAsrSource {
+    if (_field == 'languages.peer_source') {
+      return widget.choosing['recognition.peer'] == 'local_tinyasr';
+    }
+    if (_field == 'languages.source' || _field == 'languages.secondary_source') {
+      return widget.choosing['recognition.self'] == 'local_tinyasr';
+    }
+    return false;
+  }
+
+  double _headHeight(bool showDownloadBanner) {
+    var height = 0.0;
+    if (_source) {
+      height += 126;
+    }
+    if (_isTinyAsrSource) {
+      height += 74;
+      if (showDownloadBanner) {
+        height += 76;
+      }
+    }
+    return height;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -88,18 +114,24 @@ class _LanguageSheetState extends State<_LanguageSheet> {
     final hints = _hinting
         ? context.app.core.settings.list(_hints)
         : const <String>[];
-    final start = _entries.indexWhere(
+    final start = _allEntries.indexWhere(
       (code) => hints.isEmpty ? code == chosen : hints.contains(code),
     );
+    final baseHead = _headHeight(false);
+    final pitch = (_leaf - baseHead) / _rows;
     _leaves = LeafController(
-      step: _pitch * _rows,
+      step: pitch * _rows,
       leaf: math.max(0, start) ~/ (_columns * _rows),
     );
     _cover.onTurn = _leaves.turn;
+    if (_isTinyAsrSource) {
+      unawaited(context.app.core.run(const ModelsRefreshCommand()));
+    }
   }
 
   @override
   void dispose() {
+    _search.dispose();
     _cover.onTurn = null;
     _leaves.dispose();
     super.dispose();
@@ -119,7 +151,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       for (final option in choices)
         if (option.value case final String code
             when code.isNotEmpty && code != 'auto')
-          code,
+          if (!_isTinyAsrSource || tinyAsrModelForLanguage(code) != null) code,
     ];
     _used = {
       app.text.locale,
@@ -138,10 +170,24 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       ...?app.core.choices.value?.recentLanguages,
     };
     final rest = inReadingOrder(app.text, all);
+    final preferred = _isTinyAsrSource
+        ? [...tinyAsrPriorityLanguages, ..._used, ..._common, ...rest]
+        : [..._used, ..._common, ...rest];
     return {
-      for (final code in [..._used, ..._common, ...rest])
+      for (final code in preferred)
         if (all.contains(code)) code,
     }.toList();
+  }
+
+  List<String> _filteredEntries(AppModel app) {
+    final query = _search.text;
+    if (!_isTinyAsrSource || query.trim().isEmpty) {
+      return _allEntries;
+    }
+    return [
+      for (final code in _allEntries)
+        if (matchesLanguageQuery(code, app.text, query)) code,
+    ];
   }
 
   Future<void> _pick(String code) async {
@@ -150,6 +196,18 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       final hints = [...app.core.settings.list(_hints)];
       hints.contains(code) ? hints.remove(code) : hints.add(code);
       await widget.choosing.write({_hints: hints});
+      return;
+    }
+    if (_isTinyAsrSource && code.isNotEmpty) {
+      final entry = tinyAsrEntryForLanguage(app.core.models.value, code);
+      final installed = entry?.status == 'installed';
+      unawaited(widget.choosing.write({_field: code}));
+      if (!installed) {
+        setState(() => _pendingDownloadCode = code);
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 190));
+      app.nav.close(page: widget.page);
       return;
     }
     unawaited(widget.choosing.write({_field: code}));
@@ -168,9 +226,30 @@ class _LanguageSheetState extends State<_LanguageSheet> {
     );
   }
 
+  String _tinyAsrNote(AppModel app, ModelEntry? entry) {
+    if (entry == null) {
+      return '';
+    }
+    final text = app.text;
+    final size = fileSize(entry.sizeBytes);
+    final percent = entry.progressPercent;
+    if (percent != null ||
+        const {'downloading', 'importing', 'deleting'}.contains(entry.status)) {
+      return text('model_assets.status.${entry.status}', {
+        'percent': percent ?? 0,
+      });
+    }
+    final status = switch (entry.status) {
+      'installed' => text('model_assets.status.installed'),
+      'invalid' => text('model_assets.status.invalid'),
+      _ => text('model_assets.status.missing'),
+    };
+    return '$status · $size';
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.choosing,
+    listenable: Listenable.merge([widget.choosing, context.app.core.models]),
     builder: (context, _) => _build(context),
   );
 
@@ -191,6 +270,21 @@ class _LanguageSheetState extends State<_LanguageSheet> {
     final chosen = choosing[_field] as String? ?? '';
     final hints = _hinting ? app.core.settings.list(_hints) : const <String>[];
     final auto = options['auto'];
+    final entries = _filteredEntries(app);
+    final tinyMode = _isTinyAsrSource;
+    final bannerCode = tinyMode
+        ? (_pendingDownloadCode ?? (chosen.isNotEmpty && chosen != 'auto' ? chosen : null))
+        : null;
+    final bannerEntry = bannerCode == null
+        ? null
+        : tinyAsrEntryForLanguage(app.core.models.value, bannerCode);
+    final showBanner =
+        tinyMode &&
+        bannerCode != null &&
+        bannerEntry != null &&
+        bannerEntry.status != 'installed';
+    final head = _headHeight(showBanner);
+    final pitch = (_leaf - head) / _rows;
 
     List<Widget> side(int at) {
       final words = pairs.cells[at];
@@ -211,8 +305,10 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       ];
     }
 
-    final lines = (_entries.length / _columns).ceil();
-    final leaves = (lines / _rows).ceil();
+    final lines = math.max(1, (entries.length / _columns).ceil());
+    final leaves = math.max(1, (lines / _rows).ceil());
+    final searchTop = _source ? 126.0 : 0.0;
+    final bannerTop = searchTop + 72.0;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -267,10 +363,61 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                               : app.tell(auto!.reason!),
                   ),
                 ),
+              if (tinyMode)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: searchTop,
+                  child: Well(
+                    height: 58,
+                    padding: const EdgeInsets.fromLTRB(22, 4, 14, 0),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Entry(
+                            controller: _search,
+                            size: 24,
+                            hintSize: 22,
+                            hint: text('language.search_placeholder'),
+                            onChanged: (_) => setState(() {
+                              if (_leaves.hasClients) {
+                                _leaves.jumpTo(0);
+                              }
+                            }),
+                          ),
+                        ),
+                        if (_search.text.isNotEmpty)
+                          WordButton(
+                            label: text('model_assets.action.cancel'),
+                            onTap: () {
+                              _search.clear();
+                              setState(() {
+                                if (_leaves.hasClients) {
+                                  _leaves.jumpTo(0);
+                                }
+                              });
+                            },
+                            builder: (context, hover, down) =>
+                                const DrawnIcon(Drawn.cross, size: 24),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (showBanner)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: bannerTop,
+                  child: _TinyAsrDownloadBar(
+                    languageCode: bannerCode,
+                    entry: bannerEntry,
+                  ),
+                ),
               Positioned.fill(
                 left: -_margin,
                 right: -_margin,
-                top: _head - _margin,
+                top: head - _margin,
                 child: ClipRect(
                   child: GestureDetector(
                     supportedDevices: const {
@@ -290,47 +437,70 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                         child: LayoutBuilder(
                           builder: (context, box) => GridView.builder(
                             controller: _leaves,
-                            physics: const NeverScrollableScrollPhysics(),
+                            physics: tinyMode
+                                ? const ClampingScrollPhysics()
+                                : const NeverScrollableScrollPhysics(),
                             clipBehavior: Clip.none,
                             padding: EdgeInsets.fromLTRB(
                               _margin,
                               _margin,
                               _margin,
-                              box.maxHeight -
-                                  _margin +
-                                  _gap +
-                                  ((leaves - 1) * _rows - lines) * _pitch,
+                              tinyMode
+                                  ? 32
+                                  : math.max(
+                                      0,
+                                      box.maxHeight -
+                                          _margin +
+                                          _gap +
+                                          ((leaves - 1) * _rows - lines) *
+                                              pitch,
+                                    ),
                             ),
                             gridDelegate:
                                 SliverGridDelegateWithFixedCrossAxisCount(
                                   crossAxisCount: _columns,
-                                  mainAxisExtent: _pitch - _gap,
+                                  mainAxisExtent: pitch - _gap,
                                   mainAxisSpacing: _gap,
                                   crossAxisSpacing: 20,
                                 ),
-                            itemCount: _entries.length,
+                            itemCount: entries.length,
                             itemBuilder: (context, at) {
-                              final code = _entries[at];
+                              final code = entries[at];
                               final option = options[code];
                               final on = _hinting
                                   ? hints.contains(code)
                                   : !_auto && code == chosen;
                               final open = option?.selectable ?? true;
+                              final entry = tinyMode && code.isNotEmpty
+                                  ? tinyAsrEntryForLanguage(
+                                      app.core.models.value,
+                                      code,
+                                    )
+                                  : null;
+                              final installed = entry?.status == 'installed';
+                              final note = tinyMode
+                                  ? _tinyAsrNote(app, entry)
+                                  : '';
                               return KeyCap(
                                 code.isEmpty
                                     ? text(
                                         'dashboard.language.secondary_target.none',
                                       )
                                     : text.language(code),
+                                note: note,
                                 depth: 16,
-                                height: _pitch - _gap,
-                                textSize: 48,
+                                height: pitch - _gap,
+                                textSize: tinyMode ? 36 : 48,
                                 lines: 1,
                                 strong: true,
                                 on: on,
-                                tone: _used.contains(code)
-                                    ? KeyTone.tonal
-                                    : KeyTone.normal,
+                                tone: tinyMode
+                                    ? (installed
+                                          ? KeyTone.tonal
+                                          : KeyTone.normal)
+                                    : (_used.contains(code)
+                                          ? KeyTone.tonal
+                                          : KeyTone.normal),
                                 enabled: open,
                                 onBlocked: () => option?.reason == null
                                     ? null
@@ -349,6 +519,93 @@ class _LanguageSheetState extends State<_LanguageSheet> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _TinyAsrDownloadBar extends StatelessWidget {
+  const _TinyAsrDownloadBar({
+    required this.languageCode,
+    required this.entry,
+  });
+
+  final String languageCode;
+  final ModelEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.app;
+    final text = app.text;
+    final tones = Tones.of(context);
+    final size = fileSize(entry.sizeBytes);
+    final percent = entry.progressPercent;
+    final working =
+        percent != null ||
+        const {'downloading', 'importing', 'deleting'}.contains(entry.status);
+    final damaged = entry.status == 'invalid';
+    final prompt = working
+        ? '${modelName(entry)} · ${text('model_assets.status.${entry.status}', {'percent': percent ?? 0})}'
+        : text('language.tinyasr.download_prompt', {
+            'model': modelName(entry),
+            'size': size,
+            'language': text.language(languageCode),
+          });
+    return SizedBox(
+      height: 58,
+      child: Row(
+        children: [
+          Expanded(
+            child: FitText(
+              prompt,
+              size: 21,
+              lines: 2,
+              height: 1.2,
+              color: tones.primary,
+            ),
+          ),
+          const SizedBox(width: 16),
+          if (working && entry.canCancel)
+            SizedBox(
+              width: 150,
+              child: KeyCap(
+                text('model_assets.action.cancel'),
+                size: KeySize.sub,
+                height: 46,
+                textSize: 20,
+                onTap: () => app.run(ModelsCancelCommand(model: entry.id)),
+              ),
+            )
+          else if (!working) ...[
+            SizedBox(
+              width: 210,
+              child: KeyCap(
+                damaged
+                    ? '${text('model_assets.action.repair')} $size'
+                    : '${text('model_assets.action.download')} $size',
+                size: KeySize.sub,
+                tone: damaged ? KeyTone.warn : KeyTone.hot,
+                height: 46,
+                textSize: 20,
+                enabled: entry.canDownload,
+                onTap: entry.canDownload
+                    ? () => app.run(ModelsDownloadCommand(model: entry.id))
+                    : null,
+              ),
+            ),
+            const SizedBox(width: 10),
+            SizedBox(
+              width: 170,
+              child: KeyCap(
+                text('settings.model_assets'),
+                size: KeySize.sub,
+                height: 46,
+                textSize: 20,
+                onTap: () => app.nav.open(ModelsCover(model: entry.id)),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

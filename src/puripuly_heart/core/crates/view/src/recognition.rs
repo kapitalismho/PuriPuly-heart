@@ -47,7 +47,7 @@ pub fn supports(provider: &str, language: &str) -> bool {
         "deepgram" => DEEPGRAM.contains(&language) || DEEPGRAM.contains(&base),
         "gemini_transcribe" => GEMINI.contains(&base),
         "qwen_audio" => QWEN_AUDIO.contains(&base),
-        "local_tinyasr" => matches!(base, "zh" | "en" | "ko" | "ja"),
+        "local_tinyasr" => models::tinyasr_model_for_language(language).is_some(),
         "local_qwen_gpu" => QWEN_LOCAL.contains(&base),
         "local_cpu_auto" => automatic_model(base).is_some(),
         _ => LOCAL
@@ -81,6 +81,15 @@ pub fn required_models(provider: &str) -> &'static [&'static str] {
         "local_cohere_gpu" => &[models::COHERE_GPU],
         _ => &[],
     }
+}
+
+pub fn required_models_for(provider: &str, language: &str) -> Vec<&'static str> {
+    if provider == "local_tinyasr" {
+        return models::tinyasr_model_for_language(language)
+            .into_iter()
+            .collect();
+    }
+    required_models(provider).to_vec()
 }
 
 pub fn detects_language(provider: &str, rolling: &[SttProvider]) -> bool {

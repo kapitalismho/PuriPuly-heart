@@ -71,6 +71,7 @@ impl Player {
         let programs = Programs {
             speech: arguments.worker.unwrap_or(installed.speech),
             kanaria: arguments.kanaria_worker.unwrap_or(installed.kanaria),
+            tinyasr: installed.tinyasr,
         };
         let folder = Arc::new(Folder::new(arguments.models, arguments.model_file));
         let local = puripuly_local::start(folder, programs, clock);
