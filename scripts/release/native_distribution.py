@@ -25,6 +25,7 @@ _PRODUCT_EXECUTABLES = (
     "voice_input_executable",
     "asr_worker_executable",
     "kanaria_worker_executable",
+    "tinyasr_worker_executable",
 )
 _LAYOUT_KEYS = frozenset(
     {

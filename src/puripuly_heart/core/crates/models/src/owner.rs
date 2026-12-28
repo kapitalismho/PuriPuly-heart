@@ -124,9 +124,6 @@ impl ModelsHandle {
     }
 
     pub async fn obtain(&self, package: Package) -> Result<Installed, Failure> {
-        if std::env::var_os("PURIPULY_TINY_ONLY").is_some() && !package.is_tinyasr() {
-            return Err(Problem::NoSource.failure("download", package, None));
-        }
         self.ask("download", package, Event::Obtain(package))
             .await?;
         let place = &self.places[&package];
@@ -137,9 +134,6 @@ impl ModelsHandle {
     }
 
     pub async fn download(&self, package: Package, source: Option<Source>) -> Result<(), Failure> {
-        if std::env::var_os("PURIPULY_TINY_ONLY").is_some() && !package.is_tinyasr() {
-            return Err(Problem::NoSource.failure("download", package, None));
-        }
         if let (Some(source), Item::Model(model)) = (source, self.places[&package].item())
             && !model.offers(source)
         {

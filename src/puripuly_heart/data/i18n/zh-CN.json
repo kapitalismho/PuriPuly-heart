@@ -986,7 +986,6 @@
   "model_assets.search_placeholder": "搜索语言名称或代码…",
   "model_assets.disk_usage": "已占用 {size}",
   "model_assets.action.repair": "修复",
-  "model_assets.tinyasr.shared_note": "多语言共用权重",
   "language.search_placeholder": "搜索语言…",
   "language.tinyasr.download_prompt": "下载 {model}（{size}）以离线识别{language}",
   "model_assets.description.tinyasr_zh": "TinyASR 中文（简体/繁体）CPU 离线语音识别模型。",

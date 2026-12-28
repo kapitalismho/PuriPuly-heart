@@ -83,11 +83,12 @@ fn load(lang: &str, model_path: &Path, vad_path: &Path) -> Result<(Models, Strin
 
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let lang = args
-        .next()
-        .ok_or("language")?
-        .into_string()
-        .map_err(|_| "language")?;
+    let first = args.next().ok_or("language")?;
+    if first == "--version" {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let lang = first.into_string().map_err(|_| "language")?;
     let model_path = args.next().ok_or("model")?;
     let vad_path = args.next().ok_or("vad")?;
     let start = Instant::now();

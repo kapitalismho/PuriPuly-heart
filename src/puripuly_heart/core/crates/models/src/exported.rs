@@ -46,13 +46,7 @@ fn models_come_from_the_same_places() {
     let expected = exported("catalog.json");
     let catalog = Catalog::default();
     let order = [Source::HuggingFace, Source::ModelScope, Source::HfMirror];
-    let ours: Vec<_> = catalog
-        .items
-        .iter()
-        .filter_map(|(package, item)| match item {
-            Item::Model(model) if !package.is_tinyasr() => Some(model),
-            _ => None,
-        })
+    let ours: Vec<_> = models(&catalog)
         .map(|model| {
             let locales = expected["models"][0]["sources"].as_array().unwrap();
             let sources: Vec<_> = locales

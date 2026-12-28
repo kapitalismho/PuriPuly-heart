@@ -422,15 +422,23 @@ impl<R: Runtime> Core<R> {
         if talk.phase == Phase::Failed && own_local {
             return Some(RecognitionNotice::StartFailed);
         }
-        let (shown, language) = if on_cpu(own) {
-            (own, self.settings.intent.languages.source_language.as_str())
-        } else {
-            (peer, self.settings.intent.languages.effective_peer_source())
+        let mut needed: Vec<&'static str> = Vec::new();
+        let mut include = |name: &str, language: &str| {
+            for id in required_models_for(name, language) {
+                if !needed.contains(&id) {
+                    needed.push(id);
+                }
+            }
         };
-        if !(own_local || peer_local) || !on_cpu(shown) {
+        if own_local && on_cpu(own) {
+            include(own, &self.settings.intent.languages.source_language);
+        }
+        if peer_local && on_cpu(peer) {
+            include(peer, self.settings.intent.languages.effective_peer_source());
+        }
+        if needed.is_empty() {
             return None;
         }
-        let needed = required_models_for(shown, language);
         let states = || {
             needed.iter().filter_map(|id| {
                 Some((
@@ -697,6 +705,10 @@ impl<R: Runtime> Shared<R> {
     }
 }
 
+fn installable(package: Package, backend: Backend) -> bool {
+    (!package.importable() || package.is_tinyasr()) && model_backend(package.id()) == backend
+}
+
 pub(crate) fn source(source: ModelSource) -> Option<Source> {
     match source {
         ModelSource::Auto => None,
@@ -736,9 +748,9 @@ pub(crate) fn install<R: Runtime>(backend: Backend, ids: Vec<String>) -> Plan<R>
                 .map(|id| {
                     Package::MODELS
                         .into_iter()
-                        .filter(|package| !package.importable() || package.is_tinyasr())
+                        .filter(|package| installable(*package, backend))
                         .map(Package::id)
-                        .find(|known| known == id && model_backend(known) == backend)
+                        .find(|known| known == id)
                 })
                 .collect::<Option<Vec<_>>>();
             let Some(known) = known else {
@@ -789,8 +801,7 @@ pub(crate) fn cancel_install<R: Runtime>(backend: Backend) -> Plan<R> {
                 .into_iter()
                 .filter(|package| {
                     matches!(models.of(*package).status, Kept::Downloading { .. })
-                        && !package.importable()
-                        && model_backend(package.id()) == backend
+                        && installable(*package, backend)
                 })
                 .collect()
         });

@@ -70,7 +70,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
 
   late final Set<String> _used;
   late final List<String> _allEntries = [if (_second) '', ..._arrange()];
-  late final LeafController _leaves;
+  late LeafController _leaves;
   late final OpenCover _cover = CoverScope.of(context);
   final _search = TextEditingController();
   String? _pendingDownloadCode;
@@ -96,7 +96,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
   double _headHeight(bool showDownloadBanner) {
     var height = 0.0;
     if (_source) {
-      height += 126;
+      height += _isTinyAsrSource ? 126 : 144;
     }
     if (_isTinyAsrSource) {
       height += 74;
@@ -202,8 +202,8 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       final entry = tinyAsrEntryForLanguage(app.core.models.value, code);
       final installed = entry?.status == 'installed';
       unawaited(widget.choosing.write({_field: code}));
+      setState(() => _pendingDownloadCode = installed ? null : code);
       if (!installed) {
-        setState(() => _pendingDownloadCode = code);
         return;
       }
       await Future<void>.delayed(const Duration(milliseconds: 190));
@@ -285,6 +285,16 @@ class _LanguageSheetState extends State<_LanguageSheet> {
         bannerEntry.status != 'installed';
     final head = _headHeight(showBanner);
     final pitch = (_leaf - head) / _rows;
+    final step = pitch * _rows;
+    if ((_leaves.step - step).abs() > 0.01) {
+      final leaf = _leaves.hasClients
+          ? math.max(0, (_leaves.position.pixels / _leaves.step).round())
+          : 0;
+      final previous = _leaves;
+      _leaves = LeafController(step: step, leaf: leaf);
+      _cover.onTurn = _leaves.turn;
+      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+    }
 
     List<Widget> side(int at) {
       final words = pairs.cells[at];

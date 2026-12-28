@@ -59,13 +59,10 @@ fn a_running_core_shows_the_same() {
             "settings",
             written(settings_section(project_settings(&settings), revision)),
         );
-        let mut choices = written(build_choices(&settings, &world, Some(&found)));
-        for field in ["recognition.self", "recognition.peer"] {
-            if let Some(options) = choices["fields"][field]["options"].as_array_mut() {
-                options.retain(|option| option["value"] != "local_tinyasr");
-            }
-        }
-        compare("choices", choices);
+        compare(
+            "choices",
+            written(build_choices(&settings, &world, Some(&found))),
+        );
         compare(
             "presets",
             written(presets_section(&settings, Some(&world), |_| false)),

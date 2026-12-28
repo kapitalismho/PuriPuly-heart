@@ -13,6 +13,8 @@ PACKAGED_LICENSE_PATHS = (
     "app/puripuly_heart/data/licenses/TRANSCRIBE-CPP-GGML-LICENSE.txt",
     "app/puripuly_heart/data/licenses/TRANSCRIBE-CPP-MINIZ-LICENSE.txt",
     "app/puripuly_heart/data/licenses/TRANSCRIBE-CPP-SILERO-VAD-LICENSE.txt",
+    "app/puripuly_heart/data/licenses/TINYASR-GPL-3.0.txt",
+    "app/puripuly_heart/data/licenses/TINYASR-NOTICE.txt",
     "LICENSE.txt",
     "LICENSE.onnxruntime.txt",
     "ThirdPartyNotices.onnxruntime.txt",

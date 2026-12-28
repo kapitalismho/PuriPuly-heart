@@ -408,18 +408,7 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                 };
                 match query {
                     Query::CurrentSettings => base.current_settings(&current),
-                    Query::SettingsChoices => {
-                        let mut choices = settings_choices(base, &current, offered);
-                        if let Some(stt) = choices["providers"]["stt"].as_array_mut() {
-                            stt.retain(|provider| provider != "local_tinyasr");
-                        }
-                        for key in ["stt.provider", "peer_stt.provider"] {
-                            if let Some(list) = choices["choices"][key].as_array_mut() {
-                                list.retain(|provider| provider != "local_tinyasr");
-                            }
-                        }
-                        choices
-                    }
+                    Query::SettingsChoices => settings_choices(base, &current, offered),
                     Query::CaptureChannels => {
                         for channel in ["self", "peer"] {
                             narrowed_capture(&mut expected["channels"][channel]);
@@ -637,7 +626,6 @@ fn models() -> Vec<ModelState> {
     LOCAL_MODELS
         .iter()
         .copied()
-        .filter(|asset| !asset.id.starts_with("tinyasr-"))
         .chain([dictionary])
         .map(|asset| ModelState {
             asset,

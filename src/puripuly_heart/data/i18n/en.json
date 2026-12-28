@@ -986,7 +986,6 @@
   "model_assets.search_placeholder": "Search languages or codes…",
   "model_assets.disk_usage": "{size} used",
   "model_assets.action.repair": "Repair",
-  "model_assets.tinyasr.shared_note": "Shared weight pack",
   "language.search_placeholder": "Search languages…",
   "language.tinyasr.download_prompt": "Download {model} ({size}) to use {language} offline",
   "model_assets.description.tinyasr_zh": "TinyASR CPU model for Chinese (Simplified & Traditional).",

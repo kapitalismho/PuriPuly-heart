@@ -120,6 +120,7 @@ def check(job: str, packages: list[str]) -> None:
                 ("voice_input", "vit"),
                 ("overlay/probes/passive_input", "pit"),
                 ("kanaria_asr_worker", "kat"),
+                ("tinyasr_worker", "tit"),
             ):
                 root = Path(os.environ.get("RUNNER_TEMP", "build"))
                 run(

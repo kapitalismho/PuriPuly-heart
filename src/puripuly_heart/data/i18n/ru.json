@@ -986,7 +986,6 @@
   "model_assets.search_placeholder": "Поиск языка или кода…",
   "model_assets.disk_usage": "Занято {size}",
   "model_assets.action.repair": "Восстановить",
-  "model_assets.tinyasr.shared_note": "Общий пакет весов",
   "language.search_placeholder": "Поиск языка…",
   "language.tinyasr.download_prompt": "Загрузите {model} ({size}) для офлайн-распознавания ({language})",
   "model_assets.description.tinyasr_zh": "CPU-модель TinyASR для китайского (упрощённого и традиционного).",

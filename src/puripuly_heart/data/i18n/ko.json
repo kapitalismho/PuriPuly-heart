@@ -986,7 +986,6 @@
   "model_assets.search_placeholder": "언어 이름 또는 코드 검색…",
   "model_assets.disk_usage": "{size} 사용 중",
   "model_assets.action.repair": "복구",
-  "model_assets.tinyasr.shared_note": "다국어 공용 가중치",
   "language.search_placeholder": "언어 검색…",
   "language.tinyasr.download_prompt": "{language} 오프라인 인식을 위해 {model}({size}) 다운로드",
   "model_assets.description.tinyasr_zh": "중국어(간체/번체)용 TinyASR CPU 모델.",

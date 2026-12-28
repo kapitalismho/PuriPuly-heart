@@ -197,6 +197,7 @@ jobs:
           $targets = @{
             'overlay' = 'ovt'
             'kanaria_asr_worker' = 'kat'
+            'tinyasr_worker' = 'tit'
             'voice_input' = 'vit'
             'overlay/probes/passive_input' = 'pit'
           }

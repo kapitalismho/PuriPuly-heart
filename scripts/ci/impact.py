@@ -121,7 +121,14 @@ def plan(paths: list[str] | None) -> tuple[set[str], dict[str, list[str]]]:
             if path.endswith(("/lib/core/protocol.dart", "/lib/captions/renderer.dart")):
                 jobs.add("tooling")
                 crates.add("messages")
-        elif path.startswith((APP + "overlay/", APP + "voice_input/", APP + "kanaria_asr_worker/")):
+        elif path.startswith(
+            (
+                APP + "overlay/",
+                APP + "voice_input/",
+                APP + "kanaria_asr_worker/",
+                APP + "tinyasr_worker/",
+            )
+        ):
             jobs.add("native-overlay")
         elif path.startswith(APP + "asr_worker/"):
             jobs.update(("asr-worker", "tooling"))

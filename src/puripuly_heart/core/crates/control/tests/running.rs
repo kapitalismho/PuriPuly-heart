@@ -3417,6 +3417,97 @@ async fn a_download_is_cancelled_by_the_name_of_its_model() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_tinyasr_pack_in_a_batch_download_is_cancelled() {
+    let core = Core::start(Settings::default(), None).await;
+    core.runner.0.model_open.send_replace(false);
+    let mut machine = models::Machine::new([Package::TinyAsrZh]);
+    machine.on_event(models::Event::Checked(
+        Package::TinyAsrZh,
+        models::Found::Missing,
+    ));
+    machine.on_event(models::Event::Work(
+        Package::TinyAsrZh,
+        models::Job::Fetch { source: None },
+    ));
+    machine.on_event(models::Event::Progress(
+        Package::TinyAsrZh,
+        models::Step::Percent(40),
+    ));
+    assert_eq!(
+        machine.snapshot().of(Package::TinyAsrZh).status,
+        models::Status::Downloading { percent: 40 }
+    );
+    *core.runner.0.models.lock().unwrap() = Arc::new(machine.snapshot());
+    core.control.notice(Notice::Models);
+    let install = core.submit(
+        "models.install",
+        json!({ "backend": "cpu", "model_ids": [Package::TinyAsrZh.id()] }),
+        "get",
+    );
+    let cancel = async {
+        core.runner
+            .until_called(&format!("model {} Download(None)", Package::TinyAsrZh.id()))
+            .await;
+        core.submit("models.cancel", json!({ "backend": "cpu" }), "stop")
+            .await
+    };
+    let (install, cancel) = tokio::join!(install, cancel);
+    assert_eq!(install["status"], "cancelled", "{install}");
+    assert_eq!(cancel["status"], "cancelled", "{cancel}");
+    assert!(
+        core.runner
+            .calls()
+            .iter()
+            .any(|call| call == &format!("cancel {}", Package::TinyAsrZh.id())),
+        "{:?}",
+        core.runner.calls()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_tinyasr_pack_is_announced_for_peer_when_self_is_installed() {
+    let mut settings = Settings::default();
+    settings.intent.stt.provider = puripuly_settings::SttProvider::LocalTinyAsr;
+    settings.intent.peer_stt.provider = puripuly_settings::SttProvider::LocalTinyAsr;
+    settings.intent.languages.source_language = "zh-CN".into();
+    settings.intent.languages.peer_source_language = "en".into();
+    settings.intent.languages.peer_source_mode = puripuly_settings::PeerSourceMode::Manual;
+    let core = Core::start(settings, None).await;
+    let mut window = core.window().await;
+    window
+        .run(
+            "capture.set",
+            json!({ "channel": "peer", "enabled": true, "accept_terms": true }),
+        )
+        .await;
+    let mut machine = models::Machine::new([Package::TinyAsrZh, Package::TinyAsrEnEsItPt]);
+    machine.on_event(models::Event::Checked(
+        Package::TinyAsrZh,
+        models::Found::Whole,
+    ));
+    machine.on_event(models::Event::Checked(
+        Package::TinyAsrEnEsItPt,
+        models::Found::Missing,
+    ));
+    *core.runner.0.models.lock().unwrap() = Arc::new(machine.snapshot());
+    core.control.notice(Notice::Models);
+    let notice = loop {
+        if let Some(notice) = window.sections["notices"]
+            .as_array()
+            .and_then(|notices| notices.iter().find(|notice| notice["id"] == "local_stt"))
+        {
+            break notice.clone();
+        }
+        window.read().await;
+    };
+    assert_eq!(
+        notice["message"]["id"],
+        "dashboard.local_stt_notice_missing_model"
+    );
+    assert_eq!(notice["message"]["values"]["model"], "tinyasr-en-es-it-pt");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_microphone_no_way_can_open_is_named_with_what_to_do() {
     let core = Core::start(Settings::default(), None).await;
     let mut window = core.window().await;

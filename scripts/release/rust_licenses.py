@@ -10,7 +10,7 @@ from typing import Any, NamedTuple
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = REPO_ROOT / "src/puripuly_heart/data/licenses/RUST-CRATES.txt"
 MISSING_TEXTS = REPO_ROOT / "third_party/rust"
-WORKSPACES = ("core", "overlay", "voice_input", "asr_worker", "kanaria_asr_worker")
+WORKSPACES = ("core", "overlay", "voice_input", "asr_worker", "kanaria_asr_worker", "tinyasr_worker")
 TARGET = "x86_64-pc-windows-msvc"
 RULE = "=" * 80
 _LICENSE_FILE = re.compile(r"(licen[cs]e|notice|copying|copyright|unlicense|authors)", re.I)

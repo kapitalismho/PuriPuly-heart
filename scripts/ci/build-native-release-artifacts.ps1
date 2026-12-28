@@ -231,7 +231,7 @@ function Assert-NativeInstalledRuntime {
     Assert-NativeWindowStartup -RuntimeRoot $RuntimeRoot -StateRoot $StateRoot -Label $Label
     [void](Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.voice_input_executable) `
         -ArgumentList @("--help") -StateRoot $StateRoot)
-    foreach ($key in @("overlay_executable", "asr_worker_executable", "kanaria_worker_executable")) {
+    foreach ($key in @("overlay_executable", "asr_worker_executable", "kanaria_worker_executable", "tinyasr_worker_executable")) {
         $worker = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.$key) `
             -ArgumentList @("--version") -StateRoot $StateRoot
         if ($worker.Output -ne $appVersion) { throw "$Label version mismatch: $($layout.$key) $($worker.Output)" }
@@ -579,6 +579,9 @@ function Build-Installation {
         -TargetDir (Join-Path $BuildRoot "kanaria-asr") `
         -OutputDir (Split-Path -Parent (Join-Path $OutputDir $layout.kanaria_worker_executable)) `
         -OrtArchive (Join-Path $PinnedInputRoot "onnxruntime-win-x64-$($upstream.versions.kanaria_onnxruntime).zip")
+    & (Join-Path $PSScriptRoot "build-tinyasr-worker-release.ps1") `
+        -TargetDir (Join-Path $BuildRoot "tinyasr-worker") `
+        -OutputDir $OutputDir
 
     Invoke-ReleaseTool managed_gemma_distribution @("prepare", "--cache-dir", $PinnedInputRoot, "--output-root", $llamaRoot)
     Copy-Tree -Source $llamaRoot -Destination (Join-Path $OutputDir $layout.llama_runtime_root)
