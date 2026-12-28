@@ -346,6 +346,7 @@ impl Owner {
         let wanted = Wanted {
             channel: request.channel,
             kind: match request.kind {
+                Kind::Final if request.early => translation::Kind::Preview,
                 Kind::Final => translation::Kind::Final,
                 Kind::Preview => translation::Kind::Preview,
                 Kind::Repair => translation::Kind::Repair,

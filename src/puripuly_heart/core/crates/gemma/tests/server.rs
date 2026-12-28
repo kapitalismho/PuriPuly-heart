@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use puripuly_base::{Clock, Failure};
 use puripuly_gemma::{
-    Files, Found, Gemma, GemmaHandle, Model, Prefix, Programs, Reason, Reply, Route, Selection,
-    Setup, Stage, Trouble, Waiting,
+    Completion, Files, Found, Gemma, GemmaHandle, Model, Prefix, Programs, Reason, Reply, Route,
+    Selection, Setup, Stage, Trouble, Waiting,
 };
 use puripuly_models::Package;
 use puripuly_network::HttpClients;
@@ -138,7 +138,9 @@ fn gpu() -> Selection {
 }
 
 async fn ask(gemma: &Gemma, text: &str) -> Result<Arc<Reply>, Failure> {
-    gemma.translate(prefix("a"), text.to_owned(), false).await
+    gemma
+        .translate(prefix("a"), text.to_owned(), Completion::Final)
+        .await
 }
 
 async fn abandon(gemma: &Gemma, text: &str, after: Duration) {
@@ -279,6 +281,53 @@ async fn a_cancelled_request_frees_its_slot_first() {
     room.check();
 }
 
+async fn a_revised_draft_does_not_interrupt_the_other_channel() {
+    let room = Room::new("cpu", "vulkan");
+    room.handle.prepare(gpu(), prefix("a"), true).await.unwrap();
+    let gemma = room.handle.with(gpu());
+    let mut count = 0;
+    for (old, kept) in [
+        (Completion::Early, Completion::Preview),
+        (Completion::Preview, Completion::Early),
+    ] {
+        let both = async {
+            let old = gemma.translate(prefix("a"), "old work:4000".into(), old);
+            let other = gemma.translate(prefix("b"), "other work:350".into(), kept);
+            let revise = async {
+                tokio::select! {
+                    _ = old => panic!("stale completion"),
+                    () = room.until("complete", count + 2) => {}
+                }
+                ask(&gemma, "revised").await.unwrap()
+            };
+            tokio::join!(revise, other)
+        };
+        let (current, other) = both.await;
+        assert_eq!(current.text, "[revised]");
+        let other = other.unwrap();
+        assert_eq!(other.text, "[other work:350]");
+        assert_eq!(other.completion_tokens, 2);
+        count += 3;
+    }
+    room.until("cancelled", 2).await;
+    for (text, code, starts) in [
+        ("refuse", "provider.service_unavailable", 1),
+        ("status:503", "provider.service_unavailable", 1),
+        ("incomplete", "provider.invalid_response", 1),
+        ("drop", "provider.network", 2),
+    ] {
+        let failure = gemma
+            .translate(prefix("a"), text.into(), Completion::Early)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, code);
+        assert_eq!(ask(&gemma, "next").await.unwrap().text, "[next]");
+        assert_eq!(room.count("start"), starts);
+    }
+    room.handle.close().await;
+    room.check();
+}
+
 async fn a_broken_answer_is_told_and_the_next_request_works() {
     let room = Room::new("cpu", "vulkan");
     let gemma = room.handle.with(gpu());
@@ -371,12 +420,13 @@ async fn run() {
     wrong_and_missing_programs_are_not_started().await;
     a_slow_start_is_waited_for_and_can_be_given_up().await;
     a_cancelled_request_frees_its_slot_first().await;
+    a_revised_draft_does_not_interrupt_the_other_channel().await;
     a_broken_answer_is_told_and_the_next_request_works().await;
     the_server_ends_with_its_owner_and_leaves_for_the_models().await;
     a_model_is_let_go_as_soon_as_its_server_ended().await;
     a_lost_request_leaves_the_one_beside_it_its_answer().await;
     the_server_does_not_see_other_settings_of_llama().await;
-    println!("test result: ok. 10 passed");
+    println!("test result: ok. 11 passed");
 }
 
 fn main() {

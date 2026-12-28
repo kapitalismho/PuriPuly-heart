@@ -231,10 +231,10 @@ impl Shared {
                 Prepared::Gemma {
                     prefix,
                     user,
-                    preview,
+                    completion,
                 },
             ) => gemma
-                .translate(prefix.clone(), user.clone(), *preview)
+                .translate(prefix.clone(), user.clone(), *completion)
                 .await
                 .map(|reply| Read::from(&*reply)),
             (Way::Web(http), prepared) => self.over_the_web(http, endpoint, prepared).await,

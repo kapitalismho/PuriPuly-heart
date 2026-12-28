@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use puripuly_base::{Failure, Text};
-use puripuly_gemma::Prefix;
+use puripuly_base::{Channel, Failure, Text};
+use puripuly_gemma::{Completion, Prefix};
 use serde_json::{Map, Value, json};
 
 use crate::extension::Extension;
@@ -34,7 +34,7 @@ pub(crate) enum Prepared {
     Gemma {
         prefix: Arc<Prefix>,
         user: String,
-        preview: bool,
+        completion: Completion,
     },
     Extension(Outgoing),
     Check,
@@ -79,7 +79,11 @@ impl Prepared {
                     system: system.into(),
                 }),
                 user,
-                preview: request.kind == Kind::Preview,
+                completion: match (request.channel, request.kind) {
+                    (Channel::Own, Kind::Preview) => Completion::Early,
+                    (Channel::Peer, Kind::Preview) => Completion::Preview,
+                    _ => Completion::Final,
+                },
             },
             _ => Self::Chat { system, user },
         })

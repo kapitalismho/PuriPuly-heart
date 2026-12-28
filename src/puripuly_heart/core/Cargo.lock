@@ -2623,6 +2623,7 @@ name = "puripuly-gemma"
 version = "3.0.9"
 dependencies = [
  "anyhow",
+ "bytes",
  "log",
  "num_cpus",
  "puripuly-base",

@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use puripuly_base::{Clock, Failure};
 use puripuly_gemma::{
-    Files, Found, GemmaHandle, Model, Prefix, Programs, Selection, Setup, Stage, Trouble, Waiting,
+    Completion, Files, Found, GemmaHandle, Model, Prefix, Programs, Selection, Setup, Stage,
+    Trouble, Waiting,
 };
 use puripuly_models::{Catalog, Hubs, ModelsHandle, Package, Status};
 use puripuly_network::HttpClients;
@@ -138,7 +139,7 @@ async fn a_download_nobody_wants_is_stopped_by_name() {
     assert!(gemma.cancel().await);
     assert_eq!(files.told(), ["discard Gemma26b"]);
     let request = gemma.with(large());
-    let asked = request.translate(prefix(), "text".into(), false);
+    let asked = request.translate(prefix(), "text".into(), Completion::Final);
     assert!(
         tokio::time::timeout(Duration::from_millis(50), asked)
             .await

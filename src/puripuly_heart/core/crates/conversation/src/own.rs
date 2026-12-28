@@ -537,6 +537,7 @@ fn request(line: &mut Line, wanted: usize, now: Time, shared: &mut Shared) {
             turn: line.id,
             channel: Channel::Own,
             kind: Kind::Final,
+            early,
             source: Text {
                 text: line.source.text.clone(),
                 language: line.spoken_in.clone(),

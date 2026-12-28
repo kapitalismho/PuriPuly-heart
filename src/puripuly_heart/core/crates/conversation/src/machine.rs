@@ -128,6 +128,7 @@ pub struct Request {
     pub turn: TurnId,
     pub channel: Channel,
     pub kind: Kind,
+    pub early: bool,
     pub source: Text,
     pub target: Arc<str>,
     pub context: Arc<[ContextEntry]>,

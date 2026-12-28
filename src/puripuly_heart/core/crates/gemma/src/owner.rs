@@ -90,9 +90,17 @@ pub struct Status {
     pub blames_program_files: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Completion {
+    Final,
+    Early,
+    Preview,
+}
+
 struct Asked {
     job: Job,
     user: String,
+    stream: bool,
     reply: oneshot::Sender<Result<Arc<Reply>, Failure>>,
 }
 
@@ -273,7 +281,7 @@ impl Gemma {
         &self,
         prefix: Arc<Prefix>,
         user: String,
-        preview: bool,
+        completion: Completion,
     ) -> Result<Arc<Reply>, Failure> {
         let id = self.handle.numbers.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
@@ -283,9 +291,10 @@ impl Gemma {
                 id,
                 selection: self.selection.clone(),
                 prefix,
-                preview,
+                preview: completion == Completion::Preview,
             },
             user,
+            stream: completion != Completion::Final,
             reply,
         }));
         let mut withdrawal = Withdrawal {
@@ -691,9 +700,11 @@ impl Owner {
                     }
                 })
             }
-            Task::Complete(_) => {
+            Task::Complete(job) => {
+                let Some(asked) = asked(job) else { return };
+                let stream = asked.stream;
                 let prompt = self.lanes[slot].prompt.take().unwrap_or_default();
-                Box::pin(async move { (llama.complete(slot, &prompt).await, None) })
+                Box::pin(async move { (llama.complete(slot, &prompt, stream).await, None) })
             }
         };
         self.lanes[slot].talk = Some(Talk { task, waiting });

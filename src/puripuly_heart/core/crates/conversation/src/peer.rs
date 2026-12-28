@@ -1373,6 +1373,7 @@ impl Peer {
                 turn: job.turn,
                 channel: Channel::Peer,
                 kind: job.kind,
+                early: job.kind == Kind::Preview,
                 source: job.source.clone(),
                 target: target(shared),
                 context: job.context.clone(),

@@ -220,9 +220,21 @@ fn only_the_pinned_build_is_accepted() {
 }
 
 #[test]
-fn request_bodies_are_pythons() {
+fn the_same_prompt_and_sampling_are_sent_with_compact_replies() {
     let values = values();
     let user = "<context>\n[self] earlier\n</context>\n\n<input>\n물 한 잔\n</input>";
+    let mut final_body = llama::completion_body("<templated>", 1, None, false);
+    let mut early = llama::completion_body("<templated>", 1, None, true);
+    assert_eq!(early["stream"], true);
+    early["stream"] = false.into();
+    assert_eq!(early, final_body);
+    assert_eq!(
+        final_body
+            .as_object_mut()
+            .unwrap()
+            .remove("response_fields"),
+        Some(serde_json::json!(["content", "stop", "timings"]))
+    );
     let file = serde_json::json!({"filename": "a.bin"});
     let request = |path: &str, body: Value| Request {
         path: path.to_owned(),
@@ -233,17 +245,14 @@ fn request_bodies_are_pythons() {
         request("/apply-template", llama::template_body(&values.system, " ")),
         request(
             "/completion",
-            llama::completion_body("<templated>", 2, Some(1)),
+            llama::completion_body("<templated>", 2, Some(1), false),
         ),
         request("/slots/2?action=save", file),
         request(
             "/apply-template",
             llama::template_body(&values.system, user),
         ),
-        request(
-            "/completion",
-            llama::completion_body("<templated>", 1, None),
-        ),
+        request("/completion", final_body),
     ];
     assert_eq!(ours[..], values.requests[..]);
 }
@@ -251,7 +260,7 @@ fn request_bodies_are_pythons() {
 #[test]
 fn answers_are_read_as_python_reads_them() {
     for answer in values().answers {
-        let ours = llama::read_reply(&answer.payload).ok();
+        let ours = llama::read_reply(answer.payload.clone()).ok();
         let python = answer.reply.map(|read| Reply {
             text: read.text,
             prompt_tokens: read.prompt_tokens,

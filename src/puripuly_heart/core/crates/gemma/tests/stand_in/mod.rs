@@ -104,10 +104,42 @@ impl Llama {
                 let text = |at: usize| body["messages"][at]["content"].as_str().expect("text");
                 (200, json!({"prompt": format!("{}|{}", text(0), text(1))}))
             }
-            "/completion" => match self.complete(&stream, &body) {
-                Some(answer) => answer,
-                None => return,
-            },
+            "/completion" => {
+                let streaming = body["stream"] == true;
+                let prompt = body["prompt"].as_str().unwrap();
+                if streaming {
+                    if prompt.ends_with("|refuse") {
+                        let _ = write!(stream, "HTTP/1.1 500 Error\r\ncontent-length: 0\r\n\r\n");
+                        return;
+                    }
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n"
+                    );
+                    chunk(&mut stream, json!({"content": "[", "stop": false}));
+                }
+                match self.complete(&stream, &body) {
+                    Some((status, answer)) if streaming => {
+                        if status != 200 {
+                            chunk(&mut stream, json!({"error": {"code": status}}));
+                        } else if !prompt.ends_with("|incomplete") {
+                            let content = answer["content"].as_str().unwrap();
+                            chunk(
+                                &mut stream,
+                                json!({"content": &content[1..], "stop": false}),
+                            );
+                            chunk(
+                                &mut stream,
+                                json!({"content": "", "stop": true, "timings": answer["timings"]}),
+                            );
+                        }
+                        let _ = write!(stream, "0\r\n\r\n");
+                        return;
+                    }
+                    Some(answer) => answer,
+                    None => return,
+                }
+            }
             path => self.keep(path, &body),
         };
         let answer = answer.to_string();
@@ -190,6 +222,11 @@ impl Llama {
             json!({"content": format!("[{user}]"), "timings": timings}),
         ))
     }
+}
+
+fn chunk(stream: &mut TcpStream, value: Value) {
+    let data = format!("data: {value}\n\n");
+    let _ = write!(stream, "{:x}\r\n{data}\r\n", data.len());
 }
 
 fn is_gone(stream: &TcpStream) -> bool {
