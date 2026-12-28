@@ -668,6 +668,7 @@ impl Race {
 
 pub(crate) enum Outcome {
     Won {
+        first_route: bool,
         text: String,
         attempts: usize,
     },
@@ -845,9 +846,10 @@ where
                         .change(|routes, _| routes.other_route_answered(answered));
                 }
                 Effect::FirstRouteWon => self.owner.change(|routes, _| routes.first_route_won()),
-                Effect::Won(_) => {
+                Effect::Won(runner) => {
                     let text = self.answer.take().unwrap_or_default();
                     self.outcome = Some(Outcome::Won {
+                        first_route: self.race.asks_first_route(runner),
                         text,
                         attempts: self.attempts,
                     });

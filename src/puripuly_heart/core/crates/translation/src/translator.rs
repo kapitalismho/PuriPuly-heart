@@ -185,7 +185,18 @@ impl Translator {
             outcome.attempts(),
         );
         match outcome {
-            Outcome::Won { text, .. } => Ok(Answer { text: text.into() }),
+            Outcome::Won {
+                text, first_route, ..
+            } => {
+                if self.shared.service.provider() == Provider::IndexTranslate {
+                    let model = self.shared.service.model(usize::from(!first_route));
+                    log::info!("[Index] winner={model} fallback={}", !first_route);
+                    if !first_route {
+                        log::warn!("[Index] 35B fallback to {model}");
+                    }
+                }
+                Ok(Answer { text: text.into() })
+            }
             Outcome::Lost { failures, .. } if self.shared.service.plan().races() => {
                 Err(failure::compound(failures))
             }

@@ -449,6 +449,7 @@
   "provider.local_fun_asr_nano": "Fun-ASR-Nano",
   "provider.local_cohere_gpu": "Cohere Transcribe 2 2B",
   "provider.local_cohere_gpu.description": "需要 2 GB 空闲显存\n除了中文，其他语言都识别得很好",
+  "provider.local_tinyasr": "TinyASR INT4 (CPU)",
   "provider.local_kanaria_ja": "Kanaria v1.0",
   "provider.local_qwen_gpu": "Qwen3 ASR 1.7B",
   "provider.local_qwen_gpu.description": "需要 2.5 GB 空闲显存",

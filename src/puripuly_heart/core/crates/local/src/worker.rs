@@ -71,6 +71,7 @@ impl Programs {
 pub(crate) struct Plan {
     pub programs: Programs,
     pub packages: Arc<dyn Packages>,
+    pub tiny: Option<&'static str>,
     pub kanaria: Option<Arc<[Arc<str>]>>,
     pub cuda: Option<PathBuf>,
 }
@@ -270,7 +271,19 @@ fn from_kanaria(line: &str) -> Option<News> {
 }
 
 async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSender<News>) {
+    let tiny_program = paths::executable_directory().join("PuriPulyHeartTinyASRWorker.exe");
     let (program, arguments, words) = match &plan.kanaria {
+        None if plan.tiny.is_some() => (
+            &tiny_program,
+            vec![
+                OsString::from(plan.tiny.unwrap()),
+                paths::user_data().join("models/tinyasr").into_os_string(),
+                paths::shared_data()
+                    .join("vad/silero_vad.onnx")
+                    .into_os_string(),
+            ],
+            None,
+        ),
         None => (&plan.programs.speech, vec![OsString::from("--pipe")], None),
         Some(words) => {
             let Some(files) = plan.packages.installed(Model::Kanaria).await else {
@@ -285,7 +298,10 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
             )
         }
     };
-    let is_kanaria = plan.kanaria.is_some();
+    if let Some(code) = plan.tiny {
+        log::info!("[TinyASR] starting CPU worker language={code}");
+    }
+    let kanaria_protocol = plan.kanaria.is_some() || plan.tiny.is_some();
     if !program.is_file() {
         let _ = news.send(News::Exited(Trouble::new("worker_executable_missing")));
         return;
@@ -313,7 +329,7 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
     }
     let listening = child.stdout.take().map(|stdout| {
         let news = news.clone();
-        let read = if is_kanaria {
+        let read = if kanaria_protocol {
             from_kanaria
         } else {
             from_speech
@@ -334,7 +350,7 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
         tokio::select! {
             order = orders.recv() => match order {
                 Some(Order::Look) => send(&packets, line(&ToSpeech::Look {})),
-                Some(Order::Load { .. }) if is_kanaria => {}
+                Some(Order::Load { .. }) if kanaria_protocol => {}
                 Some(Order::Load { model, route, device, channel }) => {
                     match plan.packages.installed(model).await {
                         Some(files) => send(&packets, line(&ToSpeech::Load {
@@ -351,7 +367,7 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
                 }
                 Some(Order::Decode { id, channel, language, words, sound }) => {
                     let samples = sound.len();
-                    let head = if is_kanaria {
+                    let head = if kanaria_protocol {
                         kanaria_task(id, samples, &words)
                     } else {
                         text(&ToSpeech::Recognize {
@@ -363,7 +379,7 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
                     };
                     send(&packets, Packet::Sound(head, sound));
                 }
-                Some(Order::Cancel(_)) if is_kanaria => {}
+                Some(Order::Cancel(_)) if kanaria_protocol => {}
                 Some(Order::Cancel(id)) => send(&packets, line(&ToSpeech::Cancel { id })),
                 Some(Order::Close) => packets = None,
                 Some(Order::Kill) => {

@@ -47,6 +47,7 @@ pub fn supports(provider: &str, language: &str) -> bool {
         "deepgram" => DEEPGRAM.contains(&language) || DEEPGRAM.contains(&base),
         "gemini_transcribe" => GEMINI.contains(&base),
         "qwen_audio" => QWEN_AUDIO.contains(&base),
+        "local_tinyasr" => matches!(base, "zh" | "en" | "ko" | "ja"),
         "local_qwen_gpu" => QWEN_LOCAL.contains(&base),
         "local_cpu_auto" => automatic_model(base).is_some(),
         _ => LOCAL

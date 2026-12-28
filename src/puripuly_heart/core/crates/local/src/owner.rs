@@ -307,6 +307,10 @@ impl Owner {
                 self.worker = Some(Worker::start(Plan {
                     programs: self.programs.clone(),
                     packages: self.packages.clone(),
+                    tiny: self.desk.setup().and_then(|setup| match setup.model {
+                        Model::Tiny(code) => Some(code),
+                        _ => None,
+                    }),
                     kanaria: self
                         .desk
                         .setup()

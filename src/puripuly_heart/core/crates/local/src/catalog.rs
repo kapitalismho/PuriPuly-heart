@@ -18,6 +18,7 @@ pub enum Place {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Model {
+    Tiny(&'static str),
     FunAsrNano,
     Kanaria,
     CohereNano,
@@ -39,6 +40,12 @@ impl Model {
     pub fn id(self) -> &'static str {
         match self {
             Self::FunAsrNano => "fun-asr-nano-2512-q8-0-transcribe-cpu",
+            Self::Tiny(lang) => match lang {
+                "en" => "tinyasr-en",
+                "ja" => "tinyasr-ja",
+                "ko" => "tinyasr-ko",
+                _ => "tinyasr-zh",
+            },
             Self::Kanaria => "kanaria-v1.0-ja-q8",
             Self::CohereNano => "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
             Self::GigaAm => "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
@@ -68,6 +75,18 @@ impl Model {
                 .find(|model| model.knows(&language))
             }
             "local_fun_asr_nano" => Some(Self::FunAsrNano),
+            "local_tinyasr" => match primary(language).as_str() {
+                "zh" if language.eq_ignore_ascii_case("zh-TW")
+                    || language.eq_ignore_ascii_case("zh-Hant") =>
+                {
+                    Some(Self::Tiny("zh-Hant"))
+                }
+                "zh" => Some(Self::Tiny("zh-Hans")),
+                "en" => Some(Self::Tiny("en")),
+                "ja" => Some(Self::Tiny("ja")),
+                "ko" => Some(Self::Tiny("ko")),
+                _ => None,
+            },
             "local_kanaria_ja" => Some(Self::Kanaria),
             "local_cohere_nano" => Some(Self::CohereNano),
             "local_gigaam" => Some(Self::GigaAm),
@@ -81,6 +100,7 @@ impl Model {
     fn knows(self, language: &str) -> bool {
         match self {
             Self::FunAsrNano => language == "zh",
+            Self::Tiny(code) => language == primary(code),
             Self::Kanaria => language == "ja",
             Self::GigaAm => matches!(language, "ru" | "en"),
             Self::CohereNano | Self::CohereGpu | Self::QwenGpu => COHERE.contains(&language),
@@ -88,7 +108,7 @@ impl Model {
     }
 
     pub fn cancels(self) -> bool {
-        self != Self::Kanaria
+        !matches!(self, Self::Kanaria | Self::Tiny(_))
     }
 
     pub fn invented(self, text: &str) -> bool {
@@ -161,4 +181,25 @@ pub fn readings(term: &str) -> Vec<String> {
 
 fn hiragana(katakana: char, distance: u32) -> Option<char> {
     char::from_u32(u32::from(katakana) - distance)
+}
+
+#[cfg(test)]
+mod tiny_tests {
+    use super::*;
+
+    #[test]
+    fn tiny_languages_are_separate_and_opt_in() {
+        for (source, code) in [
+            ("zh-CN", "zh-Hans"),
+            ("zh-TW", "zh-Hant"),
+            ("en-US", "en"),
+            ("ja", "ja"),
+            ("ko", "ko"),
+        ] {
+            let model = Model::chosen("local_tinyasr", source);
+            assert_eq!(model, Some(Model::Tiny(code)));
+            assert_ne!(model, Model::chosen("local_cpu_auto", source));
+        }
+        assert_eq!(Model::chosen("local_tinyasr", "fr"), None);
+    }
 }

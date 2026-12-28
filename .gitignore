@@ -255,3 +255,5 @@ opencode.json
 /docs/onboarding-research-and-strategy.md
 /docs/design-language-reference.html
 _apalache-out/
+
+/.tiny-dev/
