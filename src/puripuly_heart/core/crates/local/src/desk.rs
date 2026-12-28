@@ -907,6 +907,22 @@ mod tiny_lifecycle {
     }
 
     #[test]
+    fn a_shared_pack_cannot_be_released_by_another_language() {
+        let mut desk = Desk::new(Place::Cpu);
+        desk.on_event(Time(0), open(1, "es"));
+        desk.on_event(Time(1), Event::Loaded);
+        let release = |model| Event::Release { number: 2, model };
+        assert!(
+            desk.on_event(Time(2), release(Model::Tiny("en")))
+                .contains(&Effect::Released(2, false))
+        );
+        assert!(
+            desk.on_event(Time(3), release(Model::Tiny("ja")))
+                .contains(&Effect::Released(2, true))
+        );
+    }
+
+    #[test]
     fn withdrawn_audio_cannot_answer_the_next_job() {
         let mut desk = Desk::new(Place::Cpu);
         desk.on_event(Time(0), open(1, "en"));

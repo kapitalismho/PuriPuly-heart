@@ -29,6 +29,7 @@ def test_release_target_reports_missing_worker_payload_and_voice_binding(tmp_pat
     assert "PuriPulyHeartVoiceInput.exe" in str(missing.value)
     assert "touch-default.json" in str(missing.value)
     assert "PuriPulyHeartKanariaASRWorker.exe" in str(missing.value)
+    assert repr(str(tmp_path / "PuriPulyHeartTinyASRWorker.exe")) in str(missing.value)
     assert repr(str(tmp_path / "kanaria_asr_worker/onnxruntime.dll")) in str(missing.value)
 
 

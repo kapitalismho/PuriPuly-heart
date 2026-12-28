@@ -47,18 +47,13 @@ fn verified(path: &Path, hash: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn resolve_lang<'a>(models: &'a Models, requested: &str) -> Option<&'a str> {
-    let supported = models.langs();
-    if let Some(found) = supported.iter().find(|&&code| code == requested) {
-        return Some(found);
-    }
+fn resolve_lang<'a>(supported: &[&'a str], requested: &str) -> Option<&'a str> {
     if requested == "no" {
-        return supported
-            .iter()
-            .find(|&&code| code == "nb" || code == "nn")
-            .copied();
+        return ["no", "no-Bokmål", "nb", "no-Nynorsk", "nn"]
+            .into_iter()
+            .find(|code| supported.contains(code));
     }
-    None
+    supported.iter().copied().find(|&code| code == requested)
 }
 
 fn load(lang: &str, model_path: &Path, vad_path: &Path) -> Result<(Models, String)> {
@@ -74,7 +69,7 @@ fn load(lang: &str, model_path: &Path, vad_path: &Path) -> Result<(Models, Strin
         vad: &vad,
     })
     .map_err(|_| "model_invalid")?;
-    let resolved = resolve_lang(&models, lang)
+    let resolved = resolve_lang(&models.langs(), lang)
         .ok_or("model_invalid")?
         .to_owned();
     models.set_threads(2);
@@ -125,9 +120,8 @@ fn run() -> Result<()> {
             continue;
         }
         let mut text = String::new();
-        for word in
-            Transcription::new(&models, &audio, &[resolved.as_str()], tinyasr::DEFAULT_BEAM)
-                .flatten()
+        for word in Transcription::new(&models, &audio, &[resolved.as_str()], tinyasr::DEFAULT_BEAM)
+            .flatten()
         {
             if !word.join && !text.is_empty() {
                 text.push(' ');
@@ -146,4 +140,13 @@ fn main() {
         println!("{}", json!({"event":"fatal","error":error.to_string()}));
         std::process::exit(1);
     }
+}
+
+#[test]
+fn norwegian_uses_the_script_in_the_pinned_nordic_pack() {
+    let languages = ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"];
+    assert_eq!(resolve_lang(&languages, "no"), Some("no-Bokmål"));
+    assert_eq!(resolve_lang(&languages, "sv"), Some("sv"));
+    assert_eq!(resolve_lang(&languages, "en"), None);
+    assert_eq!(resolve_lang(&["nl", "da"], "no"), None);
 }

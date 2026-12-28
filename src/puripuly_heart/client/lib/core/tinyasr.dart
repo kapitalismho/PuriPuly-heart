@@ -27,6 +27,12 @@ const Map<String, List<String>> tinyAsrPackLanguages = {
 
 bool isTinyAsrModelId(String id) => id.startsWith('tinyasr-');
 
+final _languageCodes = {
+  for (final codes in tinyAsrPackLanguages.values)
+    for (final code in codes) code.toLowerCase(),
+  'zh',
+};
+
 String? tinyAsrModelForLanguage(String code) {
   final base = code.trim().split(RegExp('[-_]')).first.toLowerCase();
   return switch (base) {
@@ -71,6 +77,9 @@ bool matchesTinyAsrQuery(ModelEntry model, Catalog text, String rawQuery) {
   if (query.isEmpty) {
     return true;
   }
+  if (_languageCodes.contains(query)) {
+    return tinyAsrModelForLanguage(query) == model.id;
+  }
   if (model.id.toLowerCase().contains(query) ||
       model.name.toLowerCase().contains(query)) {
     return true;
@@ -98,10 +107,10 @@ bool matchesLanguageQuery(String code, Catalog text, String rawQuery) {
   if (code.isEmpty) {
     return false;
   }
-  if (code.toLowerCase().contains(query) ||
-      text.language(code).toLowerCase().contains(query)) {
-    return true;
+  if (_languageCodes.contains(query)) {
+    return code.toLowerCase() == query ||
+        (query == 'zh' && code.toLowerCase().startsWith('zh-'));
   }
-  final packId = tinyAsrModelForLanguage(code);
-  return packId != null && packId.toLowerCase().contains(query);
+  return code.toLowerCase().contains(query) ||
+      text.language(code).toLowerCase().contains(query);
 }

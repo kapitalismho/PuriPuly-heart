@@ -25,6 +25,24 @@ void main() {
     expect(tinyAsrPriorityLanguages, ['zh-CN', 'zh-TW', 'en', 'ja', 'ko']);
   });
 
+  test('each language code selects only its own entry and pack', () {
+    final codes = tinyAsrPackLanguages.values.expand((pack) => pack).toList();
+    expect(tinyAsrPackLanguages, hasLength(19));
+    expect(codes.toSet(), hasLength(34));
+    for (final pack in tinyAsrPackLanguages.entries) {
+      for (final code in pack.value) {
+        expect(tinyAsrModelForLanguage(code), pack.key);
+        expect(codes.where((item) => matchesLanguageQuery(item, text, code)), [
+          code,
+        ]);
+      }
+    }
+    expect(codes.where((item) => matchesLanguageQuery(item, text, 'zh')), [
+      'zh-CN',
+      'zh-TW',
+    ]);
+  });
+
   test('TinyASR pack and language search matches localized names and codes', () {
     final entry = ModelEntry(
       id: 'tinyasr-en-es-it-pt',
@@ -50,6 +68,7 @@ void main() {
     expect(tinyAsrEntryForLanguage(models, 'pt')?.id, 'tinyasr-en-es-it-pt');
     expect(matchesTinyAsrQuery(entry, text, '西班牙'), isTrue);
     expect(matchesTinyAsrQuery(entry, text, 'it'), isTrue);
+    expect(matchesTinyAsrQuery(entry, text, 'ar'), isFalse);
     expect(matchesTinyAsrQuery(entry, text, '日语'), isFalse);
     expect(matchesLanguageQuery('fr', text, 'fr'), isTrue);
     expect(matchesLanguageQuery('de', text, 'de'), isTrue);

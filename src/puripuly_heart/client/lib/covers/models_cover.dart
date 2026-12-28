@@ -160,8 +160,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
               final query = _search.text;
               final tiny = [
                 for (final model in tinyAll)
-                  if (matchesTinyAsrQuery(model, text, query) ||
-                      model.id == _open)
+                  if (matchesTinyAsrQuery(model, text, query))
                     model,
               ];
               final tinyInstalled = tinyAll
@@ -218,7 +217,9 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                                         hint: text(
                                           'model_assets.search_placeholder',
                                         ),
-                                        onChanged: (_) => setState(() {}),
+                                        onChanged: (_) => setState(() {
+                                          _open = null;
+                                        }),
                                       ),
                                     ),
                                     if (_search.text.isNotEmpty)

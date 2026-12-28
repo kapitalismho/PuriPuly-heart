@@ -74,7 +74,7 @@ impl Model {
         Self::ALL
             .into_iter()
             .find(|model| model.id() == id)
-            .or_else(|| match id {
+            .or(match id {
                 "tinyasr-zh" => Some(Self::Tiny("zh-Hans")),
                 "tinyasr-en-es-it-pt" => Some(Self::Tiny("en")),
                 "tinyasr-ja" => Some(Self::Tiny("ja")),
