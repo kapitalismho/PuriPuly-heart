@@ -13,8 +13,11 @@ import 'package:puripuly_client/ui/glide.dart';
 import 'package:puripuly_client/ui/kit.dart';
 
 void main() {
-  for (final mode in ['wheel', 'keyboard']) {
-    testWidgets('language pagination: $mode', (tester) async {
+  for (final (mode, query, count) in [
+    ('wheel', 'e', 16),
+    ('keyboard', 'a', 19),
+  ]) {
+    testWidgets('language pagination: $mode, $count results', (tester) async {
       final dir = Directory.systemTemp.createTempSync();
       addTearDown(() => dir.deleteSync(recursive: true));
       final file = File('${dir.path}/settings.json')..writeAsStringSync('{}');
@@ -34,7 +37,8 @@ void main() {
             applies: true,
             options: [
               for (final code in app.text.languages)
-                Option(value: code, selectable: true, available: true),
+                if (!const {'ar', 'bg', 'ca', 'sk'}.contains(code))
+                  Option(value: code, selectable: true, available: true),
             ],
           ),
         },
@@ -88,25 +92,29 @@ void main() {
       await next();
       await next();
       expect(getPages().offset, 2 * original);
-      await tester.enterText(find.byType(EditableText), 'an');
+      await tester.enterText(find.byType(EditableText), query);
       await settle();
       expect(
         tester.widget<GridView>(grid).childrenDelegate.estimatedChildCount,
-        17,
+        count,
       );
       expect(getPages().offset, 0);
-      if (mode == 'wheel') {
-        await wheel();
-      } else {
-        await next();
+      for (var page = 1; page * 9 < count; page++) {
+        await (mode == 'wheel' ? wheel() : next());
+        expect(getPages().offset, page * original);
       }
-      expect(getPages().offset, original);
+      expect(
+        find
+            .byWidgetPredicate((w) => w is KeyCap && w.label == 'Vietnamese')
+            .hitTestable(),
+        findsOneWidget,
+      );
       if (mode == 'keyboard') {
         await tester.tap(
           find.byWidgetPredicate(
             (widget) =>
                 widget is WordButton &&
-                widget.label == app.text('model_assets.action.cancel'),
+                widget.label == app.text('search.clear'),
           ),
         );
       } else {

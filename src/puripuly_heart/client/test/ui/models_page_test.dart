@@ -57,10 +57,7 @@ void main() {
     Finder row(int index) => find.byWidgetPredicate(
       (widget) => widget is WordButton && widget.label == 'Model $index',
     );
-    final list = find
-        .ancestor(of: row(0), matching: find.byType(SingleChildScrollView))
-        .first;
-    final view = tester.getRect(list).inflate(1);
+    final view = tester.getRect(find.byType(ListView)).inflate(1);
     void expectShown(Finder target) {
       final rect = tester.getRect(target);
       expect(view.contains(rect.topLeft), isTrue);

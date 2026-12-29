@@ -12,12 +12,10 @@ import '../core/language_order.dart';
 import '../core/protocol.dart';
 import '../core/search.dart';
 import '../screens/deck.dart';
-import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/glide.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
-import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'search_field.dart';
 
@@ -60,55 +58,19 @@ class _LanguageSheet extends StatefulWidget {
   State<_LanguageSheet> createState() => _LanguageSheetState();
 }
 
-const _columns = 3;
-const _rows = 3;
-const _gap = 34.0;
-const _margin = 12.0;
-
-GridView languageGrid({
-  required LeafController controller,
-  required double height,
-  required int count,
-  required IndexedWidgetBuilder itemBuilder,
-}) {
-  final lines = math.max(1, (count / _columns).ceil());
-  final leaves = (lines / _rows).ceil();
-  final pitch = controller.step / _rows;
-  return GridView.builder(
-    key: ObjectKey(controller),
-    controller: controller,
-    physics: const NeverScrollableScrollPhysics(),
-    clipBehavior: Clip.none,
-    padding: EdgeInsets.fromLTRB(
-      _margin,
-      _margin,
-      _margin,
-      math.max(
-        0,
-        height - _margin + _gap + ((leaves - 1) * _rows - lines) * pitch,
-      ),
-    ),
-    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-      crossAxisCount: _columns,
-      mainAxisExtent: pitch - _gap,
-      mainAxisSpacing: _gap,
-      crossAxisSpacing: 20,
-    ),
-    itemCount: count,
-    itemBuilder: itemBuilder,
-  );
-}
-
 class _LanguageSheetState extends State<_LanguageSheet> {
   static const _hints = 'peer_expected_languages';
-  static const _leaf = 684.0;
+  static const _columns = 3;
+  static const _rows = 3;
+  static const _gap = 34.0;
+  static const _margin = 12.0;
+  static const _head = 144.0;
+  static const _pitch = 180.0;
 
   late final Set<String> _used;
   late final List<String> _all = [if (_second) '', ..._arrange()];
   late List<String> _entries = _all;
-  late final double _head = _source ? 200 : 74;
-  late final double _pitch = (_leaf - _head) / _rows;
-  late LeafController _leaves;
+  late final LeafController _leaves;
   late final OpenCover _cover = CoverScope.of(context);
   final _search = TextEditingController();
 
@@ -145,14 +107,12 @@ class _LanguageSheetState extends State<_LanguageSheet> {
     super.dispose();
   }
 
-  void _searchChanged() {
-    final previous = _leaves;
+  void _searched(String query) {
+    while (_leaves.turn(-1)) {}
+    _leaves.jumpTo(0);
     setState(() {
-      _entries = languagesMatching(context.app.text, _all, _search.text);
-      _leaves = LeafController(step: previous.step);
+      _entries = languagesMatching(context.app.text, _all, query);
     });
-    _cover.onTurn = _leaves.turn;
-    WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
   }
 
   void _flick(DragEndDetails details) {
@@ -261,6 +221,8 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       ];
     }
 
+    final lines = (_entries.length / _columns).ceil();
+    final leaves = (lines / _rows).ceil();
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -297,32 +259,40 @@ class _LanguageSheetState extends State<_LanguageSheet> {
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              if (_source)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  child: _AutoKey(
-                    on: _auto,
-                    enabled: auto?.selectable ?? false,
-                    note: _hinting
-                        ? text('settings.peer_auto_languages.title')
-                        : '',
-                    onTap: auto?.selectable ?? false
-                        ? _toggleAuto
-                        : () => auto?.reason == null
-                              ? null
-                              : app.tell(auto!.reason!),
-                  ),
-                ),
               Positioned(
                 left: 0,
                 right: 0,
-                top: _source ? 126 : 0,
-                child: SearchField(
-                  controller: _search,
-                  hint: text('dashboard.language.search_placeholder'),
-                  onChanged: _searchChanged,
+                top: 0,
+                child: Row(
+                  spacing: 20,
+                  children: [
+                    Expanded(
+                      child: SearchField(
+                        label: text('dashboard.language.search_placeholder'),
+                        controller: _search,
+                        onChanged: _searched,
+                      ),
+                    ),
+                    if (_source)
+                      Expanded(
+                        child: KeyCap(
+                          text('dashboard.peer_source.automatic'),
+                          note: _hinting
+                              ? text('settings.peer_auto_languages.title')
+                              : '',
+                          depth: 14,
+                          height: 108,
+                          textSize: 40,
+                          tone: KeyTone.tonal,
+                          on: _auto,
+                          enabled: auto?.selectable ?? false,
+                          onBlocked: () => auto?.reason == null
+                              ? null
+                              : app.tell(auto!.reason!),
+                          onTap: _toggleAuto,
+                        ),
+                      ),
+                  ],
                 ),
               ),
               Positioned.fill(
@@ -346,10 +316,27 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                       child: ScrollConfiguration(
                         behavior: const PlainScroll(),
                         child: LayoutBuilder(
-                          builder: (context, box) => languageGrid(
+                          builder: (context, box) => GridView.builder(
                             controller: _leaves,
-                            height: box.maxHeight,
-                            count: _entries.length,
+                            physics: const NeverScrollableScrollPhysics(),
+                            clipBehavior: Clip.none,
+                            padding: EdgeInsets.fromLTRB(
+                              _margin,
+                              _margin,
+                              _margin,
+                              box.maxHeight -
+                                  _margin +
+                                  _gap +
+                                  ((leaves - 1) * _rows - lines) * _pitch,
+                            ),
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: _columns,
+                                  mainAxisExtent: _pitch - _gap,
+                                  mainAxisSpacing: _gap,
+                                  crossAxisSpacing: 20,
+                                ),
+                            itemCount: _entries.length,
                             itemBuilder: (context, at) {
                               final code = _entries[at];
                               final option = options[code];
@@ -363,6 +350,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                                         'dashboard.language.secondary_target.none',
                                       )
                                     : text.language(code),
+                                key: ValueKey(code),
                                 depth: 16,
                                 height: _pitch - _gap,
                                 textSize: 48,
@@ -390,50 +378,6 @@ class _LanguageSheetState extends State<_LanguageSheet> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _AutoKey extends StatelessWidget {
-  const _AutoKey({
-    required this.on,
-    required this.enabled,
-    required this.note,
-    required this.onTap,
-  });
-
-  final bool on;
-  final bool enabled;
-  final String note;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final key = Slab(
-      kind: keyKind(context, depth: 14, tone: KeyTone.tonal),
-      height: 108,
-      on: on,
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            FitText(
-              context.app.text('dashboard.peer_source.automatic'),
-              size: 40,
-            ),
-            if (on && note.isNotEmpty) ...[
-              const SizedBox(width: 26),
-              Flexible(child: FitText(note, size: 28, opacity: .85)),
-            ],
-          ],
-        ),
-      ),
-    );
-    return Enter(
-      kind: EnterKind.key,
-      child: enabled ? key : Opacity(opacity: .45, child: key),
     );
   }
 }

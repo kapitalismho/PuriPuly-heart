@@ -1,5 +1,7 @@
 use crate::evidence::{ModelAsset, ModelPurpose};
 use puripuly_base::tinyasr::{self, Pack};
+use puripuly_messages::Message;
+use puripuly_messages::text::Value;
 
 pub const COHERE_NANO: &str = "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu";
 pub const GIGAAM: &str = "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu";
@@ -61,7 +63,7 @@ pub fn local_models() -> impl Iterator<Item = ModelAsset> {
         ModelAsset {
             id: info.id,
             name: info.name,
-            description: info.description,
+            description: "tinyasr",
             purpose: ModelPurpose::Recognition,
             size_bytes: info.bytes,
             importable: true,
@@ -91,8 +93,13 @@ pub fn tinyasr_model_for_language(language: &str) -> Option<&'static str> {
     tinyasr::resolve(language).map(|(pack, _)| pack.info().id)
 }
 
-pub(crate) fn display_name(id: &str) -> &str {
+pub(crate) fn display_name(id: &str) -> Value {
+    let label = format!("local_stt.model.{id}");
+    if crate::text::known(&label) {
+        return Message::new(label).into();
+    }
     local_models()
         .find(|model| model.id == id)
         .map_or(id, |model| model.name)
+        .into()
 }

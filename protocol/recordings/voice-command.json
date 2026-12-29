@@ -171,10 +171,39 @@
         "choices.recognition.self.options.custom_offline.reason": null,
         "choices.recognition.self.options.custom_realtime.available": true,
         "choices.recognition.self.options.custom_realtime.reason": null,
+        "choices.recognition.self.options.local_cpu_auto.reason": {
+          "id": "availability.asset_missing",
+          "values": {
+            "model": {
+              "id": "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+              "values": {}
+            },
+            "scope": {
+              "id": "availability.scope.self",
+              "values": {}
+            }
+          }
+        },
         "choices.recognition.self.options.local_gigaam.reason": {
           "id": "availability.asset_missing",
           "values": {
-            "model": "GigaAM-v4 e2e-RNN-T Q8_0",
+            "model": {
+              "id": "local_stt.model.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+              "values": {}
+            },
+            "scope": {
+              "id": "availability.scope.self",
+              "values": {}
+            }
+          }
+        },
+        "choices.recognition.self.options.local_tinyasr.reason": {
+          "id": "availability.asset_missing",
+          "values": {
+            "model": {
+              "id": "local_stt.model.tinyasr-en-es-it-pt",
+              "values": {}
+            },
             "scope": {
               "id": "availability.scope.self",
               "values": {}
@@ -210,7 +239,6 @@
         "dashboard.translation.needs": null,
         "dashboard.translation.needs.id": null,
         "dashboard.translation.needs.kind": null,
-        "notices": [],
         "notices.local_stt.message": null,
         "notices.local_stt.tone": null,
         "notices.local_stt.working": null,

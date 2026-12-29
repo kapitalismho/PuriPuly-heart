@@ -18,10 +18,9 @@ Its TinyASR mode depends on:
   field is `gpl-3.0`; the upstream tinyasr README states that the library and
   its model files are licensed under GNU GPL v3.0 or later. The 19 pinned
   archives, their byte sizes and SHA-256 values are listed in
-  `../data/licenses/TINYASR-NOTICE.txt` and
-  `../data/THIRD_PARTY_NOTICES.txt`.
+  `../data/licenses/TINYASR-NOTICE.txt`.
 
-The archives are downloaded on demand through the application's model manager,
-not bundled with the installer. Before decompression, the worker verifies the
+Setup and the model manager download the archives separately from the
+application. Before decompression, the worker verifies the
 pinned SHA-256 of the selected archive. The worker runs as a separate process
 launched by PuriPuly Heart.

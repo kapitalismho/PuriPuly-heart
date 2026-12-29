@@ -52,8 +52,8 @@ class _EngineSheet extends StatelessWidget {
   final Choosing choosing;
 
   static const _recognition = [
-    ['cloud'],
-    ['gpu_inference', 'all_in_one'],
+    ['cloud', 'all_in_one'],
+    ['gpu_inference'],
     ['cpu_inference'],
     ['custom'],
   ];

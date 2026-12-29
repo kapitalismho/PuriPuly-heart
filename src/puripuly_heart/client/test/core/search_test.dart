@@ -40,6 +40,17 @@ void main() {
     expect(languagesMatching(text, codes, ' '), codes);
   });
 
+  test('a shared model is shown and found by either localized language', () {
+    final text = Catalog('ko');
+    final shared = _model('tinyasr-id-ms', 'tinyasr');
+    final models = [shared, _model('tinyasr-ko', 'tinyasr')];
+    for (final code in ['id', 'ms']) {
+      final language = text.language(code);
+      expect(modelName(text, shared), contains(language));
+      expect(modelsMatching(text, models, language), [shared]);
+    }
+  });
+
   test('model search reads names and descriptions in any word order', () {
     final text = Catalog('en');
     final russian = _model('GigaAM', 'gigaam');

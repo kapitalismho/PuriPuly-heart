@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
@@ -22,10 +23,6 @@ String fileSize(int bytes) {
       : '${megabytes.toStringAsFixed(1)} MB';
 }
 
-String modelName(ModelEntry model) => model.name.replaceFirst(_build, '');
-
-final _build = RegExp(r'\s(?:Q\d\S*|QAT\s.*)$');
-
 final class ModelsCover extends CoverPage {
   ModelsCover({this.model});
 
@@ -48,36 +45,20 @@ class _ModelsSheet extends StatefulWidget {
 }
 
 class _ModelsSheetState extends State<_ModelsSheet> {
+  static const _step = 61.0;
+
   late String? _open = widget.first;
   late final _asking = Asking(() => setState(() {}));
   final _search = TextEditingController();
-  final _requested = GlobalKey();
-  late final ValueNotifier<ModelsState?> _models;
 
   @override
   void initState() {
     super.initState();
-    final core = context.app.core;
-    _models = core.models;
-    unawaited(core.run(const ModelsRefreshCommand()));
-    if (widget.first != null) {
-      _models.addListener(_reveal);
-      _reveal();
-    }
+    unawaited(context.app.core.run(const ModelsRefreshCommand()));
   }
-
-  void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    final row = _requested.currentContext;
-    if (row == null) {
-      return;
-    }
-    _models.removeListener(_reveal);
-    unawaited(Scrollable.ensureVisible(row, alignment: .5));
-  });
 
   @override
   void dispose() {
-    _models.removeListener(_reveal);
     _search.dispose();
     _asking.dispose();
     super.dispose();
@@ -104,14 +85,6 @@ class _ModelsSheetState extends State<_ModelsSheet> {
             valueListenable: app.core.models,
             builder: (context, models, _) {
               final message = _message(app, models);
-              final usedBytes = (models?.entries ?? const <ModelEntry>[])
-                  .where((model) => model.status == 'installed')
-                  .fold<int>(0, (sum, model) => sum + model.sizeBytes);
-              final summary = message.isNotEmpty
-                  ? message
-                  : text('model_assets.disk_usage', {
-                      'size': fileSize(usedBytes),
-                    });
               return Row(
                 spacing: 48,
                 children: [
@@ -122,17 +95,15 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                       height: 1.3,
                     ),
                   ),
-                  if (summary.isNotEmpty)
+                  if (message.isNotEmpty)
                     Expanded(
                       child: FitText(
-                        summary,
+                        message,
                         size: 22,
                         lines: 2,
                         height: 1.25,
                         align: TextAlign.right,
-                        color: message.isNotEmpty
-                            ? Tones.of(context).primary
-                            : Tones.of(context).label,
+                        color: Tones.of(context).primary,
                       ),
                     ),
                 ],
@@ -142,41 +113,54 @@ class _ModelsSheetState extends State<_ModelsSheet> {
         ),
         SheetBody(
           bottom: 0,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 16,
-            children: [
-              SearchField(
-                controller: _search,
-                hint: text('model_assets.search_placeholder'),
-                onChanged: () {
-                  _asking.stop();
-                  setState(() => _open = null);
-                },
-              ),
-              Expanded(
-                child: Glide(
-                  builder: (context, controller) => SingleChildScrollView(
-                    controller: controller,
-                    padding: const EdgeInsets.only(bottom: 36),
-                    child: ValueListenableBuilder(
-                      valueListenable: app.core.models,
-                      builder: (context, models, _) => Column(
-                        spacing: 14,
-                        children: [
-                          for (final model in modelsMatching(
-                            text,
-                            models?.entries ?? const [],
-                            _search.text,
-                          ))
-                            _row(app, model),
-                        ],
+          left: sheetLeft - 12,
+          right: 52,
+          child: ValueListenableBuilder(
+            valueListenable: app.core.models,
+            builder: (context, models, _) {
+              if (models == null) {
+                return const SizedBox();
+              }
+              final entries = models.entries;
+              final shown = modelsMatching(text, entries, _search.text);
+              final at = entries.indexWhere(
+                (model) => model.id == widget.first,
+              );
+              final top = math.max(0, math.min(at - 4, entries.length - 9));
+              return Glide(
+                start: top * _step,
+                builder: (context, controller) => Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: SearchField(
+                        label: text('model_assets.search_placeholder'),
+                        controller: _search,
+                        onChanged: (_) {
+                          _asking.stop();
+                          controller.jumpTo(0);
+                          setState(() => _open = null);
+                        },
                       ),
                     ),
-                  ),
+                    const SizedBox(height: 24),
+                    Expanded(
+                      child: ListView.builder(
+                        controller: controller,
+                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 40),
+                        itemExtent: _step,
+                        itemCount: shown.length,
+                        itemBuilder: (context, index) => Align(
+                          key: ValueKey(shown[index].id),
+                          alignment: Alignment.topCenter,
+                          child: _row(app, shown[index]),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+              );
+            },
           ),
         ),
       ],
@@ -200,6 +184,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
   Widget _row(AppModel app, ModelEntry model) {
     final text = app.text;
     final tones = Tones.of(context);
+    final name = modelName(text, model);
     final installed = model.status == 'installed';
     final percent = model.progressPercent;
     final working =
@@ -209,9 +194,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
     final size = fileSize(model.sizeBytes);
     final missing = !installed && !working;
     final damaged = model.status == 'invalid';
-    final repairLabel = text('model_assets.action.repair');
     return Enter(
-      key: model.id == widget.first ? _requested : ValueKey(model.id),
       kind: EnterKind.line,
       child: SizedBox(
         height: 47,
@@ -222,7 +205,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                 alignment: Alignment.centerLeft,
                 child: WordButton(
                   ink: installed || working ? tones.on : tones.label,
-                  label: model.name,
+                  label: name,
                   onTap: working
                       ? null
                       : () {
@@ -232,7 +215,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                   builder: (context, hover, down) => _Grow(
                     share: installed ? 1 : (percent ?? 0) / 100,
                     child: FitText(
-                      modelName(model),
+                      name,
                       size: 33,
                       lines: open ? 2 : 1,
                       height: 1.15,
@@ -268,13 +251,10 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                 ),
               if (model.canDownload)
                 _wide(
-                  damaged
-                      ? '$repairLabel $size'
-                      : installed
+                  installed
                       ? text('model_assets.action.redownload')
                       : '${text('model_assets.action.download')} $size',
                   () => app.run(ModelsDownloadCommand(model: model.id)),
-                  tone: damaged ? KeyTone.warn : KeyTone.normal,
                 ),
               if (model.canDelete)
                 _wide(
@@ -301,7 +281,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                 width: 270,
                 child: _small(
                   damaged
-                      ? '$repairLabel $size'
+                      ? '${text('model_assets.action.redownload')} $size'
                       : '${text('model_assets.action.download')} $size',
                   model.canDownload
                       ? () => app.run(ModelsDownloadCommand(model: model.id))
@@ -317,13 +297,9 @@ class _ModelsSheetState extends State<_ModelsSheet> {
     );
   }
 
-  Widget _wide(
-    String label,
-    VoidCallback onTap, {
-    KeyTone tone = KeyTone.normal,
-  }) => Padding(
+  Widget _wide(String label, VoidCallback onTap) => Padding(
     padding: const EdgeInsets.only(left: 12),
-    child: SizedBox(width: 190, child: _small(label, onTap, tone: tone)),
+    child: SizedBox(width: 190, child: _small(label, onTap)),
   );
 
   Widget _small(

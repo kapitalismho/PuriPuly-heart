@@ -250,7 +250,10 @@
         "dashboard.listen.message": {
           "id": "availability.asset_missing",
           "values": {
-            "model": "Cohere Transcribe 2 Nano Q8_0",
+            "model": {
+              "id": "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+              "values": {}
+            },
             "scope": {
               "id": "availability.scope.peer",
               "values": {}
@@ -267,14 +270,17 @@
         "dashboard.talk.message": {
           "id": "availability.asset_missing",
           "values": {
-            "model": "Cohere Transcribe 2 Nano Q8_0",
+            "model": {
+              "id": "local_stt.model.tinyasr-ko",
+              "values": {}
+            },
             "scope": {
               "id": "availability.scope.self",
               "values": {}
             }
           }
         },
-        "dashboard.talk.needs.id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+        "dashboard.talk.needs.id": "tinyasr-ko",
         "dashboard.talk.needs.kind": "model",
         "dashboard.talk.on": false,
         "dashboard.talk.retry": false,
@@ -435,7 +441,7 @@
         "models.entries.tinyasr-ar.can_download": true,
         "models.entries.tinyasr-ar.can_import": true,
         "models.entries.tinyasr-ar.description": {
-          "id": "model_assets.description.tinyasr_ar",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-ar.failure": null,
@@ -452,7 +458,7 @@
         "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.can_download": true,
         "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.can_import": true,
         "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.description": {
-          "id": "model_assets.description.tinyasr_bg_sr_hr_bs_sl_mk",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.failure": null,
@@ -469,7 +475,7 @@
         "models.entries.tinyasr-el.can_download": true,
         "models.entries.tinyasr-el.can_import": true,
         "models.entries.tinyasr-el.description": {
-          "id": "model_assets.description.tinyasr_el",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-el.failure": null,
@@ -486,7 +492,7 @@
         "models.entries.tinyasr-en-es-it-pt.can_download": true,
         "models.entries.tinyasr-en-es-it-pt.can_import": true,
         "models.entries.tinyasr-en-es-it-pt.description": {
-          "id": "model_assets.description.tinyasr_en_es_it_pt",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-en-es-it-pt.failure": null,
@@ -503,7 +509,7 @@
         "models.entries.tinyasr-en-ru-uk.can_download": true,
         "models.entries.tinyasr-en-ru-uk.can_import": true,
         "models.entries.tinyasr-en-ru-uk.description": {
-          "id": "model_assets.description.tinyasr_en_ru_uk",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-en-ru-uk.failure": null,
@@ -520,7 +526,7 @@
         "models.entries.tinyasr-fr-de.can_download": true,
         "models.entries.tinyasr-fr-de.can_import": true,
         "models.entries.tinyasr-fr-de.description": {
-          "id": "model_assets.description.tinyasr_fr_de",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-fr-de.failure": null,
@@ -537,7 +543,7 @@
         "models.entries.tinyasr-hi-mr-ur.can_download": true,
         "models.entries.tinyasr-hi-mr-ur.can_import": true,
         "models.entries.tinyasr-hi-mr-ur.description": {
-          "id": "model_assets.description.tinyasr_hi_mr_ur",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-hi-mr-ur.failure": null,
@@ -554,7 +560,7 @@
         "models.entries.tinyasr-hu-fi-et.can_download": true,
         "models.entries.tinyasr-hu-fi-et.can_import": true,
         "models.entries.tinyasr-hu-fi-et.description": {
-          "id": "model_assets.description.tinyasr_hu_fi_et",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-hu-fi-et.failure": null,
@@ -571,7 +577,7 @@
         "models.entries.tinyasr-id-ms.can_download": true,
         "models.entries.tinyasr-id-ms.can_import": true,
         "models.entries.tinyasr-id-ms.description": {
-          "id": "model_assets.description.tinyasr_id_ms",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-id-ms.failure": null,
@@ -588,7 +594,7 @@
         "models.entries.tinyasr-ja.can_download": true,
         "models.entries.tinyasr-ja.can_import": true,
         "models.entries.tinyasr-ja.description": {
-          "id": "model_assets.description.tinyasr_ja",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-ja.failure": null,
@@ -605,7 +611,7 @@
         "models.entries.tinyasr-ko.can_download": true,
         "models.entries.tinyasr-ko.can_import": true,
         "models.entries.tinyasr-ko.description": {
-          "id": "model_assets.description.tinyasr_ko",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-ko.failure": null,
@@ -622,7 +628,7 @@
         "models.entries.tinyasr-lt-lv.can_download": true,
         "models.entries.tinyasr-lt-lv.can_import": true,
         "models.entries.tinyasr-lt-lv.description": {
-          "id": "model_assets.description.tinyasr_lt_lv",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-lt-lv.failure": null,
@@ -639,7 +645,7 @@
         "models.entries.tinyasr-nl-sv-no-da-is-af.can_download": true,
         "models.entries.tinyasr-nl-sv-no-da-is-af.can_import": true,
         "models.entries.tinyasr-nl-sv-no-da-is-af.description": {
-          "id": "model_assets.description.tinyasr_nl_sv_no_da_is_af",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-nl-sv-no-da-is-af.failure": null,
@@ -656,7 +662,7 @@
         "models.entries.tinyasr-pl-cs-sk.can_download": true,
         "models.entries.tinyasr-pl-cs-sk.can_import": true,
         "models.entries.tinyasr-pl-cs-sk.description": {
-          "id": "model_assets.description.tinyasr_pl_cs_sk",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-pl-cs-sk.failure": null,
@@ -673,7 +679,7 @@
         "models.entries.tinyasr-ro-sq.can_download": true,
         "models.entries.tinyasr-ro-sq.can_import": true,
         "models.entries.tinyasr-ro-sq.description": {
-          "id": "model_assets.description.tinyasr_ro_sq",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-ro-sq.failure": null,
@@ -690,7 +696,7 @@
         "models.entries.tinyasr-th-lo.can_download": true,
         "models.entries.tinyasr-th-lo.can_import": true,
         "models.entries.tinyasr-th-lo.description": {
-          "id": "model_assets.description.tinyasr_th_lo",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-th-lo.failure": null,
@@ -707,7 +713,7 @@
         "models.entries.tinyasr-tr-az.can_download": true,
         "models.entries.tinyasr-tr-az.can_import": true,
         "models.entries.tinyasr-tr-az.description": {
-          "id": "model_assets.description.tinyasr_tr_az",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-tr-az.failure": null,
@@ -724,7 +730,7 @@
         "models.entries.tinyasr-vi.can_download": true,
         "models.entries.tinyasr-vi.can_import": true,
         "models.entries.tinyasr-vi.description": {
-          "id": "model_assets.description.tinyasr_vi",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-vi.failure": null,
@@ -741,7 +747,7 @@
         "models.entries.tinyasr-zh.can_download": true,
         "models.entries.tinyasr-zh.can_import": true,
         "models.entries.tinyasr-zh.description": {
-          "id": "model_assets.description.tinyasr_zh",
+          "id": "model_assets.description.tinyasr",
           "values": {}
         },
         "models.entries.tinyasr-zh.failure": null,
@@ -776,7 +782,7 @@
           "id": "dashboard.local_stt_notice_missing_model",
           "values": {
             "model": {
-              "id": "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+              "id": "local_stt.model.tinyasr-ko",
               "values": {}
             }
           }
@@ -784,6 +790,14 @@
         "notices.local_stt.progress_percent": null,
         "notices.local_stt.tone": "warning",
         "notices.local_stt.working": false,
+        "notices.vrchat_osc.action": null,
+        "notices.vrchat_osc.message": {
+          "id": "dashboard.vrchat_osc_disabled",
+          "values": {}
+        },
+        "notices.vrchat_osc.progress_percent": null,
+        "notices.vrchat_osc.tone": "warning",
+        "notices.vrchat_osc.working": false,
         "osc.availability": "available",
         "osc.discovered": false,
         "osc.effective_mode": "manual",
@@ -799,9 +813,12 @@
         "presets.active_slot": 1,
         "presets.slots.1.active": true,
         "presets.slots.1.alias": "",
-        "presets.slots.1.needs.id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+        "presets.slots.1.needs.id": "tinyasr-ko",
         "presets.slots.1.needs.kind": "model",
-        "presets.slots.1.reasons.availability.asset_missing.values.model": "Cohere Transcribe 2 Nano Q8_0",
+        "presets.slots.1.reasons.availability.asset_missing.values.model": {
+          "id": "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+          "values": {}
+        },
         "presets.slots.1.reasons.availability.asset_missing.values.scope": {
           "id": "availability.scope.peer",
           "values": {}

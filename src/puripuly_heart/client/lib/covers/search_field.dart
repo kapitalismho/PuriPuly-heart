@@ -7,41 +7,30 @@ import '../ui/kit.dart';
 class SearchField extends StatelessWidget {
   const SearchField({
     super.key,
+    required this.label,
     required this.controller,
-    required this.hint,
     required this.onChanged,
   });
 
+  final String label;
   final TextEditingController controller;
-  final String hint;
-  final VoidCallback onChanged;
+  final ValueChanged<String> onChanged;
 
   @override
-  Widget build(BuildContext context) => Well(
-    height: 58,
-    padding: const EdgeInsets.fromLTRB(22, 4, 14, 0),
-    child: Row(
-      children: [
-        Expanded(
-          child: Entry(
-            controller: controller,
-            size: 24,
-            hintSize: 22,
-            hint: hint,
-            onChanged: (_) => onChanged(),
-          ),
-        ),
-        if (controller.text.isNotEmpty)
-          WordButton(
-            label: context.app.text('model_assets.action.cancel'),
+  Widget build(BuildContext context) => LabelField(
+    label: label,
+    controller: controller,
+    onChanged: onChanged,
+    trailing: controller.text.isEmpty
+        ? null
+        : WordButton(
+            label: context.app.text('search.clear'),
             onTap: () {
               controller.clear();
-              onChanged();
+              onChanged('');
             },
             builder: (context, hover, down) =>
-                const DrawnIcon(Drawn.cross, size: 24),
+                const DrawnIcon(Drawn.cross, size: 30),
           ),
-      ],
-    ),
   );
 }

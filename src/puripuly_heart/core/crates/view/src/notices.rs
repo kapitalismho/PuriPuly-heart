@@ -7,12 +7,6 @@ use crate::status::{
     NoticeStatus, RecognitionNotice,
 };
 
-const NAMED_RECOGNITION_MODELS: [&str; 4] = [
-    "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
-    "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
-    "fun-asr-nano-2512-q8-0-transcribe-cpu",
-    "kanaria-v1.0-ja-q8",
-];
 const WORK_FIRST: [&str; 3] = ["managed_gemma", "gpu", "local_stt"];
 
 #[derive(Clone, Debug, Default)]
@@ -84,12 +78,7 @@ fn notice(id: &str, message: Message, tone: &str) -> Notice {
 
 fn recognition(status: &RecognitionNotice) -> Notice {
     let about = |key: &str, model: &str| {
-        let message = Message::new(format!("dashboard.local_stt_notice_{key}"));
-        if NAMED_RECOGNITION_MODELS.contains(&model) {
-            message.with("model", Message::new(format!("local_stt.model.{model}")))
-        } else {
-            message.with("model", display_name(model))
-        }
+        Message::new(format!("dashboard.local_stt_notice_{key}")).with("model", display_name(model))
     };
     let plain = |key: &str| Message::new(format!("dashboard.local_stt_notice_{key}"));
     let (message, tone) = match status {

@@ -188,7 +188,6 @@ mod tiny_tests {
             ("it", "it", "tinyasr-en-es-it-pt"),
             ("pt", "pt", "tinyasr-en-es-it-pt"),
             ("ja", "ja", "tinyasr-ja"),
-            ("ko", "ko", "tinyasr-ko"),
             ("fr", "fr", "tinyasr-fr-de"),
             ("de", "de", "tinyasr-fr-de"),
             ("ru", "ru", "tinyasr-en-ru-uk"),
@@ -201,9 +200,15 @@ mod tiny_tests {
             assert!(Model::from_package_id(pack).is_some());
         }
         assert_eq!(Model::chosen("local_tinyasr", "ca"), None);
-        for lang in ["th", "id", "ms"] {
+        for lang in ["ko", "vi", "th", "id", "ms"] {
             assert!(
                 matches!(Model::chosen("local_cpu_auto", lang), Some(Model::Tiny(_, code)) if code == lang)
+            );
+        }
+        for lang in ["ko", "vi"] {
+            assert_eq!(
+                Model::chosen("local_cohere_nano", lang),
+                Some(Model::CohereNano)
             );
         }
         assert_ne!(

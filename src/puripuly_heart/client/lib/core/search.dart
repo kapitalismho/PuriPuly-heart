@@ -27,6 +27,14 @@ List<String> languagesMatching(
   ];
 }
 
+String modelName(Catalog text, ModelEntry model) {
+  final key = 'local_stt.model.${model.id}';
+  final name = text.has(key) ? text(key) : model.name;
+  return name.replaceFirst(_build, '');
+}
+
+final _build = RegExp(r'\s(?:Q\d\S*|QAT\s.*)$');
+
 List<ModelEntry> modelsMatching(
   Catalog text,
   List<ModelEntry> models,
@@ -45,6 +53,7 @@ List<ModelEntry> modelsMatching(
 
 String _about(Catalog text, ModelEntry model) => [
   model.name,
+  modelName(text, model),
   if (model.description case final about?) text.message(about),
 ].join(' ').toLowerCase();
 

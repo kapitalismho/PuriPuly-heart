@@ -16,11 +16,15 @@ pub enum Package {
     LlamaCuda,
 }
 
-pub const CPU_AUTO: [Package; 4] = [
+pub const CPU_AUTO: [Package; 8] = [
     Package::CohereNano,
     Package::GigaAm,
     Package::FunAsrNano,
     Package::Kanaria,
+    Package::TinyAsr(Pack::Ko),
+    Package::TinyAsr(Pack::IdMs),
+    Package::TinyAsr(Pack::ThLo),
+    Package::TinyAsr(Pack::Vi),
 ];
 
 impl Package {

@@ -3426,8 +3426,18 @@ async fn an_install_without_names_gets_only_the_cpu_models_in_use() {
     const FUN: &str = "fun-asr-nano-2512-q8-0-transcribe-cpu";
     const KANARIA: &str = "kanaria-v1.0-ja-q8";
     type Side = (SttProvider, &'static str);
-    let cases: [(Side, Side, &[&str]); 9] = [
-        ((LocalCpuAuto, "ko"), (LocalCpuAuto, "en"), &[COHERE]),
+    let cases: [(Side, Side, &[&str]); 11] = [
+        (
+            (LocalCpuAuto, "ko"),
+            (LocalCpuAuto, "en"),
+            &["tinyasr-ko", COHERE],
+        ),
+        (
+            (LocalCohereNano, "ko"),
+            (LocalCpuAuto, "vi"),
+            &[COHERE, "tinyasr-vi"],
+        ),
+        ((LocalCpuAuto, "en"), (LocalCpuAuto, "fr"), &[COHERE]),
         (
             (LocalCpuAuto, "id"),
             (LocalTinyAsr, "ms"),
@@ -3564,7 +3574,10 @@ async fn a_missing_automatic_model_is_announced_for_peer_when_self_is_installed(
         notice["message"]["id"],
         "dashboard.local_stt_notice_missing_model"
     );
-    assert_eq!(notice["message"]["values"]["model"], Pack::ThLo.info().name);
+    assert_eq!(
+        notice["message"]["values"]["model"]["id"],
+        "local_stt.model.tinyasr-th-lo"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

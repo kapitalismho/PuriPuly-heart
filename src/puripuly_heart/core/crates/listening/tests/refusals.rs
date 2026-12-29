@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
 
 use puripuly_base::{Channel, Time};
 use puripuly_listening::machine::{Effect, Event, Machine};
 use puripuly_listening::{Hearer, Phase, Plan, Reason, Trouble};
+use puripuly_models::CPU_AUTO;
 use puripuly_secrets::{Backend, Secret, SecretStore};
-use puripuly_settings::{Settings, SttProvider};
+use puripuly_settings::{LANGUAGES, Settings, SttProvider};
 
 static WITHOUT_KEYS: LazyLock<()> = LazyLock::new(|| {
     let names = std::env::vars().map(|(name, _)| name);
@@ -111,9 +113,14 @@ fn automatic_cpu_recognition_obtains_one_model_for_each_side() {
         (
             "vi",
             "ru",
+            ["tinyasr-vi", "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"],
+        ),
+        (
+            "en",
+            "ko",
             [
                 "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
-                "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+                "tinyasr-ko",
             ],
         ),
         ("th", "ms", ["tinyasr-th-lo", "tinyasr-id-ms"]),
@@ -126,6 +133,18 @@ fn automatic_cpu_recognition_obtains_one_model_for_each_side() {
             assert_eq!(ids, [model], "{own} {peer}");
         }
     }
+}
+
+#[test]
+fn setup_provides_every_automatic_cpu_model() {
+    let mut settings = Settings::default();
+    settings.intent.stt.provider = SttProvider::LocalCpuAuto;
+    let mut needed = BTreeSet::new();
+    for language in LANGUAGES {
+        settings.intent.languages.source_language = language.code.into();
+        needed.extend(Hearer::new(&settings, Channel::Own).packages());
+    }
+    assert_eq!(needed, BTreeSet::from(CPU_AUTO));
 }
 
 #[tokio::test]

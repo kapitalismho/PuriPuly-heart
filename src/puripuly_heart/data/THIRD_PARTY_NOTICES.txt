@@ -411,29 +411,10 @@ alongside the DLL under transducer_asr_worker\. TinyASR does not use this runtim
 
 TinyASR 0.1.0 and TinyASR INT4 language packs
 
-Engine library: tinyasr 0.1.0 by dkaraush
-Source: https://github.com/dkaraush/tinyasr
-Crate archive: https://crates.io/api/v1/crates/tinyasr/0.1.0/download
-Crate registry checksum: 535bb570b41437c9e33f180bcd2a36182c0c6a312b115cfb6cdaa7f48ab85a22
-Crate license metadata: GPL-3.0-or-later.
-The full GNU General Public License version 3 text is installed in the tinyasr
-section of puripuly_heart\data\licenses\RUST-CRATES.txt.
-
-Model repository: https://huggingface.co/TelegramMessenger/TinyASR
-Pinned revision: 7a22af6ecb5b28aab96afb92be6b528b079a4d7d
-Model card license field: gpl-3.0
-The upstream tinyasr README states that the library and its model files are
-licensed under GNU GPL v3.0 or later. The exact model files, byte sizes and
-SHA-256 values are recorded in
-puripuly_heart\data\licenses\TINYASR-NOTICE.txt.
-
-The language packs are not bundled in the installer or source tree. The
-application lists them in its pinned model catalog and downloads only selected
-packs on demand for Self or Peer recognition. The engine is built into
-TransducerASRWorker.exe, the CPU worker program shared with Kanaria.
-In TinyASR mode the worker checks the archive's SHA-256 before decompression and
-runs as its own process launched by PuriPuly Heart. The worker and its Core
-integration are licensed AGPL-3.0-or-later as part of this project.
+The TinyASR engine is built into TransducerASRWorker.exe, shared with Kanaria.
+The worker and its Core integration are licensed AGPL-3.0-or-later as part
+of this project. For the upstream engine and model sources, licenses and
+pinned checksums, see puripuly_heart\data\licenses\TINYASR-NOTICE.txt.
 
 ----
 

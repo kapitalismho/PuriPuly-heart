@@ -204,9 +204,11 @@ fn automatic_cpu_recognition_needs_only_the_model_of_its_language() {
         "zh-CN" | "zh-TW" => Some("fun-asr-nano-2512-q8-0-transcribe-cpu"),
         "ja" => Some("kanaria-v1.0-ja-q8"),
         "ru" => Some("gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"),
-        "ar" | "de" | "el" | "en" | "es" | "fr" | "it" | "ko" | "nl" | "pl" | "pt" | "vi" => {
+        "ar" | "de" | "el" | "en" | "es" | "fr" | "it" | "nl" | "pl" | "pt" => {
             Some("cohere-transcribe-2.0-nano-q8-0-transcribe-cpu")
         }
+        "ko" => Some("tinyasr-ko"),
+        "vi" => Some("tinyasr-vi"),
         "th" => Some("tinyasr-th-lo"),
         "id" | "ms" => Some("tinyasr-id-ms"),
         _ => None,

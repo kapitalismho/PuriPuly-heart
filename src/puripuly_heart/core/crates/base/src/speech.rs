@@ -19,7 +19,7 @@ pub fn cpu_provider(base: &str) -> Option<&'static str> {
         "zh" => Some("local_fun_asr_nano"),
         "ja" => Some("local_kanaria_ja"),
         "ru" => Some("local_gigaam"),
-        "id" | "ms" | "th" => Some("local_tinyasr"),
+        "id" | "ko" | "ms" | "th" | "vi" => Some("local_tinyasr"),
         _ if COHERE_LANGUAGES.contains(&base) => Some("local_cohere_nano"),
         _ => None,
     }

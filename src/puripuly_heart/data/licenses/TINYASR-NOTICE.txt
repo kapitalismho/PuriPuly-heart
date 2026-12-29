@@ -14,8 +14,8 @@ Model card license field: gpl-3.0
 The upstream tinyasr README states that the library and its model files are
 licensed under GNU GPL v3.0 or later.
 
-The language archives below are not bundled in the installer. They are
-listed in the application's pinned model catalog and downloaded on demand.
+The language archives below are not bundled in the installer. Setup can
+download the CPU Auto models. Other packs are available in the model manager.
 TransducerASRWorker.exe, the worker program shared with Kanaria,
 verifies the archive SHA-256 before decompression in TinyASR mode and runs as
 its own process launched by PuriPuly Heart.
