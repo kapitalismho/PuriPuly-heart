@@ -60,12 +60,46 @@ class _LanguageSheet extends StatefulWidget {
   State<_LanguageSheet> createState() => _LanguageSheetState();
 }
 
+const _columns = 3;
+const _rows = 3;
+const _gap = 34.0;
+const _margin = 12.0;
+
+GridView languageGrid({
+  required LeafController controller,
+  required double height,
+  required int count,
+  required IndexedWidgetBuilder itemBuilder,
+}) {
+  final lines = math.max(1, (count / _columns).ceil());
+  final leaves = (lines / _rows).ceil();
+  final pitch = controller.step / _rows;
+  return GridView.builder(
+    controller: controller,
+    physics: const NeverScrollableScrollPhysics(),
+    clipBehavior: Clip.none,
+    padding: EdgeInsets.fromLTRB(
+      _margin,
+      _margin,
+      _margin,
+      math.max(
+        0,
+        height - _margin + _gap + ((leaves - 1) * _rows - lines) * pitch,
+      ),
+    ),
+    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: _columns,
+      mainAxisExtent: pitch - _gap,
+      mainAxisSpacing: _gap,
+      crossAxisSpacing: 20,
+    ),
+    itemCount: count,
+    itemBuilder: itemBuilder,
+  );
+}
+
 class _LanguageSheetState extends State<_LanguageSheet> {
   static const _hints = 'peer_expected_languages';
-  static const _columns = 3;
-  static const _rows = 3;
-  static const _gap = 34.0;
-  static const _margin = 12.0;
   static const _leaf = 684.0;
 
   late final Set<String> _used;
@@ -87,7 +121,8 @@ class _LanguageSheetState extends State<_LanguageSheet> {
     if (_field == 'languages.peer_source') {
       return widget.choosing['recognition.peer'] == 'local_tinyasr';
     }
-    if (_field == 'languages.source' || _field == 'languages.secondary_source') {
+    if (_field == 'languages.source' ||
+        _field == 'languages.secondary_source') {
       return widget.choosing['recognition.self'] == 'local_tinyasr';
     }
     return false;
@@ -273,7 +308,8 @@ class _LanguageSheetState extends State<_LanguageSheet> {
     final entries = _filteredEntries(app);
     final tinyMode = _isTinyAsrSource;
     final bannerCode = tinyMode
-        ? (_pendingDownloadCode ?? (chosen.isNotEmpty && chosen != 'auto' ? chosen : null))
+        ? (_pendingDownloadCode ??
+              (chosen.isNotEmpty && chosen != 'auto' ? chosen : null))
         : null;
     final bannerEntry = bannerCode == null
         ? null
@@ -315,8 +351,6 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       ];
     }
 
-    final lines = math.max(1, (entries.length / _columns).ceil());
-    final leaves = math.max(1, (lines / _rows).ceil());
     final searchTop = _source ? 126.0 : 0.0;
     final bannerTop = searchTop + 72.0;
     return Stack(
@@ -445,35 +479,10 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                       child: ScrollConfiguration(
                         behavior: const PlainScroll(),
                         child: LayoutBuilder(
-                          builder: (context, box) => GridView.builder(
+                          builder: (context, box) => languageGrid(
                             controller: _leaves,
-                            physics: tinyMode
-                                ? const ClampingScrollPhysics()
-                                : const NeverScrollableScrollPhysics(),
-                            clipBehavior: Clip.none,
-                            padding: EdgeInsets.fromLTRB(
-                              _margin,
-                              _margin,
-                              _margin,
-                              tinyMode
-                                  ? 32
-                                  : math.max(
-                                      0,
-                                      box.maxHeight -
-                                          _margin +
-                                          _gap +
-                                          ((leaves - 1) * _rows - lines) *
-                                              pitch,
-                                    ),
-                            ),
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: _columns,
-                                  mainAxisExtent: pitch - _gap,
-                                  mainAxisSpacing: _gap,
-                                  crossAxisSpacing: 20,
-                                ),
-                            itemCount: entries.length,
+                            height: box.maxHeight,
+                            count: entries.length,
                             itemBuilder: (context, at) {
                               final code = entries[at];
                               final option = options[code];
@@ -534,10 +543,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
 }
 
 class _TinyAsrDownloadBar extends StatelessWidget {
-  const _TinyAsrDownloadBar({
-    required this.languageCode,
-    required this.entry,
-  });
+  const _TinyAsrDownloadBar({required this.languageCode, required this.entry});
 
   final String languageCode;
   final ModelEntry entry;
