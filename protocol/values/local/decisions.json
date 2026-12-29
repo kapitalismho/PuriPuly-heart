@@ -31,9 +31,9 @@
   {
    "provider": "local_cpu_auto",
    "language": "ko",
-   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "model": "tinyasr-ko",
    "manual": "ko",
-   "auto": "ko"
+   "auto": null
   },
   {
    "provider": "local_cpu_auto",
@@ -73,14 +73,16 @@
   {
    "provider": "local_cpu_auto",
    "language": "vi",
-   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
-   "manual": "vi",
-   "auto": "vi"
+   "model": "tinyasr-vi",
+   "manual": null,
+   "auto": null
   },
   {
    "provider": "local_cpu_auto",
    "language": "th",
-   "model": null
+   "model": "tinyasr-th-lo",
+   "manual": null,
+   "auto": null
   },
   {
    "provider": "local_cpu_auto",

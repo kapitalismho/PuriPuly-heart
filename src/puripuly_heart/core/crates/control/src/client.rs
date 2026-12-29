@@ -24,7 +24,7 @@ use crate::sound::By;
 use crate::{accounts, link, machines, service, sound, work};
 
 const FAILED: &str = "operation.failed";
-const LOCAL_RECOGNITION: &str = "local_cpu_auto";
+pub(crate) const LOCAL_RECOGNITION: &str = "local_cpu_auto";
 const TRANSFERS: [&str; 2] = ["models.download", "models.import"];
 const SIGN_IN: &str = "accounts.sign_in";
 const CHAT: &str = "chat.send";

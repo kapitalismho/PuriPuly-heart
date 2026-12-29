@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from benchmarks.asr import adapters, runtime_contract
+from benchmarks.asr import adapters, runtime_contract, score
 
 ROOT = Path(__file__).resolve().parents[2]
 BENCHMARK = ROOT / "benchmarks/asr"
@@ -64,7 +64,7 @@ def test_primary_registry_pins_three_workers_and_keeps_existing_cells():
     kanaria = MODELS["kanaria-ja"]
     assert kanaria["model_id"] == "kanaria-v1.0-ja-q8"
     assert kanaria["worker"]["executable"] == (
-        "build/kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe"
+        "build/transducer_asr_worker/TransducerASRWorker.exe"
     )
     assert kanaria["worker"]["beam_size"] == 4
     assert kanaria["worker"]["hints"] == "supported"
@@ -94,7 +94,7 @@ def test_primary_registry_pins_three_workers_and_keeps_existing_cells():
 def test_worker_commands_use_declared_paths_and_optional_hotwords_header(tmp_path):
     runtimes = {
         "worker_python": tmp_path / "worker-python.exe",
-        "kanaria_worker": tmp_path / "kanaria.exe",
+        "transducer_worker": tmp_path / "kanaria.exe",
     }
     parakeet, parakeet_files = adapters.worker_command(
         MODELS["parakeet-ja-sherpa204"], tmp_path / "model", tmp_path / "app", runtimes
@@ -325,3 +325,9 @@ def test_provenance_fallbacks_keep_dev_profile_settings():
     assert gguf["itn_policy"] == "on when supported by loaded CPU model"
     explicit = benchmark_run.provenance({"adapter": "worker", "provenance": {"engine": "explicit"}})
     assert explicit == {"engine": "explicit"}
+
+
+def test_southeast_asian_scoring_preserves_tones_and_word_boundaries():
+    assert score.accuracy("กี่ คำ", "กีคำ", "th") == (5, 1)
+    assert score.accuracy("Bánh mì!", "ba\u0301nh mi", "vi") == (2, 1)
+    assert score.accuracy("Halo, dunia!", "halo", "id") == (2, 1)

@@ -99,7 +99,7 @@ jobs:
         shell: pwsh
         env:
           ASR_LLVM_CONFIG: ${{ hashFiles('.github/actions/setup-asr-llvm/action.yml') }}
-          NATIVE_BUILD_CONFIG: ${{ hashFiles('rust-toolchain.toml', '.cargo/config', '.cargo/config.toml', 'scripts/ci/build-native-release-artifacts.ps1', 'scripts/ci/build-asr-worker-release.ps1', 'scripts/ci/build-voice-input-release.ps1', 'src/puripuly_heart/asr_worker/build.rs', 'src/puripuly_heart/asr_worker/cmake/**', 'src/puripuly_heart/core/crates/*/Cargo.toml', 'src/puripuly_heart/core/crates/*/build.rs', 'src/puripuly_heart/overlay/build.rs', 'src/puripuly_heart/voice_input/build.rs', 'src/puripuly_heart/windows_version.rs') }}
+          NATIVE_BUILD_CONFIG: ${{ hashFiles('rust-toolchain.toml', '.cargo/config', '.cargo/config.toml', 'scripts/ci/build-native-release-artifacts.ps1', 'scripts/ci/build-asr-worker-release.ps1', 'scripts/ci/build-voice-input-release.ps1', 'scripts/ci/build-transducer-asr-worker-release.ps1', 'src/puripuly_heart/asr_worker/build.rs', 'src/puripuly_heart/asr_worker/cmake/**', 'src/puripuly_heart/core/crates/*/Cargo.toml', 'src/puripuly_heart/core/crates/*/build.rs', 'src/puripuly_heart/overlay/build.rs', 'src/puripuly_heart/voice_input/build.rs', 'src/puripuly_heart/transducer_asr_worker/build.rs', 'src/puripuly_heart/windows_version.rs') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -133,11 +133,11 @@ jobs:
               or name in ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "CL", "_CL_", "LINK", "_LINK_")
           })
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              for crate, target_dir in (("core", "core"), ("asr_worker", "asr"), ("overlay", "overlay-target"), ("voice_input", "overlay-target")):
+              for crate, target_dir in (("core", "core"), ("asr_worker", "asr"), ("overlay", "overlay-target"), ("voice_input", "overlay-target"), ("transducer_asr_worker", "transducer-asr")):
                   root = Path("src/puripuly_heart") / crate
                   manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
                   lock = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
-                  package = manifest.get("workspace", manifest)["package"]
+                  package = (manifest if "package" in manifest else manifest["workspace"])["package"]
                   version = package.pop("version")
                   for entry in lock["package"]:
                       if entry["version"] == version and "source" not in entry:
@@ -170,6 +170,15 @@ jobs:
         with:
           path: ${{ env.NATIVE_BUILD_ROOT }}\overlay-target
           key: native-release-overlay-v1-${{ steps.compiler-cache.outputs.overlay }}-${{ steps.compiler-cache.outputs.voice_input }}
+
+      - name: Cache transducer ASR worker compilation
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ${{ env.NATIVE_BUILD_ROOT }}\transducer-asr
+            ${{ env.CARGO_HOME }}\git\db\parapper-asr-*
+            ${{ env.CARGO_HOME }}\git\checkouts\parapper-asr-*
+          key: native-release-transducer-asr-v1-${{ steps.compiler-cache.outputs.transducer_asr_worker }}
 
       - name: Prepare pinned portable Inno Setup
         shell: pwsh

@@ -4,7 +4,7 @@ use puripuly_base::speech::SourceLanguage;
 use puripuly_base::{Channel, Failure, FailureCategory};
 use puripuly_direct::Languages;
 use puripuly_local::{Model, Place};
-use puripuly_models::{CPU_AUTO, Package};
+use puripuly_models::Package;
 use puripuly_secrets::{Secret, SecretStore, names};
 use puripuly_services::vocabulary;
 use puripuly_settings::{
@@ -216,14 +216,10 @@ impl Hearer {
         let Self::Recognizer(description) = self else {
             return Vec::new();
         };
-        match (&description.provider, &description.service) {
-            (SttProvider::LocalCpuAuto, _) => CPU_AUTO.to_vec(),
-            (
-                _,
-                Service::Local {
-                    model: Some(model), ..
-                },
-            ) => Package::from_id(model.id()).into_iter().collect(),
+        match &description.service {
+            Service::Local {
+                model: Some(model), ..
+            } => Package::from_id(model.id()).into_iter().collect(),
             _ => Vec::new(),
         }
     }

@@ -448,13 +448,13 @@ impl Desk {
         let ours = self
             .setup
             .as_ref()
-            .is_some_and(|setup| setup.model == model);
+            .is_some_and(|setup| setup.model.id() == model.id());
         let stopping = matches!(self.phase, Phase::Stopping(_));
         let unopened = matches!(self.phase, Phase::Empty | Phase::Looking { .. });
         let used = self
             .tenants
             .iter()
-            .any(|tenant| tenant.setup.model == model)
+            .any(|tenant| tenant.setup.model.id() == model.id())
             || ours && !stopping && self.phase != Phase::Empty && self.is_held();
         if used {
             effects.push(Effect::Released(number, false));
@@ -700,7 +700,9 @@ impl Desk {
     }
 
     fn load(&mut self, now: Time, route: Route, model: Model, effects: &mut Vec<Effect>) {
-        let limit = if model == Model::Kanaria {
+        let limit = if matches!(model, Model::Tiny(..)) {
+            200_000
+        } else if model == Model::Kanaria {
             KANARIA_LOAD_LIMIT_MS
         } else {
             LOAD_LIMIT_MS
@@ -886,5 +888,107 @@ fn cancel(running: &mut Running, effects: &mut Vec<Effect>) {
     if !running.cancelled {
         running.cancelled = true;
         effects.push(Effect::Cancel(running.job.id));
+    }
+}
+
+#[cfg(test)]
+mod tiny_lifecycle {
+    use super::*;
+
+    fn tiny(language: &str) -> Model {
+        Model::chosen("local_tinyasr", language).unwrap()
+    }
+
+    fn open(tenant: TenantId, language: &'static str) -> Event {
+        Event::Open {
+            tenant,
+            setup: Setup {
+                model: tiny(language),
+                device: "cpu".into(),
+                words: [].into(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_shared_pack_cannot_be_released_by_another_language() {
+        let mut desk = Desk::new(Place::Cpu);
+        desk.on_event(Time(0), open(1, "es"));
+        desk.on_event(Time(1), Event::Loaded);
+        let release = |model| Event::Release { number: 2, model };
+        assert!(
+            desk.on_event(Time(2), release(tiny("en")))
+                .contains(&Effect::Released(2, false))
+        );
+        assert!(
+            desk.on_event(Time(3), release(tiny("ja")))
+                .contains(&Effect::Released(2, true))
+        );
+    }
+
+    #[test]
+    fn withdrawn_audio_cannot_answer_the_next_job() {
+        let mut desk = Desk::new(Place::Cpu);
+        desk.on_event(Time(0), open(1, "en"));
+        desk.on_event(Time(1), Event::Loaded);
+        let first = JobId {
+            tenant: 1,
+            number: 1,
+        };
+        let next = JobId {
+            tenant: 1,
+            number: 2,
+        };
+        let submit = |job| Event::Submit {
+            job,
+            expires: Time(1000),
+            preview: false,
+        };
+        assert!(
+            desk.on_event(Time(2), submit(first))
+                .contains(&Effect::Decode(first))
+        );
+        assert!(
+            desk.on_event(Time(3), Event::Withdraw(first))
+                .contains(&Effect::Cancel(first))
+        );
+        assert!(
+            !desk
+                .on_event(Time(4), submit(next))
+                .contains(&Effect::Decode(next))
+        );
+        let result = Event::Answered(Ok(Heard {
+            text: "stale".into(),
+            language: None,
+            took: Duration::ZERO,
+        }));
+        let effects = desk.on_event(Time(5), result);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Answer(..))));
+        assert!(effects.contains(&Effect::Decode(next)));
+    }
+
+    #[test]
+    fn restart_reloads_the_same_language_and_switch_waits_for_exit() {
+        let mut desk = Desk::new(Place::Cpu);
+        desk.on_event(Time(0), open(1, "ja"));
+        desk.on_event(Time(1), Event::Loaded);
+        let exit = Event::Exited(Trouble::new("worker_closed"));
+        let effects = desk.on_event(Time(2), exit.clone());
+        assert!(effects.contains(&Effect::Load(Route::Cpu, tiny("ja"))));
+        desk.on_event(Time(3), Event::Loaded);
+        desk.on_event(Time(4), Event::Leave(1));
+        let effects = desk.on_event(Time(5), open(2, "ko"));
+        assert!(effects.contains(&Effect::Close));
+        assert!(!effects.contains(&Effect::Spawn(Route::Cpu)));
+        assert!(
+            desk.on_event(Time(6), exit)
+                .contains(&Effect::Load(Route::Cpu, tiny("ko")))
+        );
+        desk.on_event(Time(7), Event::Loaded);
+        desk.on_event(Time(8), Event::Leave(2));
+        assert!(
+            desk.on_event(Time(8 + KEEP_MS), Event::Tick)
+                .contains(&Effect::Close)
+        );
     }
 }

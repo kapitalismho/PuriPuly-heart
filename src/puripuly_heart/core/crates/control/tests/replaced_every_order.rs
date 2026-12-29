@@ -8,13 +8,13 @@ use puripuly_base::{Channel, Failure, FailureCategory, Time};
 use puripuly_control::replaced::Replaced;
 use puripuly_listening::machine::{Effect, Event, Machine, Standing};
 use puripuly_listening::{Hearer, Plan, Source, State, ear};
-use puripuly_models::{CPU_AUTO, Package};
+use puripuly_models::Package;
 use puripuly_settings::{Settings, SttProvider};
 use quint_connect::{Driver, Result, Step, quint_run, switch};
 use serde::Deserialize;
 
 const LIMIT: usize = 400_000;
-const AUTO: &str = "local_cpu_auto";
+const WITHOUT_FILES: &str = "local_tinyasr";
 
 #[derive(Clone, Debug)]
 enum Change {
@@ -213,7 +213,7 @@ impl Trial {
                 }
             }
             Input::Obtained => {
-                let missing = world.obtains.take()? == CPU_AUTO;
+                let missing = matches!(world.obtains.take()?[..], [Package::TinyAsr(_)]);
                 let result = if missing { Err(failure()) } else { Ok(()) };
                 self.tell(&mut world, Event::Obtained(result));
             }
@@ -353,7 +353,7 @@ fn uses(settings: &Settings, channel: Channel) -> &str {
 }
 
 fn neither_works(settings: &Settings, channel: Channel) -> bool {
-    ["local_qwen_gpu", AUTO].contains(&uses(settings, channel))
+    ["local_qwen_gpu", WITHOUT_FILES].contains(&uses(settings, channel))
 }
 
 fn only_english_works(settings: &Settings, channel: Channel) -> bool {
@@ -416,7 +416,7 @@ fn two_recognizers_that_fail_give_way_to_the_one_that_served() {
     explore(
         &[
             Recognizer(SttProvider::LocalQwenGpu, "Vulkan1"),
-            Recognizer(SttProvider::LocalCpuAuto, "Vulkan2"),
+            Recognizer(SttProvider::LocalTinyAsr, "Vulkan2"),
             Language("ru"),
         ],
         neither_works,
@@ -430,7 +430,7 @@ fn a_recognizer_that_works_is_never_taken_back_for_one_that_failed_before_it() {
         let changes = [
             Recognizer(nano.clone(), "Vulkan2"),
             Recognizer(SttProvider::LocalQwenGpu, "Vulkan1"),
-            Recognizer(SttProvider::LocalCpuAuto, "Vulkan1"),
+            Recognizer(SttProvider::LocalTinyAsr, "Vulkan1"),
         ];
         let trial = Trial::new(channel, &changes, neither_works);
         trial.explore(|world| {
@@ -446,7 +446,7 @@ fn a_recognizer_that_works_is_never_taken_back_for_one_that_failed_before_it() {
 fn going_back_oneself_leaves_nothing_to_put_back() {
     explore(
         &[
-            Recognizer(SttProvider::LocalCpuAuto, "Vulkan1"),
+            Recognizer(SttProvider::LocalTinyAsr, "Vulkan1"),
             Recognizer(SttProvider::LocalGigaam, "Vulkan0"),
             Recognizer(SttProvider::LocalQwenGpu, "Vulkan2"),
         ],
@@ -514,7 +514,7 @@ struct Replay {
 const RECOGNIZERS: [SttProvider; 3] = [
     SttProvider::LocalGigaam,
     SttProvider::LocalQwenGpu,
-    SttProvider::LocalCpuAuto,
+    SttProvider::LocalTinyAsr,
 ];
 const LANGUAGES: [&str; 2] = ["en", "ru"];
 

@@ -19,14 +19,14 @@ struct Folder(PathBuf);
 
 impl Packages for Folder {
     fn installed(&self, model: Model) -> Waiting<'_, Option<Files>> {
-        let folder = self.0.join(model.id());
         Box::pin(async move {
+            let folder = std::fs::canonicalize(self.0.join(model.id())).ok()?;
             let model = std::fs::read_dir(&folder)
                 .ok()?
                 .filter_map(|entry| Some(entry.ok()?.path()))
                 .find(|path| {
                     path.extension()
-                        .is_some_and(|kind| kind == "gguf" || kind == "txt")
+                        .is_some_and(|kind| kind == "gguf" || kind == "txt" || kind == "gz")
                 })?;
             Some(Files { folder, model })
         })
@@ -194,7 +194,7 @@ async fn main() -> Result<()> {
     let models = PathBuf::from(next("models folder")?);
     let programs = Programs {
         speech: next("speech worker")?.into(),
-        kanaria: next("kanaria worker")?.into(),
+        transducer: next("transducer worker")?.into(),
     };
     let plan = Plan {
         provider: next("provider")?,

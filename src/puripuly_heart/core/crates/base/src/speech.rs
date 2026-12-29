@@ -10,6 +10,21 @@ pub const BLOCK: usize = 512;
 pub const BLOCK_MS: u64 = 32;
 pub const PEER_SHARING: &str = "peer_sharing";
 
+pub const COHERE_LANGUAGES: &[&str] = &[
+    "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+];
+
+pub fn cpu_provider(base: &str) -> Option<&'static str> {
+    match base {
+        "zh" => Some("local_fun_asr_nano"),
+        "ja" => Some("local_kanaria_ja"),
+        "ru" => Some("local_gigaam"),
+        "id" | "ko" | "ms" | "th" | "vi" => Some("local_tinyasr"),
+        _ if COHERE_LANGUAGES.contains(&base) => Some("local_cohere_nano"),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Position(pub u64);
 

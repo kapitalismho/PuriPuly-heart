@@ -14,14 +14,11 @@ use crate::packages::Packages;
 use crate::seat::{Attempt, Effect, End, Event, Seat, Task};
 use crate::worker::Programs;
 
-const AUTOMATIC: &str = "local_cpu_auto";
-
 #[derive(Clone)]
 pub struct Local {
     gpu: DeskHandle,
     own: DeskHandle,
     peer: DeskHandle,
-    packages: Arc<dyn Packages>,
     numbers: Arc<AtomicU64>,
     clock: Clock,
 }
@@ -35,7 +32,6 @@ pub fn start(packages: Arc<dyn Packages>, programs: Programs, clock: Clock) -> L
         own: desk(Place::Cpu, Some(Channel::Own)),
         peer: desk(Place::Cpu, Some(Channel::Peer)),
         numbers: Arc::default(),
-        packages,
         clock,
     }
 }
@@ -141,7 +137,6 @@ impl LocalService {
     ) -> Session {
         let (language, _) = catalog::source(&recognizer.source);
         let model = Model::chosen(&self.provider, language);
-        let automatic = &*self.provider == AUTOMATIC;
         let local = self.local.clone();
         let provider = self.provider.clone();
         let setup = model.map(|model| Setup {
@@ -165,37 +160,24 @@ impl LocalService {
                 });
         }
         Session::start(move |orders, news| async move {
-            let trouble = match setup {
-                None => "unsupported_source_language",
-                Some(_) if automatic && !local.has_all_for_the_processor().await => "model_missing",
-                Some(setup) => {
-                    let sitting = Sitting {
-                        desk: local.desk(setup.model.place(), channel).clone(),
-                        tenant: local.number(),
-                        task: Task::new(setup.model, channel, &recognizer.source),
-                        words,
-                        clock: local.clock,
-                        news,
-                        totals: Totals::default(),
-                        provider,
-                    };
-                    sitting.run(setup, waits, orders).await;
-                    return;
-                }
+            let Some(setup) = setup else {
+                let _ = news.send(News::Lost(refusal(&Trouble::new(
+                    "unsupported_source_language",
+                ))));
+                return;
             };
-            let _ = news.send(News::Lost(refusal(&Trouble::new(trouble))));
+            let sitting = Sitting {
+                desk: local.desk(setup.model.place(), channel).clone(),
+                tenant: local.number(),
+                task: Task::new(setup.model, channel, &recognizer.source),
+                words,
+                clock: local.clock,
+                news,
+                totals: Totals::default(),
+                provider,
+            };
+            sitting.run(setup, waits, orders).await;
         })
-    }
-}
-
-impl Local {
-    async fn has_all_for_the_processor(&self) -> bool {
-        for model in Model::ALL {
-            if model.place() == Place::Cpu && self.packages.installed(model).await.is_none() {
-                return false;
-            }
-        }
-        true
     }
 }
 

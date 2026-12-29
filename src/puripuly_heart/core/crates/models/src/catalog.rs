@@ -1,3 +1,4 @@
+use puripuly_base::tinyasr::Pack;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -10,37 +11,50 @@ pub enum Package {
     CohereGpu,
     GemmaE4b,
     Gemma26b,
+    TinyAsr(Pack),
     SpeechCuda,
     LlamaCuda,
 }
 
-pub const CPU_AUTO: [Package; 4] = [
+pub const CPU_AUTO: [Package; 8] = [
     Package::CohereNano,
     Package::GigaAm,
     Package::FunAsrNano,
     Package::Kanaria,
+    Package::TinyAsr(Pack::Ko),
+    Package::TinyAsr(Pack::IdMs),
+    Package::TinyAsr(Pack::ThLo),
+    Package::TinyAsr(Pack::Vi),
 ];
 
 impl Package {
-    pub const MODELS: [Self; 8] = [
-        Self::CohereNano,
-        Self::GigaAm,
-        Self::FunAsrNano,
-        Self::Kanaria,
-        Self::QwenGpu,
-        Self::CohereGpu,
-        Self::GemmaE4b,
-        Self::Gemma26b,
-    ];
+    pub fn models() -> impl Iterator<Item = Self> {
+        [
+            Self::CohereNano,
+            Self::GigaAm,
+            Self::FunAsrNano,
+            Self::Kanaria,
+            Self::QwenGpu,
+            Self::CohereGpu,
+            Self::GemmaE4b,
+            Self::Gemma26b,
+        ]
+        .into_iter()
+        .chain(Pack::ALL.iter().copied().map(Self::TinyAsr))
+    }
 
     pub const RUNTIMES: [Self; 2] = [Self::SpeechCuda, Self::LlamaCuda];
 
     pub fn all() -> impl Iterator<Item = Self> {
-        Self::MODELS.into_iter().chain(Self::RUNTIMES)
+        Self::models().chain(Self::RUNTIMES)
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::MODELS.into_iter().find(|package| package.id() == id)
+        Self::models().find(|package| package.id() == id)
+    }
+
+    pub fn is_tinyasr(self) -> bool {
+        matches!(self, Self::TinyAsr(_))
     }
 
     pub fn id(self) -> &'static str {
@@ -53,13 +67,14 @@ impl Package {
             Self::CohereGpu => COHERE_GPU.id,
             Self::GemmaE4b => GEMMA_E4B.id,
             Self::Gemma26b => GEMMA_26B.id,
+            Self::TinyAsr(pack) => pack.info().id,
             Self::SpeechCuda => SPEECH_CUDA.folder,
             Self::LlamaCuda => LLAMA_CUDA.folder,
         }
     }
 
     pub fn importable(self) -> bool {
-        matches!(self, Self::GemmaE4b | Self::Gemma26b)
+        matches!(self, Self::GemmaE4b | Self::Gemma26b) || self.is_tinyasr()
     }
 
     pub(crate) fn shares_folder_with(self, other: Self) -> bool {
@@ -175,6 +190,7 @@ impl Default for Catalog {
                 Package::CohereGpu => Item::Model(COHERE_GPU),
                 Package::GemmaE4b => Item::Model(GEMMA_E4B),
                 Package::Gemma26b => Item::Model(GEMMA_26B),
+                Package::TinyAsr(pack) => Item::Model(tinyasr_model(pack)),
                 Package::SpeechCuda => Item::Runtime(SPEECH_CUDA),
                 Package::LlamaCuda => Item::Runtime(LLAMA_CUDA),
             };
@@ -388,6 +404,43 @@ const GEMMA_26B: Model = Model {
         "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891",
     )],
 };
+
+const TINYASR: Kind = Kind::Speech {
+    engine: "tinyasr-cpu",
+};
+const TINYASR_REPO: &str = "TelegramMessenger/TinyASR";
+const TINYASR_REV: &str = "7a22af6ecb5b28aab96afb92be6b528b079a4d7d";
+
+const fn tinyasr_file(pack: Pack) -> Asset {
+    let info = pack.info();
+    Asset {
+        path: info.file,
+        remote: info.remote,
+        bytes: info.bytes,
+        sha256: info.sha256,
+    }
+}
+
+static TINYASR_FILES: [Asset; Pack::ALL.len()] = {
+    let mut files = [tinyasr_file(Pack::ALL[0]); Pack::ALL.len()];
+    let mut i = 1;
+    while i < files.len() {
+        files[i] = tinyasr_file(Pack::ALL[i]);
+        i += 1;
+    }
+    files
+};
+
+fn tinyasr_model(pack: Pack) -> Model {
+    Model {
+        id: pack.info().id,
+        kind: TINYASR,
+        repo: TINYASR_REPO,
+        revision: TINYASR_REV,
+        modelscope: None,
+        files: std::slice::from_ref(&TINYASR_FILES[pack as usize]),
+    }
+}
 
 const SPEECH_CUDA: Runtime = Runtime {
     folder: "transcribe.cpp-0.6.0",

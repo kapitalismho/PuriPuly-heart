@@ -92,10 +92,7 @@ pub async fn let_go(mut asked: UnboundedReceiver<Release>, local: Local, gemma: 
 }
 
 async fn is_free(package: Package, local: &Local, gemma: &GemmaHandle) -> bool {
-    let model = Model::ALL
-        .into_iter()
-        .find(|model| Package::from_id(model.id()) == Some(package));
-    match model {
+    match Model::from_package_id(package.id()) {
         Some(model) => local.release(model).await,
         None => gemma.vacate(package).await,
     }

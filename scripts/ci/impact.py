@@ -114,6 +114,8 @@ def plan(paths: list[str] | None) -> tuple[set[str], dict[str, list[str]]]:
                 jobs.update(("flutter-client", "native-overlay", "tooling"))
             if crate == "models":
                 jobs.add("tooling")
+            if path == CORE + "crates/base/src/tinyasr.rs":
+                jobs.add("native-overlay")
             if path.endswith(".qnt"):
                 jobs.add("contracts")
         elif path.startswith(APP + "client/"):
@@ -121,7 +123,13 @@ def plan(paths: list[str] | None) -> tuple[set[str], dict[str, list[str]]]:
             if path.endswith(("/lib/core/protocol.dart", "/lib/captions/renderer.dart")):
                 jobs.add("tooling")
                 crates.add("messages")
-        elif path.startswith((APP + "overlay/", APP + "voice_input/", APP + "kanaria_asr_worker/")):
+        elif path.startswith(
+            (
+                APP + "overlay/",
+                APP + "voice_input/",
+                APP + "transducer_asr_worker/",
+            )
+        ):
             jobs.add("native-overlay")
         elif path.startswith(APP + "asr_worker/"):
             jobs.update(("asr-worker", "tooling"))

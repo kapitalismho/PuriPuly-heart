@@ -5,6 +5,7 @@ mod photo;
 mod room;
 pub mod speech;
 pub mod time;
+pub mod tinyasr;
 pub mod turn;
 pub mod voice;
 

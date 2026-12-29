@@ -255,6 +255,7 @@ impl<R: Runtime> Shared<R> {
                 }
                 Query::GpuStatus => place.gpu_status(Some(&gpu)),
                 Query::ModelsStatus => place.models_status(
+                    &settings,
                     &evidence.models,
                     Some(&core.machines.gemma_answer(&self.failures)),
                     &core.machines.model_failures(&self.failures),

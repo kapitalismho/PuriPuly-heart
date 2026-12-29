@@ -250,7 +250,10 @@
         "dashboard.listen.message": {
           "id": "availability.asset_missing",
           "values": {
-            "model": "Cohere Transcribe 2 Nano Q8_0",
+            "model": {
+              "id": "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+              "values": {}
+            },
             "scope": {
               "id": "availability.scope.peer",
               "values": {}
@@ -267,14 +270,17 @@
         "dashboard.talk.message": {
           "id": "availability.asset_missing",
           "values": {
-            "model": "Cohere Transcribe 2 Nano Q8_0",
+            "model": {
+              "id": "local_stt.model.tinyasr-ko",
+              "values": {}
+            },
             "scope": {
               "id": "availability.scope.self",
               "values": {}
             }
           }
         },
-        "dashboard.talk.needs.id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+        "dashboard.talk.needs.id": "tinyasr-ko",
         "dashboard.talk.needs.kind": "model",
         "dashboard.talk.on": false,
         "dashboard.talk.retry": false,
@@ -430,6 +436,329 @@
         "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.required_files": [],
         "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.size_bytes": 1692554208,
         "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.status": "missing",
+        "models.entries.tinyasr-ar.can_cancel": false,
+        "models.entries.tinyasr-ar.can_delete": false,
+        "models.entries.tinyasr-ar.can_download": true,
+        "models.entries.tinyasr-ar.can_import": true,
+        "models.entries.tinyasr-ar.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-ar.failure": null,
+        "models.entries.tinyasr-ar.name": "TinyASR · AR",
+        "models.entries.tinyasr-ar.progress_percent": null,
+        "models.entries.tinyasr-ar.purpose": "asr",
+        "models.entries.tinyasr-ar.required_files": [
+          "ar.tzf.gz"
+        ],
+        "models.entries.tinyasr-ar.size_bytes": 31288180,
+        "models.entries.tinyasr-ar.status": "missing",
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.can_cancel": false,
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.can_delete": false,
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.can_download": true,
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.can_import": true,
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.failure": null,
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.name": "TinyASR · BG",
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.progress_percent": null,
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.purpose": "asr",
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.required_files": [
+          "bg-sr-hr-bs-sl-mk.tzf.gz"
+        ],
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.size_bytes": 36792910,
+        "models.entries.tinyasr-bg-sr-hr-bs-sl-mk.status": "missing",
+        "models.entries.tinyasr-el.can_cancel": false,
+        "models.entries.tinyasr-el.can_delete": false,
+        "models.entries.tinyasr-el.can_download": true,
+        "models.entries.tinyasr-el.can_import": true,
+        "models.entries.tinyasr-el.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-el.failure": null,
+        "models.entries.tinyasr-el.name": "TinyASR · EL",
+        "models.entries.tinyasr-el.progress_percent": null,
+        "models.entries.tinyasr-el.purpose": "asr",
+        "models.entries.tinyasr-el.required_files": [
+          "el.tzf.gz"
+        ],
+        "models.entries.tinyasr-el.size_bytes": 35845004,
+        "models.entries.tinyasr-el.status": "missing",
+        "models.entries.tinyasr-en-es-it-pt.can_cancel": false,
+        "models.entries.tinyasr-en-es-it-pt.can_delete": false,
+        "models.entries.tinyasr-en-es-it-pt.can_download": true,
+        "models.entries.tinyasr-en-es-it-pt.can_import": true,
+        "models.entries.tinyasr-en-es-it-pt.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-en-es-it-pt.failure": null,
+        "models.entries.tinyasr-en-es-it-pt.name": "TinyASR · EN / ES / IT / PT",
+        "models.entries.tinyasr-en-es-it-pt.progress_percent": null,
+        "models.entries.tinyasr-en-es-it-pt.purpose": "asr",
+        "models.entries.tinyasr-en-es-it-pt.required_files": [
+          "en-es-it-pt.tzf.gz"
+        ],
+        "models.entries.tinyasr-en-es-it-pt.size_bytes": 32201841,
+        "models.entries.tinyasr-en-es-it-pt.status": "missing",
+        "models.entries.tinyasr-en-ru-uk.can_cancel": false,
+        "models.entries.tinyasr-en-ru-uk.can_delete": false,
+        "models.entries.tinyasr-en-ru-uk.can_download": true,
+        "models.entries.tinyasr-en-ru-uk.can_import": true,
+        "models.entries.tinyasr-en-ru-uk.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-en-ru-uk.failure": null,
+        "models.entries.tinyasr-en-ru-uk.name": "TinyASR · RU / UK",
+        "models.entries.tinyasr-en-ru-uk.progress_percent": null,
+        "models.entries.tinyasr-en-ru-uk.purpose": "asr",
+        "models.entries.tinyasr-en-ru-uk.required_files": [
+          "en-ru-uk.tzf.gz"
+        ],
+        "models.entries.tinyasr-en-ru-uk.size_bytes": 33400935,
+        "models.entries.tinyasr-en-ru-uk.status": "missing",
+        "models.entries.tinyasr-fr-de.can_cancel": false,
+        "models.entries.tinyasr-fr-de.can_delete": false,
+        "models.entries.tinyasr-fr-de.can_download": true,
+        "models.entries.tinyasr-fr-de.can_import": true,
+        "models.entries.tinyasr-fr-de.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-fr-de.failure": null,
+        "models.entries.tinyasr-fr-de.name": "TinyASR · FR / DE",
+        "models.entries.tinyasr-fr-de.progress_percent": null,
+        "models.entries.tinyasr-fr-de.purpose": "asr",
+        "models.entries.tinyasr-fr-de.required_files": [
+          "fr-de.tzf.gz"
+        ],
+        "models.entries.tinyasr-fr-de.size_bytes": 32274593,
+        "models.entries.tinyasr-fr-de.status": "missing",
+        "models.entries.tinyasr-hi-mr-ur.can_cancel": false,
+        "models.entries.tinyasr-hi-mr-ur.can_delete": false,
+        "models.entries.tinyasr-hi-mr-ur.can_download": true,
+        "models.entries.tinyasr-hi-mr-ur.can_import": true,
+        "models.entries.tinyasr-hi-mr-ur.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-hi-mr-ur.failure": null,
+        "models.entries.tinyasr-hi-mr-ur.name": "TinyASR · HI",
+        "models.entries.tinyasr-hi-mr-ur.progress_percent": null,
+        "models.entries.tinyasr-hi-mr-ur.purpose": "asr",
+        "models.entries.tinyasr-hi-mr-ur.required_files": [
+          "hi-mr-ur.tzf.gz"
+        ],
+        "models.entries.tinyasr-hi-mr-ur.size_bytes": 31845582,
+        "models.entries.tinyasr-hi-mr-ur.status": "missing",
+        "models.entries.tinyasr-hu-fi-et.can_cancel": false,
+        "models.entries.tinyasr-hu-fi-et.can_delete": false,
+        "models.entries.tinyasr-hu-fi-et.can_download": true,
+        "models.entries.tinyasr-hu-fi-et.can_import": true,
+        "models.entries.tinyasr-hu-fi-et.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-hu-fi-et.failure": null,
+        "models.entries.tinyasr-hu-fi-et.name": "TinyASR · HU / FI / ET",
+        "models.entries.tinyasr-hu-fi-et.progress_percent": null,
+        "models.entries.tinyasr-hu-fi-et.purpose": "asr",
+        "models.entries.tinyasr-hu-fi-et.required_files": [
+          "hu-fi-et.tzf.gz"
+        ],
+        "models.entries.tinyasr-hu-fi-et.size_bytes": 37774766,
+        "models.entries.tinyasr-hu-fi-et.status": "missing",
+        "models.entries.tinyasr-id-ms.can_cancel": false,
+        "models.entries.tinyasr-id-ms.can_delete": false,
+        "models.entries.tinyasr-id-ms.can_download": true,
+        "models.entries.tinyasr-id-ms.can_import": true,
+        "models.entries.tinyasr-id-ms.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-id-ms.failure": null,
+        "models.entries.tinyasr-id-ms.name": "TinyASR · ID / MS",
+        "models.entries.tinyasr-id-ms.progress_percent": null,
+        "models.entries.tinyasr-id-ms.purpose": "asr",
+        "models.entries.tinyasr-id-ms.required_files": [
+          "id-ms.tzf.gz"
+        ],
+        "models.entries.tinyasr-id-ms.size_bytes": 31307736,
+        "models.entries.tinyasr-id-ms.status": "missing",
+        "models.entries.tinyasr-ja.can_cancel": false,
+        "models.entries.tinyasr-ja.can_delete": false,
+        "models.entries.tinyasr-ja.can_download": true,
+        "models.entries.tinyasr-ja.can_import": true,
+        "models.entries.tinyasr-ja.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-ja.failure": null,
+        "models.entries.tinyasr-ja.name": "TinyASR · 日本語 (ja)",
+        "models.entries.tinyasr-ja.progress_percent": null,
+        "models.entries.tinyasr-ja.purpose": "asr",
+        "models.entries.tinyasr-ja.required_files": [
+          "ja.tzf.gz"
+        ],
+        "models.entries.tinyasr-ja.size_bytes": 38764152,
+        "models.entries.tinyasr-ja.status": "missing",
+        "models.entries.tinyasr-ko.can_cancel": false,
+        "models.entries.tinyasr-ko.can_delete": false,
+        "models.entries.tinyasr-ko.can_download": true,
+        "models.entries.tinyasr-ko.can_import": true,
+        "models.entries.tinyasr-ko.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-ko.failure": null,
+        "models.entries.tinyasr-ko.name": "TinyASR · 한국어 (ko)",
+        "models.entries.tinyasr-ko.progress_percent": null,
+        "models.entries.tinyasr-ko.purpose": "asr",
+        "models.entries.tinyasr-ko.required_files": [
+          "ko.tzf.gz"
+        ],
+        "models.entries.tinyasr-ko.size_bytes": 37771646,
+        "models.entries.tinyasr-ko.status": "missing",
+        "models.entries.tinyasr-lt-lv.can_cancel": false,
+        "models.entries.tinyasr-lt-lv.can_delete": false,
+        "models.entries.tinyasr-lt-lv.can_download": true,
+        "models.entries.tinyasr-lt-lv.can_import": true,
+        "models.entries.tinyasr-lt-lv.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-lt-lv.failure": null,
+        "models.entries.tinyasr-lt-lv.name": "TinyASR · LT / LV",
+        "models.entries.tinyasr-lt-lv.progress_percent": null,
+        "models.entries.tinyasr-lt-lv.purpose": "asr",
+        "models.entries.tinyasr-lt-lv.required_files": [
+          "lt-lv.tzf.gz"
+        ],
+        "models.entries.tinyasr-lt-lv.size_bytes": 36807639,
+        "models.entries.tinyasr-lt-lv.status": "missing",
+        "models.entries.tinyasr-nl-sv-no-da-is-af.can_cancel": false,
+        "models.entries.tinyasr-nl-sv-no-da-is-af.can_delete": false,
+        "models.entries.tinyasr-nl-sv-no-da-is-af.can_download": true,
+        "models.entries.tinyasr-nl-sv-no-da-is-af.can_import": true,
+        "models.entries.tinyasr-nl-sv-no-da-is-af.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-nl-sv-no-da-is-af.failure": null,
+        "models.entries.tinyasr-nl-sv-no-da-is-af.name": "TinyASR · NL / SV / NO / DA",
+        "models.entries.tinyasr-nl-sv-no-da-is-af.progress_percent": null,
+        "models.entries.tinyasr-nl-sv-no-da-is-af.purpose": "asr",
+        "models.entries.tinyasr-nl-sv-no-da-is-af.required_files": [
+          "nl-sv-no-da-is-af.tzf.gz"
+        ],
+        "models.entries.tinyasr-nl-sv-no-da-is-af.size_bytes": 38278216,
+        "models.entries.tinyasr-nl-sv-no-da-is-af.status": "missing",
+        "models.entries.tinyasr-pl-cs-sk.can_cancel": false,
+        "models.entries.tinyasr-pl-cs-sk.can_delete": false,
+        "models.entries.tinyasr-pl-cs-sk.can_download": true,
+        "models.entries.tinyasr-pl-cs-sk.can_import": true,
+        "models.entries.tinyasr-pl-cs-sk.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-pl-cs-sk.failure": null,
+        "models.entries.tinyasr-pl-cs-sk.name": "TinyASR · PL / CS / SK",
+        "models.entries.tinyasr-pl-cs-sk.progress_percent": null,
+        "models.entries.tinyasr-pl-cs-sk.purpose": "asr",
+        "models.entries.tinyasr-pl-cs-sk.required_files": [
+          "pl-cs-sk.tzf.gz"
+        ],
+        "models.entries.tinyasr-pl-cs-sk.size_bytes": 31813763,
+        "models.entries.tinyasr-pl-cs-sk.status": "missing",
+        "models.entries.tinyasr-ro-sq.can_cancel": false,
+        "models.entries.tinyasr-ro-sq.can_delete": false,
+        "models.entries.tinyasr-ro-sq.can_download": true,
+        "models.entries.tinyasr-ro-sq.can_import": true,
+        "models.entries.tinyasr-ro-sq.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-ro-sq.failure": null,
+        "models.entries.tinyasr-ro-sq.name": "TinyASR · RO",
+        "models.entries.tinyasr-ro-sq.progress_percent": null,
+        "models.entries.tinyasr-ro-sq.purpose": "asr",
+        "models.entries.tinyasr-ro-sq.required_files": [
+          "ro-sq.tzf.gz"
+        ],
+        "models.entries.tinyasr-ro-sq.size_bytes": 36809390,
+        "models.entries.tinyasr-ro-sq.status": "missing",
+        "models.entries.tinyasr-th-lo.can_cancel": false,
+        "models.entries.tinyasr-th-lo.can_delete": false,
+        "models.entries.tinyasr-th-lo.can_download": true,
+        "models.entries.tinyasr-th-lo.can_import": true,
+        "models.entries.tinyasr-th-lo.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-th-lo.failure": null,
+        "models.entries.tinyasr-th-lo.name": "TinyASR · TH",
+        "models.entries.tinyasr-th-lo.progress_percent": null,
+        "models.entries.tinyasr-th-lo.purpose": "asr",
+        "models.entries.tinyasr-th-lo.required_files": [
+          "th-lo.tzf.gz"
+        ],
+        "models.entries.tinyasr-th-lo.size_bytes": 36804870,
+        "models.entries.tinyasr-th-lo.status": "missing",
+        "models.entries.tinyasr-tr-az.can_cancel": false,
+        "models.entries.tinyasr-tr-az.can_delete": false,
+        "models.entries.tinyasr-tr-az.can_download": true,
+        "models.entries.tinyasr-tr-az.can_import": true,
+        "models.entries.tinyasr-tr-az.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-tr-az.failure": null,
+        "models.entries.tinyasr-tr-az.name": "TinyASR · TR",
+        "models.entries.tinyasr-tr-az.progress_percent": null,
+        "models.entries.tinyasr-tr-az.purpose": "asr",
+        "models.entries.tinyasr-tr-az.required_files": [
+          "tr-az.tzf.gz"
+        ],
+        "models.entries.tinyasr-tr-az.size_bytes": 31313496,
+        "models.entries.tinyasr-tr-az.status": "missing",
+        "models.entries.tinyasr-vi.can_cancel": false,
+        "models.entries.tinyasr-vi.can_delete": false,
+        "models.entries.tinyasr-vi.can_download": true,
+        "models.entries.tinyasr-vi.can_import": true,
+        "models.entries.tinyasr-vi.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-vi.failure": null,
+        "models.entries.tinyasr-vi.name": "TinyASR · VI",
+        "models.entries.tinyasr-vi.progress_percent": null,
+        "models.entries.tinyasr-vi.purpose": "asr",
+        "models.entries.tinyasr-vi.required_files": [
+          "vi.tzf.gz"
+        ],
+        "models.entries.tinyasr-vi.size_bytes": 36794068,
+        "models.entries.tinyasr-vi.status": "missing",
+        "models.entries.tinyasr-zh.can_cancel": false,
+        "models.entries.tinyasr-zh.can_delete": false,
+        "models.entries.tinyasr-zh.can_download": true,
+        "models.entries.tinyasr-zh.can_import": true,
+        "models.entries.tinyasr-zh.description": {
+          "id": "model_assets.description.tinyasr",
+          "values": {}
+        },
+        "models.entries.tinyasr-zh.failure": null,
+        "models.entries.tinyasr-zh.name": "TinyASR · 中文 (zh)",
+        "models.entries.tinyasr-zh.progress_percent": null,
+        "models.entries.tinyasr-zh.purpose": "asr",
+        "models.entries.tinyasr-zh.required_files": [
+          "zh.tzf.gz"
+        ],
+        "models.entries.tinyasr-zh.size_bytes": 37248428,
+        "models.entries.tinyasr-zh.status": "missing",
         "models.entries.unidic-lite-1.0.8.can_cancel": false,
         "models.entries.unidic-lite-1.0.8.can_delete": false,
         "models.entries.unidic-lite-1.0.8.can_download": true,
@@ -453,7 +782,7 @@
           "id": "dashboard.local_stt_notice_missing_model",
           "values": {
             "model": {
-              "id": "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+              "id": "local_stt.model.tinyasr-ko",
               "values": {}
             }
           }
@@ -461,6 +790,14 @@
         "notices.local_stt.progress_percent": null,
         "notices.local_stt.tone": "warning",
         "notices.local_stt.working": false,
+        "notices.vrchat_osc.action": null,
+        "notices.vrchat_osc.message": {
+          "id": "dashboard.vrchat_osc_disabled",
+          "values": {}
+        },
+        "notices.vrchat_osc.progress_percent": null,
+        "notices.vrchat_osc.tone": "warning",
+        "notices.vrchat_osc.working": false,
         "osc.availability": "available",
         "osc.discovered": false,
         "osc.effective_mode": "manual",
@@ -476,9 +813,12 @@
         "presets.active_slot": 1,
         "presets.slots.1.active": true,
         "presets.slots.1.alias": "",
-        "presets.slots.1.needs.id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+        "presets.slots.1.needs.id": "tinyasr-ko",
         "presets.slots.1.needs.kind": "model",
-        "presets.slots.1.reasons.availability.asset_missing.values.model": "Kanaria v1.0 Q8",
+        "presets.slots.1.reasons.availability.asset_missing.values.model": {
+          "id": "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+          "values": {}
+        },
         "presets.slots.1.reasons.availability.asset_missing.values.scope": {
           "id": "availability.scope.peer",
           "values": {}

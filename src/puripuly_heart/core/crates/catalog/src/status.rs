@@ -150,11 +150,12 @@ impl Base<'_> {
 
     pub fn models_status(
         self,
+        settings: &Settings,
         models: &[ModelState],
         gemma: Option<&GemmaState>,
         failures: &ModelFailures,
     ) -> Value {
-        let state = (!models.is_empty()).then(|| recognition_models(models, failures));
+        let state = (!models.is_empty()).then(|| recognition_models(settings, models, failures));
         let assets: Vec<Value> = models
             .iter()
             .map(|model| model_asset(model, failures))

@@ -91,8 +91,8 @@ def worker_command(config, model_root: Path, app_root: Path, runtimes, hints=())
         executables = (python, script)
     elif worker["kind"] == "native":
         executable = (
-            Path(runtimes["kanaria_worker"])
-            if runtimes.get("kanaria_worker")
+            Path(runtimes["transducer_worker"])
+            if runtimes.get("transducer_worker")
             else ROOT / worker["executable"]
         )
         ort_dylib = executable.with_name(worker.get("ort_dylib", "onnxruntime.dll"))
@@ -412,7 +412,8 @@ class ModelAdapter:
                     self._spoken = "en"
             artifact = config["files"][0]
             root = app_root if artifact["root"] == "app" else model_root
-            self._arguments += ["--model-file", root / artifact["path"], "--worker", worker]
+            flag = "--transducer-worker" if self.provider == "local_tinyasr" else "--worker"
+            self._arguments += ["--model-file", root / artifact["path"], flag, worker]
             if self.gpu and device != "auto":
                 self._arguments += ["--device", f"vulkan:{device}"]
         self._arguments += ["--language", self._spoken]
