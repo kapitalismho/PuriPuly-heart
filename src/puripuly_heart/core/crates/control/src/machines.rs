@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use puripuly_base::{Channel, Failure};
 use puripuly_catalog::{
-    Backend, CPU_MODELS, Diagnostic, GemmaState, GpuFound, GpuState, InvalidArguments, ModelSource,
-    Outcome, Recognizer, Status, model_asset, model_backend, recognition_models,
+    Backend, Diagnostic, GemmaState, GpuFound, GpuState, InvalidArguments, ModelSource, Outcome,
+    Recognizer, Status, model_asset, model_backend, needed_models, recognition_models,
 };
 use puripuly_gemma::{self as gemma, Stage as GemmaStage};
 use puripuly_host::Failures;
@@ -15,11 +15,12 @@ use puripuly_models::{Package, Snapshot, Source, Status as Kept};
 use puripuly_settings::{Connection, Settings, TranslationModel};
 use puripuly_view::{
     GPU_PROVIDERS, GemmaFailure, GemmaNotice, Gpu, GpuNotice, GpuNoticeAction, GpuNoticeStatus,
-    QWEN_GPU, RecognitionNotice, model_failure, required_models, required_models_for,
+    QWEN_GPU, RecognitionNotice, heard_language, model_failure, required_model,
 };
 use serde_json::{Value, json};
 
 use crate::answer::Answer;
+use crate::client::LOCAL_RECOGNITION;
 use crate::core::{Core, Plan, Shared};
 use crate::runtime::{ModelAction, Runtime};
 use crate::schedule::Lane;
@@ -92,22 +93,23 @@ fn provider(settings: &Settings, channel: Channel) -> Option<&str> {
 }
 
 fn chosen_gpu_models(settings: &Settings) -> Vec<&'static str> {
-    gpu_models(settings, &CHANNELS)
+    needed_models(settings, &CHANNELS, Backend::Gpu)
 }
 
-fn gpu_models(settings: &Settings, channels: &[Channel]) -> Vec<&'static str> {
-    let mut chosen: Vec<&'static str> = Vec::new();
-    for channel in channels {
-        let models = provider(settings, *channel)
-            .filter(|provider| is_gpu(provider))
-            .map_or(&[][..], required_models);
-        for model in models {
-            if !chosen.contains(model) {
-                chosen.push(model);
-            }
-        }
+fn wanted_cpu_models(settings: &Settings) -> Vec<&'static str> {
+    let on_cpu = |channel: Channel| {
+        provider(settings, channel)
+            .is_some_and(|name| puripuly_view::is_local(name) && !is_gpu(name))
+    };
+    if CHANNELS.into_iter().any(on_cpu) {
+        return needed_models(settings, &CHANNELS, Backend::Cpu);
     }
-    chosen
+    let mut models: Vec<_> = CHANNELS
+        .into_iter()
+        .filter_map(|channel| required_model(LOCAL_RECOGNITION, heard_language(settings, channel)))
+        .collect();
+    models.dedup();
+    models
 }
 
 fn needs_gpus(settings: &Settings) -> bool {
@@ -221,7 +223,7 @@ impl Machines {
     }
 
     pub fn gpu_refusal(&self, settings: &Settings, wanted: &[Channel]) -> Option<&'static str> {
-        let models = gpu_models(settings, wanted);
+        let models = needed_models(settings, wanted, Backend::Gpu);
         if models.len() > 1 {
             return Some("model_change_requires_quiesce");
         }
@@ -388,8 +390,7 @@ impl Machines {
     }
 
     pub fn model_failures(&self, failures: &Failures) -> puripuly_catalog::ModelFailures {
-        Package::MODELS
-            .into_iter()
+        Package::models()
             .filter_map(|package| {
                 let failure = self.models.of(package).failure?;
                 Some((package.id(), Diagnostic(failures.report(&failure))))
@@ -402,7 +403,6 @@ impl<R: Runtime> Core<R> {
     pub fn recognition_notice(&self) -> Option<RecognitionNotice> {
         let of = |channel| provider(&self.settings, channel).unwrap_or_default();
         let (own, peer) = (of(Channel::Own), of(Channel::Peer));
-        let on_cpu = |name: &str| puripuly_view::is_local(name) && !is_gpu(name);
         let consented = self.settings.state.peer_translation.eula_accepted;
         let (talk, listen) = (&self.sound.talk, &self.sound.listen);
         let own_local = puripuly_view::is_local(own);
@@ -422,20 +422,12 @@ impl<R: Runtime> Core<R> {
         if talk.phase == Phase::Failed && own_local {
             return Some(RecognitionNotice::StartFailed);
         }
-        let mut needed: Vec<&'static str> = Vec::new();
-        let mut include = |name: &str, language: &str| {
-            for id in required_models_for(name, language) {
-                if !needed.contains(&id) {
-                    needed.push(id);
-                }
-            }
+        let hearing: &[Channel] = if peer_local {
+            &CHANNELS
+        } else {
+            &[Channel::Own]
         };
-        if own_local && on_cpu(own) {
-            include(own, &self.settings.intent.languages.source_language);
-        }
-        if peer_local && on_cpu(peer) {
-            include(peer, self.settings.intent.languages.effective_peer_source());
-        }
+        let needed = needed_models(&self.settings, hearing, Backend::Cpu);
         if needed.is_empty() {
             return None;
         }
@@ -481,7 +473,7 @@ impl<R: Runtime> Core<R> {
             return;
         }
         let before = std::mem::replace(&mut self.machines.models, snapshot.clone());
-        for package in Package::MODELS {
+        for package in Package::models() {
             let (old, new) = (before.of(package), snapshot.of(package));
             if percent(old.status) != percent(new.status) {
                 self.operations.progress(package.id(), percent(new.status));
@@ -700,7 +692,7 @@ impl<R: Runtime> Shared<R> {
     fn recognition_models(&self) -> Value {
         self.look(|core| {
             let failures = core.machines.model_failures(&self.failures);
-            recognition_models(&core.evidence.models, &failures)
+            recognition_models(&core.settings, &core.evidence.models, &failures)
         })
     }
 }
@@ -746,8 +738,7 @@ pub(crate) fn install<R: Runtime>(backend: Backend, ids: Vec<String>) -> Plan<R>
             let known = ids
                 .iter()
                 .map(|id| {
-                    Package::MODELS
-                        .into_iter()
+                    Package::models()
                         .filter(|package| installable(*package, backend))
                         .map(Package::id)
                         .find(|known| known == id)
@@ -758,7 +749,13 @@ pub(crate) fn install<R: Runtime>(backend: Backend, ids: Vec<String>) -> Plan<R>
             };
             known
         } else if backend == Backend::Cpu {
-            CPU_MODELS.to_vec()
+            let wanted = shared.look(|core| wanted_cpu_models(&core.settings));
+            if wanted.is_empty() {
+                return Ok(Outcome::new(Status::Rejected)
+                    .with("reason", "language_unsupported")
+                    .into());
+            }
+            wanted
         } else {
             let chosen = shared.look(|core| chosen_gpu_models(&core.settings));
             if chosen.is_empty() {
@@ -797,8 +794,7 @@ pub(crate) fn cancel_install<R: Runtime>(backend: Backend) -> Plan<R> {
     Plan::act(Lane::Free, move |shared: Arc<Shared<R>>| async move {
         let running: Vec<Package> = shared.look(|core| {
             let models = &core.machines.models;
-            Package::MODELS
-                .into_iter()
+            Package::models()
                 .filter(|package| {
                     matches!(models.of(*package).status, Kept::Downloading { .. })
                         && installable(*package, backend)

@@ -192,6 +192,50 @@ fn choices_are_offered_as_today() {
 }
 
 #[test]
+fn automatic_cpu_recognition_needs_only_the_model_of_its_language() {
+    use puripuly_settings::{LANGUAGES, Settings, SttProvider};
+    use puripuly_view::{Evidence, ModelStatus, supports};
+
+    let world = Evidence {
+        models: crate::common::models(&Value::Null, ModelStatus::Missing),
+        ..Evidence::default()
+    };
+    let expected = |code: &str| match code {
+        "zh-CN" | "zh-TW" => Some("fun-asr-nano-2512-q8-0-transcribe-cpu"),
+        "ja" => Some("kanaria-v1.0-ja-q8"),
+        "ru" => Some("gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"),
+        "ar" | "de" | "el" | "en" | "es" | "fr" | "it" | "ko" | "nl" | "pl" | "pt" | "vi" => {
+            Some("cohere-transcribe-2.0-nano-q8-0-transcribe-cpu")
+        }
+        "th" => Some("tinyasr-th-lo"),
+        "id" | "ms" => Some("tinyasr-id-ms"),
+        _ => None,
+    };
+    for language in LANGUAGES {
+        let code = language.code;
+        let mut settings = Settings::default();
+        settings.intent.stt.provider = SttProvider::LocalCpuAuto;
+        settings.intent.peer_stt.provider = SttProvider::LocalCpuAuto;
+        settings.intent.languages.source_language = code.into();
+        settings.intent.languages.peer_source_language = code.into();
+        let found = inspect_availability(&settings, &settings, &world);
+        assert_eq!(supports("local_cpu_auto", code), expected(code).is_some());
+        for reasons in [&found.own["local_cpu_auto"], &found.peer["local_cpu_auto"]] {
+            let [reason] = &reasons[..] else {
+                panic!("{code}: {reasons:?}");
+            };
+            let needs = reason.needs.as_ref().map(|need| need.id.as_str());
+            assert_eq!(needs, expected(code), "{code}");
+            let problem = match expected(code) {
+                Some(_) => "availability.asset_missing",
+                None => "availability.language_unsupported",
+            };
+            assert_eq!(reason.message.id, problem, "{code}");
+        }
+    }
+}
+
+#[test]
 fn presets_are_described_as_today() {
     let values = Values::open("presets");
     let mut differences = Differences::default();

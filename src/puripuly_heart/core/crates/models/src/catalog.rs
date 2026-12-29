@@ -1,3 +1,4 @@
+use puripuly_base::tinyasr::Pack;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -10,25 +11,7 @@ pub enum Package {
     CohereGpu,
     GemmaE4b,
     Gemma26b,
-    TinyAsrZh,
-    TinyAsrEnEsItPt,
-    TinyAsrJa,
-    TinyAsrKo,
-    TinyAsrFrDe,
-    TinyAsrEnRuUk,
-    TinyAsrNlSvNoDaIsAf,
-    TinyAsrPlCsSk,
-    TinyAsrHuFiEt,
-    TinyAsrIdMs,
-    TinyAsrLtLv,
-    TinyAsrAr,
-    TinyAsrBgSrHrBsSlMk,
-    TinyAsrEl,
-    TinyAsrHiMrUr,
-    TinyAsrRoSq,
-    TinyAsrThLo,
-    TinyAsrTrAz,
-    TinyAsrVi,
+    TinyAsr(Pack),
     SpeechCuda,
     LlamaCuda,
 }
@@ -41,70 +24,33 @@ pub const CPU_AUTO: [Package; 4] = [
 ];
 
 impl Package {
-    pub const TINYASR: [Self; 19] = [
-        Self::TinyAsrZh,
-        Self::TinyAsrEnEsItPt,
-        Self::TinyAsrJa,
-        Self::TinyAsrKo,
-        Self::TinyAsrFrDe,
-        Self::TinyAsrEnRuUk,
-        Self::TinyAsrNlSvNoDaIsAf,
-        Self::TinyAsrPlCsSk,
-        Self::TinyAsrHuFiEt,
-        Self::TinyAsrIdMs,
-        Self::TinyAsrLtLv,
-        Self::TinyAsrAr,
-        Self::TinyAsrBgSrHrBsSlMk,
-        Self::TinyAsrEl,
-        Self::TinyAsrHiMrUr,
-        Self::TinyAsrRoSq,
-        Self::TinyAsrThLo,
-        Self::TinyAsrTrAz,
-        Self::TinyAsrVi,
-    ];
-
-    pub const MODELS: [Self; 27] = [
-        Self::CohereNano,
-        Self::GigaAm,
-        Self::FunAsrNano,
-        Self::Kanaria,
-        Self::QwenGpu,
-        Self::CohereGpu,
-        Self::GemmaE4b,
-        Self::Gemma26b,
-        Self::TinyAsrZh,
-        Self::TinyAsrEnEsItPt,
-        Self::TinyAsrJa,
-        Self::TinyAsrKo,
-        Self::TinyAsrFrDe,
-        Self::TinyAsrEnRuUk,
-        Self::TinyAsrNlSvNoDaIsAf,
-        Self::TinyAsrPlCsSk,
-        Self::TinyAsrHuFiEt,
-        Self::TinyAsrIdMs,
-        Self::TinyAsrLtLv,
-        Self::TinyAsrAr,
-        Self::TinyAsrBgSrHrBsSlMk,
-        Self::TinyAsrEl,
-        Self::TinyAsrHiMrUr,
-        Self::TinyAsrRoSq,
-        Self::TinyAsrThLo,
-        Self::TinyAsrTrAz,
-        Self::TinyAsrVi,
-    ];
+    pub fn models() -> impl Iterator<Item = Self> {
+        [
+            Self::CohereNano,
+            Self::GigaAm,
+            Self::FunAsrNano,
+            Self::Kanaria,
+            Self::QwenGpu,
+            Self::CohereGpu,
+            Self::GemmaE4b,
+            Self::Gemma26b,
+        ]
+        .into_iter()
+        .chain(Pack::ALL.iter().copied().map(Self::TinyAsr))
+    }
 
     pub const RUNTIMES: [Self; 2] = [Self::SpeechCuda, Self::LlamaCuda];
 
     pub fn all() -> impl Iterator<Item = Self> {
-        Self::MODELS.into_iter().chain(Self::RUNTIMES)
+        Self::models().chain(Self::RUNTIMES)
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::MODELS.into_iter().find(|package| package.id() == id)
+        Self::models().find(|package| package.id() == id)
     }
 
     pub fn is_tinyasr(self) -> bool {
-        Self::TINYASR.contains(&self)
+        matches!(self, Self::TinyAsr(_))
     }
 
     pub fn id(self) -> &'static str {
@@ -117,25 +63,7 @@ impl Package {
             Self::CohereGpu => COHERE_GPU.id,
             Self::GemmaE4b => GEMMA_E4B.id,
             Self::Gemma26b => GEMMA_26B.id,
-            Self::TinyAsrZh => TINYASR_ZH.id,
-            Self::TinyAsrEnEsItPt => TINYASR_EN_ES_IT_PT.id,
-            Self::TinyAsrJa => TINYASR_JA.id,
-            Self::TinyAsrKo => TINYASR_KO.id,
-            Self::TinyAsrFrDe => TINYASR_FR_DE.id,
-            Self::TinyAsrEnRuUk => TINYASR_EN_RU_UK.id,
-            Self::TinyAsrNlSvNoDaIsAf => TINYASR_NL_SV_NO_DA_IS_AF.id,
-            Self::TinyAsrPlCsSk => TINYASR_PL_CS_SK.id,
-            Self::TinyAsrHuFiEt => TINYASR_HU_FI_ET.id,
-            Self::TinyAsrIdMs => TINYASR_ID_MS.id,
-            Self::TinyAsrLtLv => TINYASR_LT_LV.id,
-            Self::TinyAsrAr => TINYASR_AR.id,
-            Self::TinyAsrBgSrHrBsSlMk => TINYASR_BG_SR_HR_BS_SL_MK.id,
-            Self::TinyAsrEl => TINYASR_EL.id,
-            Self::TinyAsrHiMrUr => TINYASR_HI_MR_UR.id,
-            Self::TinyAsrRoSq => TINYASR_RO_SQ.id,
-            Self::TinyAsrThLo => TINYASR_TH_LO.id,
-            Self::TinyAsrTrAz => TINYASR_TR_AZ.id,
-            Self::TinyAsrVi => TINYASR_VI.id,
+            Self::TinyAsr(pack) => pack.info().id,
             Self::SpeechCuda => SPEECH_CUDA.folder,
             Self::LlamaCuda => LLAMA_CUDA.folder,
         }
@@ -258,25 +186,7 @@ impl Default for Catalog {
                 Package::CohereGpu => Item::Model(COHERE_GPU),
                 Package::GemmaE4b => Item::Model(GEMMA_E4B),
                 Package::Gemma26b => Item::Model(GEMMA_26B),
-                Package::TinyAsrZh => Item::Model(TINYASR_ZH),
-                Package::TinyAsrEnEsItPt => Item::Model(TINYASR_EN_ES_IT_PT),
-                Package::TinyAsrJa => Item::Model(TINYASR_JA),
-                Package::TinyAsrKo => Item::Model(TINYASR_KO),
-                Package::TinyAsrFrDe => Item::Model(TINYASR_FR_DE),
-                Package::TinyAsrEnRuUk => Item::Model(TINYASR_EN_RU_UK),
-                Package::TinyAsrNlSvNoDaIsAf => Item::Model(TINYASR_NL_SV_NO_DA_IS_AF),
-                Package::TinyAsrPlCsSk => Item::Model(TINYASR_PL_CS_SK),
-                Package::TinyAsrHuFiEt => Item::Model(TINYASR_HU_FI_ET),
-                Package::TinyAsrIdMs => Item::Model(TINYASR_ID_MS),
-                Package::TinyAsrLtLv => Item::Model(TINYASR_LT_LV),
-                Package::TinyAsrAr => Item::Model(TINYASR_AR),
-                Package::TinyAsrBgSrHrBsSlMk => Item::Model(TINYASR_BG_SR_HR_BS_SL_MK),
-                Package::TinyAsrEl => Item::Model(TINYASR_EL),
-                Package::TinyAsrHiMrUr => Item::Model(TINYASR_HI_MR_UR),
-                Package::TinyAsrRoSq => Item::Model(TINYASR_RO_SQ),
-                Package::TinyAsrThLo => Item::Model(TINYASR_TH_LO),
-                Package::TinyAsrTrAz => Item::Model(TINYASR_TR_AZ),
-                Package::TinyAsrVi => Item::Model(TINYASR_VI),
+                Package::TinyAsr(pack) => Item::Model(tinyasr_model(pack)),
                 Package::SpeechCuda => Item::Runtime(SPEECH_CUDA),
                 Package::LlamaCuda => Item::Runtime(LLAMA_CUDA),
             };
@@ -497,206 +407,36 @@ const TINYASR: Kind = Kind::Speech {
 const TINYASR_REPO: &str = "TelegramMessenger/TinyASR";
 const TINYASR_REV: &str = "7a22af6ecb5b28aab96afb92be6b528b079a4d7d";
 
-const fn tinyasr_model(id: &'static str, files: &'static [Asset]) -> Model {
+const fn tinyasr_file(pack: Pack) -> Asset {
+    let info = pack.info();
+    Asset {
+        path: info.file,
+        remote: info.remote,
+        bytes: info.bytes,
+        sha256: info.sha256,
+    }
+}
+
+static TINYASR_FILES: [Asset; Pack::ALL.len()] = {
+    let mut files = [tinyasr_file(Pack::ALL[0]); Pack::ALL.len()];
+    let mut i = 1;
+    while i < files.len() {
+        files[i] = tinyasr_file(Pack::ALL[i]);
+        i += 1;
+    }
+    files
+};
+
+fn tinyasr_model(pack: Pack) -> Model {
     Model {
-        id,
+        id: pack.info().id,
         kind: TINYASR,
         repo: TINYASR_REPO,
         revision: TINYASR_REV,
         modelscope: None,
-        files,
+        files: std::slice::from_ref(&TINYASR_FILES[pack as usize]),
     }
 }
-
-const TINYASR_ZH: Model = tinyasr_model(
-    "tinyasr-zh",
-    &[Asset {
-        path: "zh.tzf.gz",
-        remote: "models/zh.tzf.gz",
-        bytes: 37_248_428,
-        sha256: "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
-    }],
-);
-
-const TINYASR_EN_ES_IT_PT: Model = tinyasr_model(
-    "tinyasr-en-es-it-pt",
-    &[Asset {
-        path: "en-es-it-pt.tzf.gz",
-        remote: "models/en-es-it-pt.tzf.gz",
-        bytes: 32_201_841,
-        sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
-    }],
-);
-
-const TINYASR_JA: Model = tinyasr_model(
-    "tinyasr-ja",
-    &[Asset {
-        path: "ja.tzf.gz",
-        remote: "models/ja.tzf.gz",
-        bytes: 38_764_152,
-        sha256: "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
-    }],
-);
-
-const TINYASR_KO: Model = tinyasr_model(
-    "tinyasr-ko",
-    &[Asset {
-        path: "ko.tzf.gz",
-        remote: "models/ko.tzf.gz",
-        bytes: 37_771_646,
-        sha256: "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
-    }],
-);
-
-const TINYASR_FR_DE: Model = tinyasr_model(
-    "tinyasr-fr-de",
-    &[Asset {
-        path: "fr-de.tzf.gz",
-        remote: "models/fr-de.tzf.gz",
-        bytes: 32_274_593,
-        sha256: "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
-    }],
-);
-
-const TINYASR_EN_RU_UK: Model = tinyasr_model(
-    "tinyasr-en-ru-uk",
-    &[Asset {
-        path: "en-ru-uk.tzf.gz",
-        remote: "models/en-ru-uk.tzf.gz",
-        bytes: 33_400_935,
-        sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
-    }],
-);
-
-const TINYASR_NL_SV_NO_DA_IS_AF: Model = tinyasr_model(
-    "tinyasr-nl-sv-no-da-is-af",
-    &[Asset {
-        path: "nl-sv-no-da-is-af.tzf.gz",
-        remote: "models/nl-sv-no-da-is-af.tzf.gz",
-        bytes: 38_278_216,
-        sha256: "f3953e13b986071c11fc333ae6d9ca973fc0a67e9364fb5203e4ac7082e8d234",
-    }],
-);
-
-const TINYASR_PL_CS_SK: Model = tinyasr_model(
-    "tinyasr-pl-cs-sk",
-    &[Asset {
-        path: "pl-cs-sk.tzf.gz",
-        remote: "models/pl-cs-sk.tzf.gz",
-        bytes: 31_813_763,
-        sha256: "66ecf9a7b787e9dc77e8b1eb56357e38f309101ea8c531825b34961f8da891fd",
-    }],
-);
-
-const TINYASR_HU_FI_ET: Model = tinyasr_model(
-    "tinyasr-hu-fi-et",
-    &[Asset {
-        path: "hu-fi-et.tzf.gz",
-        remote: "models/hu-fi-et.tzf.gz",
-        bytes: 37_774_766,
-        sha256: "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353",
-    }],
-);
-
-const TINYASR_ID_MS: Model = tinyasr_model(
-    "tinyasr-id-ms",
-    &[Asset {
-        path: "id-ms.tzf.gz",
-        remote: "models/id-ms.tzf.gz",
-        bytes: 31_307_736,
-        sha256: "5f4dc3a9a59b4ffbac3dfcef3cbd487c1859cb3967f38c1400e7a85230ae7eac",
-    }],
-);
-
-const TINYASR_LT_LV: Model = tinyasr_model(
-    "tinyasr-lt-lv",
-    &[Asset {
-        path: "lt-lv.tzf.gz",
-        remote: "models/lt-lv.tzf.gz",
-        bytes: 36_807_639,
-        sha256: "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991",
-    }],
-);
-
-const TINYASR_AR: Model = tinyasr_model(
-    "tinyasr-ar",
-    &[Asset {
-        path: "ar.tzf.gz",
-        remote: "models/ar.tzf.gz",
-        bytes: 31_288_180,
-        sha256: "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3",
-    }],
-);
-
-const TINYASR_BG_SR_HR_BS_SL_MK: Model = tinyasr_model(
-    "tinyasr-bg-sr-hr-bs-sl-mk",
-    &[Asset {
-        path: "bg-sr-hr-bs-sl-mk.tzf.gz",
-        remote: "models/bg-sr-hr-bs-sl-mk.tzf.gz",
-        bytes: 36_792_910,
-        sha256: "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189",
-    }],
-);
-
-const TINYASR_EL: Model = tinyasr_model(
-    "tinyasr-el",
-    &[Asset {
-        path: "el.tzf.gz",
-        remote: "models/el.tzf.gz",
-        bytes: 35_845_004,
-        sha256: "d3f8672c1908d2bcc34c92ee33b32ea89deea0c0e94559b923d5b4a7f3cc2361",
-    }],
-);
-
-const TINYASR_HI_MR_UR: Model = tinyasr_model(
-    "tinyasr-hi-mr-ur",
-    &[Asset {
-        path: "hi-mr-ur.tzf.gz",
-        remote: "models/hi-mr-ur.tzf.gz",
-        bytes: 31_845_582,
-        sha256: "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed",
-    }],
-);
-
-const TINYASR_RO_SQ: Model = tinyasr_model(
-    "tinyasr-ro-sq",
-    &[Asset {
-        path: "ro-sq.tzf.gz",
-        remote: "models/ro-sq.tzf.gz",
-        bytes: 36_809_390,
-        sha256: "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91",
-    }],
-);
-
-const TINYASR_TH_LO: Model = tinyasr_model(
-    "tinyasr-th-lo",
-    &[Asset {
-        path: "th-lo.tzf.gz",
-        remote: "models/th-lo.tzf.gz",
-        bytes: 36_804_870,
-        sha256: "0293cfe94a3a344c308365e348570427d6436f7bcc737da961d69eedc4c2b7d8",
-    }],
-);
-
-const TINYASR_TR_AZ: Model = tinyasr_model(
-    "tinyasr-tr-az",
-    &[Asset {
-        path: "tr-az.tzf.gz",
-        remote: "models/tr-az.tzf.gz",
-        bytes: 31_313_496,
-        sha256: "8c24de3262e4615cb0734a32be7ebf9e48eaddf60d9a9bfd4f95d16bb0691a78",
-    }],
-);
-
-const TINYASR_VI: Model = tinyasr_model(
-    "tinyasr-vi",
-    &[Asset {
-        path: "vi.tzf.gz",
-        remote: "models/vi.tzf.gz",
-        bytes: 36_794_068,
-        sha256: "57435cb0ccc03aabd571b15fe550dcb5474f7abc75d4e7f541aaa7d5cf6d25fe",
-    }],
-);
 
 const SPEECH_CUDA: Runtime = Runtime {
     folder: "transcribe.cpp-0.6.0",

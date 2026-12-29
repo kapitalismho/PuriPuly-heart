@@ -7,7 +7,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "src/puripuly_heart/core/Cargo.toml"
-WORKERS = ("overlay", "voice_input", "asr_worker", "kanaria_asr_worker", "tinyasr_worker")
+WORKERS = ("overlay", "voice_input", "asr_worker", "transducer_asr_worker")
 IDENTITY = "installer/application-identity.iss"
 
 

@@ -16,8 +16,8 @@ The technical metadata review performed for the AGPL transition found no obvious
 Notable shipped/runtime license families include MIT, Apache-2.0, BSD-3-Clause, BSL-1.0, ISC, Zlib, Unicode-3.0, MPL-2.0, GPL-3.0, SIL Open Font License 1.1, CC-BY-4.0, and the FunASR Model Open Source License Agreement v1.1.
 
 Runtime/bundled notice-sensitive components:
-- Rust crates and the Rust standard library in the core, command line, overlay, voice input, speech recognition, Kanaria and TinyASR programs: every crate, its version, license and source, and the license texts are in puripuly_heart\data\licenses\RUST-CRATES.txt. The MPL-2.0 crate there is used unmodified.
-- ONNX Runtime 1.32.0: MIT. The unmodified Microsoft onnxruntime.dll is installed beside the core; its license and third-party notices are LICENSE.onnxruntime.txt and ThirdPartyNotices.onnxruntime.txt in the installation folder. The Kanaria worker has its own ONNX Runtime 1.24.4, described below.
+- Rust crates and the Rust standard library in the core, command line, overlay, voice input, speech recognition and shared Kanaria/TinyASR programs: every crate, its version, license and source, and the license texts are in puripuly_heart\data\licenses\RUST-CRATES.txt. The MPL-2.0 crate there is used unmodified.
+- ONNX Runtime 1.32.0: MIT. The unmodified Microsoft onnxruntime.dll is installed beside the core; its license and third-party notices are LICENSE.onnxruntime.txt and ThirdPartyNotices.onnxruntime.txt in the installation folder. The shared Kanaria/TinyASR worker has its own ONNX Runtime 1.24.4, used only for Kanaria and described below.
 - Flutter 3.50.4 and Dart 3.14.4: BSD-3-Clause. Windows releases retain Flutter's generated notices for the engine and Dart packages under data\flutter_assets\NOTICES.Z.
 - Node.js 24.23.0 for the Windows P2P transport helper: the upstream license and bundled third-party notices are installed at p2p\LICENSE.node.txt. The locked Hyperswarm, HyperDHT, dht-rpc, udx-native and other npm packages retain their license files under p2p\node_modules; additional notices are under p2p\licenses.
 - Microsoft Visual C++ Runtime: native Windows builds include the x64 Microsoft.VC143.CRT DLLs from the selected Visual Studio toolchain's official redist directory, deployed app-locally under Microsoft's Visual Studio license and redistribution terms. Exact versions, source paths, and SHA256 hashes are recorded in the build's `vc-runtime.json`; redistribution guidance: https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170 .
@@ -397,13 +397,15 @@ Setup downloads the pinned ONNX model and vocabulary; the files are not embedded
 in the installer. The app's model manifest pins the same files from Hugging Face
 and the HTTPS mirror at https://hf-mirror.com/ .
 
-The Kanaria worker uses parapper-models (MIT; Copyright (c) 2026 Parakeet Inc.):
+Kanaria runs in TransducerASRWorker.exe, the worker program it
+shares with TinyASR. For Kanaria the worker uses parapper-models (MIT; Copyright
+(c) 2026 Parakeet Inc.):
 https://github.com/Parakeet-Inc/Parapper-ASR/tree/88f91f47b455d60bb4bba8e6362e25aaa4324c65 .
 It uses ort and ort-sys 2.0.0-rc.12 (MIT OR Apache-2.0) and libloading 0.9.0 (ISC).
 The worker ships the unmodified Microsoft ONNX Runtime 1.24.4 CPU DLL (MIT):
 https://github.com/microsoft/onnxruntime/releases/tag/v1.24.4 .
 The runtime's LICENSE and ThirdPartyNotices.txt from that archive are installed
-alongside the DLL under kanaria_asr_worker\.
+alongside the DLL under transducer_asr_worker\. TinyASR does not use this runtime.
 
 ----
 
@@ -414,8 +416,8 @@ Source: https://github.com/dkaraush/tinyasr
 Crate archive: https://crates.io/api/v1/crates/tinyasr/0.1.0/download
 Crate registry checksum: 535bb570b41437c9e33f180bcd2a36182c0c6a312b115cfb6cdaa7f48ab85a22
 Crate license metadata: GPL-3.0-or-later.
-The GNU General Public License version 3 text is installed at
-puripuly_heart\data\licenses\TINYASR-GPL-3.0.txt.
+The full GNU General Public License version 3 text is installed in the tinyasr
+section of puripuly_heart\data\licenses\RUST-CRATES.txt.
 
 Model repository: https://huggingface.co/TelegramMessenger/TinyASR
 Pinned revision: 7a22af6ecb5b28aab96afb92be6b528b079a4d7d
@@ -427,10 +429,11 @@ puripuly_heart\data\licenses\TINYASR-NOTICE.txt.
 
 The language packs are not bundled in the installer or source tree. The
 application lists them in its pinned model catalog and downloads only selected
-packs on demand for Self or Peer recognition. The TinyASR INT4 CPU worker
-checks each archive's SHA-256 before decompression and runs as a separate
-process launched by PuriPuly Heart. The worker and its Core integration are
-licensed AGPL-3.0-or-later as part of this project.
+packs on demand for Self or Peer recognition. The engine is built into
+TransducerASRWorker.exe, the CPU worker program shared with Kanaria.
+In TinyASR mode the worker checks the archive's SHA-256 before decompression and
+runs as its own process launched by PuriPuly Heart. The worker and its Core
+integration are licensed AGPL-3.0-or-later as part of this project.
 
 ----
 

@@ -1,4 +1,6 @@
-use puripuly_settings::SttProvider;
+use puripuly_base::Channel;
+use puripuly_base::speech::{COHERE_LANGUAGES as COHERE, cpu_provider};
+use puripuly_settings::{Settings, SttProvider};
 
 use crate::models;
 
@@ -18,9 +20,6 @@ const QWEN_AUDIO: &[&str] = &[
 const QWEN_LOCAL: &[&str] = &[
     "zh", "ko", "ja", "en", "de", "ru", "fr", "pt", "ar", "it", "es", "hi", "id", "th", "tr", "uk",
     "vi", "cs", "da", "fi", "ms", "no", "pl", "sv",
-];
-const COHERE: &[&str] = &[
-    "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
 ];
 const GIGAAM: &[&str] = &["ru", "en"];
 const FUN_ASR: &[&str] = &["zh"];
@@ -49,7 +48,7 @@ pub fn supports(provider: &str, language: &str) -> bool {
         "qwen_audio" => QWEN_AUDIO.contains(&base),
         "local_tinyasr" => models::tinyasr_model_for_language(language).is_some(),
         "local_qwen_gpu" => QWEN_LOCAL.contains(&base),
-        "local_cpu_auto" => automatic_model(base).is_some(),
+        "local_cpu_auto" => cpu_provider(base).is_some(),
         _ => LOCAL
             .iter()
             .find(|(name, _, _)| *name == provider)
@@ -59,37 +58,45 @@ pub fn supports(provider: &str, language: &str) -> bool {
 
 pub fn uses_hotword_model(provider: &str, language: &str) -> bool {
     match provider {
-        "local_cpu_auto" => automatic_model(&base(language)) == Some(models::KANARIA),
+        "local_cpu_auto" => cpu_provider(&base(language)) == Some("local_kanaria_ja"),
         "local_kanaria_ja" => supports(provider, language),
         _ => false,
     }
 }
 
-pub fn required_models(provider: &str) -> &'static [&'static str] {
+pub fn required_model(provider: &str, language: &str) -> Option<&'static str> {
+    let provider = if provider == "local_cpu_auto" {
+        cpu_provider(&base(language))?
+    } else {
+        provider
+    };
     match provider {
-        "local_cpu_auto" => &[
-            models::COHERE_NANO,
-            models::GIGAAM,
-            models::FUN_ASR_NANO,
-            models::KANARIA,
-        ],
-        "local_cohere_nano" => &[models::COHERE_NANO],
-        "local_gigaam" => &[models::GIGAAM],
-        "local_fun_asr_nano" => &[models::FUN_ASR_NANO],
-        "local_kanaria_ja" => &[models::KANARIA],
-        "local_qwen_gpu" => &[models::QWEN_GPU],
-        "local_cohere_gpu" => &[models::COHERE_GPU],
-        _ => &[],
+        "local_tinyasr" => models::tinyasr_model_for_language(language),
+        "local_qwen_gpu" => Some(models::QWEN_GPU),
+        _ => LOCAL
+            .iter()
+            .find(|(name, _, _)| *name == provider)
+            .map(|(_, model, _)| *model),
     }
 }
 
-pub fn required_models_for(provider: &str, language: &str) -> Vec<&'static str> {
-    if provider == "local_tinyasr" {
-        return models::tinyasr_model_for_language(language)
-            .into_iter()
-            .collect();
+pub fn heard_language(settings: &Settings, channel: Channel) -> &str {
+    let languages = &settings.intent.languages;
+    match channel {
+        Channel::Own => &languages.source_language,
+        Channel::Peer => languages.effective_peer_source(),
     }
-    required_models(provider).to_vec()
+}
+
+pub fn needed_model(settings: &Settings, channel: Channel) -> Option<&'static str> {
+    if settings.uses_direct_voice(channel) {
+        return None;
+    }
+    let provider = match channel {
+        Channel::Own => &settings.intent.stt.provider,
+        Channel::Peer => &settings.intent.peer_stt.provider,
+    };
+    required_model(provider.as_str(), heard_language(settings, channel))
 }
 
 pub fn detects_language(provider: &str, rolling: &[SttProvider]) -> bool {
@@ -104,13 +111,6 @@ pub fn detects_language(provider: &str, rolling: &[SttProvider]) -> bool {
         }
         _ => false,
     }
-}
-
-fn automatic_model(base: &str) -> Option<&'static str> {
-    LOCAL[..4]
-        .iter()
-        .find(|(_, _, languages)| languages.contains(&base))
-        .map(|(_, model, _)| *model)
 }
 
 fn base(language: &str) -> String {

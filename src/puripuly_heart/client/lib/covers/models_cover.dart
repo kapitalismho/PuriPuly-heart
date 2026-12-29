@@ -6,15 +6,14 @@ import '../app/covers.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
 import '../core/protocol.dart';
-import '../core/tinyasr.dart';
+import '../core/search.dart';
 import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/glide.dart';
-import '../ui/icons.dart';
 import '../ui/kit.dart';
 import '../ui/tokens.dart';
 import 'asking.dart';
-import 'engine_cover.dart';
+import 'search_field.dart';
 
 String fileSize(int bytes) {
   final megabytes = bytes / (1 << 20);
@@ -52,35 +51,33 @@ class _ModelsSheetState extends State<_ModelsSheet> {
   late String? _open = widget.first;
   late final _asking = Asking(() => setState(() {}));
   final _search = TextEditingController();
-  final _tinySectionKey = GlobalKey();
-  bool _scrolledToInitial = false;
+  final _requested = GlobalKey();
+  late final ValueNotifier<ModelsState?> _models;
 
   @override
   void initState() {
     super.initState();
-    unawaited(context.app.core.run(const ModelsRefreshCommand()));
-    if (widget.first != null && isTinyAsrModelId(widget.first!)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _scrolledToInitial) {
-          return;
-        }
-        final target = _tinySectionKey.currentContext;
-        if (target != null) {
-          _scrolledToInitial = true;
-          unawaited(
-            Scrollable.ensureVisible(
-              target,
-              duration: const Duration(milliseconds: 220),
-              alignment: 0.0,
-            ),
-          );
-        }
-      });
+    final core = context.app.core;
+    _models = core.models;
+    unawaited(core.run(const ModelsRefreshCommand()));
+    if (widget.first != null) {
+      _models.addListener(_reveal);
+      _reveal();
     }
   }
 
+  void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final row = _requested.currentContext;
+    if (row == null) {
+      return;
+    }
+    _models.removeListener(_reveal);
+    unawaited(Scrollable.ensureVisible(row, alignment: .5));
+  });
+
   @override
   void dispose() {
+    _models.removeListener(_reveal);
     _search.dispose();
     _asking.dispose();
     super.dispose();
@@ -145,113 +142,41 @@ class _ModelsSheetState extends State<_ModelsSheet> {
         ),
         SheetBody(
           bottom: 0,
-          child: ValueListenableBuilder(
-            valueListenable: app.core.models,
-            builder: (context, models, _) {
-              final entries = models?.entries ?? const <ModelEntry>[];
-              final core = [
-                for (final model in entries)
-                  if (!isTinyAsrModelId(model.id)) model,
-              ];
-              final tinyAll = [
-                for (final model in entries)
-                  if (isTinyAsrModelId(model.id)) model,
-              ];
-              final query = _search.text;
-              final tiny = [
-                for (final model in tinyAll)
-                  if (matchesTinyAsrQuery(model, text, query))
-                    model,
-              ];
-              final tinyInstalled = tinyAll
-                  .where((model) => model.status == 'installed')
-                  .toList();
-              final tinyBytes = tinyInstalled.fold<int>(
-                0,
-                (sum, model) => sum + model.sizeBytes,
-              );
-              final tinyHeader = tinyAll.isEmpty
-                  ? ''
-                  : '${text('model_assets.section.tinyasr')} · '
-                        '${tinyInstalled.length}/${tinyAll.length} · '
-                        '${fileSize(tinyBytes)}';
-              return Glide(
-                builder: (context, controller) => SingleChildScrollView(
-                  controller: controller,
-                  padding: const EdgeInsets.only(bottom: 36),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (core.isNotEmpty) ...[
-                        SheetHeading(text('model_assets.section.core')),
-                        for (final model in core) ...[
-                          _row(app, model),
-                          const SizedBox(height: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 16,
+            children: [
+              SearchField(
+                controller: _search,
+                hint: text('model_assets.search_placeholder'),
+                onChanged: () {
+                  _asking.stop();
+                  setState(() => _open = null);
+                },
+              ),
+              Expanded(
+                child: Glide(
+                  builder: (context, controller) => SingleChildScrollView(
+                    controller: controller,
+                    padding: const EdgeInsets.only(bottom: 36),
+                    child: ValueListenableBuilder(
+                      valueListenable: app.core.models,
+                      builder: (context, models, _) => Column(
+                        spacing: 14,
+                        children: [
+                          for (final model in modelsMatching(
+                            text,
+                            models?.entries ?? const [],
+                            _search.text,
+                          ))
+                            _row(app, model),
                         ],
-                      ],
-                      if (tinyAll.isNotEmpty) ...[
-                        const SizedBox(height: 14),
-                        Row(
-                          key: _tinySectionKey,
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(child: SheetHeading(tinyHeader)),
-                            const SizedBox(width: 24),
-                            SizedBox(
-                              width: 340,
-                              child: Well(
-                                height: 54,
-                                padding: const EdgeInsets.fromLTRB(
-                                  18,
-                                  4,
-                                  12,
-                                  0,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Entry(
-                                        controller: _search,
-                                        size: 21,
-                                        hintSize: 20,
-                                        hint: text(
-                                          'model_assets.search_placeholder',
-                                        ),
-                                        onChanged: (_) => setState(() {
-                                          _open = null;
-                                        }),
-                                      ),
-                                    ),
-                                    if (_search.text.isNotEmpty)
-                                      WordButton(
-                                        label: text('model_assets.action.cancel'),
-                                        onTap: () {
-                                          _search.clear();
-                                          setState(() {});
-                                        },
-                                        builder: (context, hover, down) =>
-                                            const DrawnIcon(
-                                              Drawn.cross,
-                                              size: 22,
-                                            ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        for (final model in tiny) ...[
-                          _row(app, model),
-                          const SizedBox(height: 14),
-                        ],
-                      ],
-                    ],
+                      ),
+                    ),
                   ),
                 ),
-              );
-            },
+              ),
+            ],
           ),
         ),
       ],
@@ -286,6 +211,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
     final damaged = model.status == 'invalid';
     final repairLabel = text('model_assets.action.repair');
     return Enter(
+      key: model.id == widget.first ? _requested : ValueKey(model.id),
       kind: EnterKind.line,
       child: SizedBox(
         height: 47,

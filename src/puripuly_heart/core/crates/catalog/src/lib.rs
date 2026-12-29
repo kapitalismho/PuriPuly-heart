@@ -21,8 +21,8 @@ pub use diagnostics::{Diagnostic, diagnostics_health};
 pub use events::{Event, EventLog, Follower};
 pub use fields::{Available, SettingsChanges, audio_target_change};
 pub use local::{
-    CPU_MODELS, GemmaState, GpuFound, GpuState, Installed, ModelFailures, model_asset,
-    model_backend, recognition_models,
+    GemmaState, GpuFound, GpuState, Installed, ModelFailures, model_asset, model_backend,
+    needed_models, recognition_models,
 };
 pub use names::{SECRETS, capabilities};
 pub use receipt::{

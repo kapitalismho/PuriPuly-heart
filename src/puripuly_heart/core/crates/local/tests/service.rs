@@ -17,9 +17,13 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct Folder;
 
 impl Packages for Folder {
-    fn installed(&self, _: Model) -> Waiting<'_, Option<Files>> {
-        Box::pin(async {
-            Some(Files {
+    fn installed(&self, model: Model) -> Waiting<'_, Option<Files>> {
+        Box::pin(async move {
+            matches!(
+                model,
+                Model::CohereNano | Model::Kanaria | Model::QwenGpu | Model::CohereGpu
+            )
+            .then(|| Files {
                 folder: PathBuf::new(),
                 model: "model.gguf".into(),
             })
@@ -88,8 +92,7 @@ async fn a_model_stays_until_its_channel_is_off(provider: &str, model: Model) {
     let worker = std::env::current_exe().expect("this program");
     let programs = Programs {
         speech: worker.clone(),
-        kanaria: worker.clone(),
-        tinyasr: worker,
+        transducer: worker,
     };
     let local = start(Arc::new(Folder), programs, Clock::default());
     let service = || local.service(provider, "auto", Vec::new());
@@ -107,8 +110,7 @@ async fn a_command_does_not_wait_for_a_busy_gpu() {
     let worker = std::env::current_exe().expect("this program");
     let programs = Programs {
         speech: worker.clone(),
-        kanaria: worker.clone(),
-        tinyasr: worker,
+        transducer: worker,
     };
     let local = start(Arc::new(Folder), programs, Clock::default());
     let opened = |service: &dyn Service, channel, command| {
@@ -197,8 +199,7 @@ async fn kanaria_hears_the_words_of_a_command_only_in_that_command() {
     let worker = std::env::current_exe().expect("this program");
     let programs = Programs {
         speech: worker.clone(),
-        kanaria: worker.clone(),
-        tinyasr: worker,
+        transducer: worker,
     };
     let local = start(Arc::new(Folder), programs, Clock::default());
     let own = || vec!["ことば".into()];
@@ -229,6 +230,7 @@ async fn main() {
         return work();
     }
     a_model_stays_until_its_channel_is_off("local_cohere_nano", Model::CohereNano).await;
+    a_model_stays_until_its_channel_is_off("local_cpu_auto", Model::CohereNano).await;
     a_model_stays_until_its_channel_is_off("local_qwen_gpu", Model::QwenGpu).await;
     println!("a model stays until its channel is off ... ok");
     a_command_does_not_wait_for_a_busy_gpu().await;

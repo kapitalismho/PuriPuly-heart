@@ -15,8 +15,7 @@ WORKSPACES = (
     "overlay",
     "voice_input",
     "asr_worker",
-    "kanaria_asr_worker",
-    "tinyasr_worker",
+    "transducer_asr_worker",
 )
 TARGET = "x86_64-pc-windows-msvc"
 RULE = "=" * 80

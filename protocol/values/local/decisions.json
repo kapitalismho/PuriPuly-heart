@@ -80,7 +80,9 @@
   {
    "provider": "local_cpu_auto",
    "language": "th",
-   "model": null
+   "model": "tinyasr-th-lo",
+   "manual": null,
+   "auto": null
   },
   {
    "provider": "local_cpu_auto",

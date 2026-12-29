@@ -137,7 +137,7 @@ def artifact_identity(path, label):
 def recognizer_build(config, args):
     worker = config["worker"]
     if worker["kind"] == "native":
-        executable = args.kanaria_worker or args.worker or (ROOT / worker["executable"])
+        executable = args.transducer_worker or args.worker or (ROOT / worker["executable"])
         dll = executable.with_name(worker.get("ort_dylib", "onnxruntime.dll"))
         return {
             "worker": artifact_identity(executable, executable.name),
@@ -364,8 +364,8 @@ async def execute(args, configs):
     hints, hint_metadata = load_hints(args, config)
     runtimes = {
         "worker_python": args.worker_python,
-        "kanaria_worker": (
-            args.kanaria_worker or args.worker if worker_profile and kind == "native" else None
+        "transducer_worker": (
+            args.transducer_worker or args.worker if worker_profile and kind == "native" else None
         ),
     }
     if worker_profile:
@@ -374,7 +374,14 @@ async def execute(args, configs):
         )
         worker = executables[0]
     else:
-        worker = args.worker or ROOT / "build/asr_worker/PuriPulyHeartASRWorker.exe"
+        if config["provider"] == "local_tinyasr":
+            worker = (
+                args.transducer_worker
+                or args.worker
+                or ROOT / "build/transducer_asr_worker/TransducerASRWorker.exe"
+            )
+        else:
+            worker = args.worker or ROOT / "build/asr_worker/PuriPulyHeartASRWorker.exe"
     profile = provenance(config)
     contention = args.replay_channels == "self-peer"
     if contention and (not gpu or args.mode != "replay"):
@@ -488,11 +495,14 @@ async def execute(args, configs):
         "src/puripuly_heart/asr_worker/src/engine.rs",
         "src/puripuly_heart/asr_worker/src/protocol.rs",
         "src/puripuly_heart/asr_worker/src/main.rs",
-        "src/puripuly_heart/kanaria_asr_worker/Cargo.toml",
-        "src/puripuly_heart/kanaria_asr_worker/Cargo.lock",
-        "src/puripuly_heart/kanaria_asr_worker/src/hotwords.rs",
-        "src/puripuly_heart/kanaria_asr_worker/src/protocol.rs",
-        "src/puripuly_heart/kanaria_asr_worker/src/main.rs",
+        "src/puripuly_heart/transducer_asr_worker/Cargo.toml",
+        "src/puripuly_heart/transducer_asr_worker/Cargo.lock",
+        "src/puripuly_heart/transducer_asr_worker/src/hotwords.rs",
+        "src/puripuly_heart/transducer_asr_worker/src/protocol.rs",
+        "src/puripuly_heart/transducer_asr_worker/src/main.rs",
+        "src/puripuly_heart/transducer_asr_worker/src/kanaria.rs",
+        "src/puripuly_heart/transducer_asr_worker/src/tiny.rs",
+        "src/puripuly_heart/core/crates/base/src/tinyasr.rs",
     ]
     metadata["source_sha256"] = {path: sha256(ROOT / path) for path in source_paths}
     metadata["thread_environment"] = {
@@ -727,9 +737,9 @@ def main():
         "benchmarks/asr/<environment>/.venv/Scripts/python.exe)",
     )
     parser.add_argument(
-        "--kanaria-worker",
+        "--transducer-worker",
         type=Path,
-        help="Shipped Kanaria worker executable (default from the profile or build/kanaria_asr_worker)",
+        help="Shipped Kanaria and TinyASR worker executable (default from the profile or build/transducer_asr_worker)",
     )
     parser.add_argument("--inputs", type=Path, default=BENCHMARK / "inputs")
     parser.add_argument("--output", type=Path, default=BENCHMARK / "results")

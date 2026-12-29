@@ -40,6 +40,12 @@ def test_inputs_shared_across_the_language_boundary(path):
     assert {"core-tests", "flutter-client", "tooling", "native-overlay"} <= jobs
 
 
+def test_shared_model_metadata_checks_the_core_and_the_worker():
+    jobs, groups = plan([CORE + "crates/base/src/tinyasr.rs"])
+    assert {"core-tests", "native-overlay"} <= jobs
+    assert "puripuly-local" in groups["speech"]
+
+
 def test_unknown_change_cannot_be_hidden_by_a_recognized_one():
     jobs, groups = plan(["services/broker/src/index.ts", "unknown-input"])
     assert jobs == JOBS

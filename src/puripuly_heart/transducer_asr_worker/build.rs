@@ -12,14 +12,14 @@ fn main() {
             &rc,
             windows_version::render_version_rc(
                 env!("CARGO_PKG_VERSION"),
-                "PuriPuly <3 TinyASR Worker",
-                "PuriPulyHeartTinyASRWorker",
+                "PuriPuly <3 Transducer ASR Worker",
+                "TransducerASRWorker",
             ),
         )
         .expect("failed to write version.rc");
         println!("cargo:rerun-if-changed=build.rs");
         println!("cargo:rerun-if-changed=../windows_version.rs");
-        embed_resource::compile_for(&rc, ["PuriPulyHeartTinyASRWorker"], embed_resource::NONE)
+        embed_resource::compile_for(&rc, ["TransducerASRWorker"], embed_resource::NONE)
             .manifest_optional()
             .expect("failed to embed Windows version resource");
     }

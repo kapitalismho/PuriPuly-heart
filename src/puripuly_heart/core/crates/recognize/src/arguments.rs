@@ -53,8 +53,8 @@ pub struct Arguments {
     pub model_file: Option<PathBuf>,
     #[arg(long, help = "Speech worker for models of transcribe.cpp")]
     pub worker: Option<PathBuf>,
-    #[arg(long, help = "Speech worker for Kanaria")]
-    pub kanaria_worker: Option<PathBuf>,
+    #[arg(long, help = "Speech worker for Kanaria and TinyASR")]
+    pub transducer_worker: Option<PathBuf>,
     #[arg(
         long,
         conflicts_with = "whole",

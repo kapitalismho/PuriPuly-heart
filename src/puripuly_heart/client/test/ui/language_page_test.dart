@@ -8,13 +8,12 @@ import 'package:puripuly_client/app/model.dart';
 import 'package:puripuly_client/app/shell.dart';
 import 'package:puripuly_client/core/catalog.dart';
 import 'package:puripuly_client/core/protocol.dart';
-import 'package:puripuly_client/core/tinyasr.dart';
 import 'package:puripuly_client/covers/language_cover.dart';
 import 'package:puripuly_client/ui/glide.dart';
 import 'package:puripuly_client/ui/kit.dart';
 
 void main() {
-  for (final mode in ['wheel', 'keyboard', 'banner', 'local_cpu_auto']) {
+  for (final mode in ['wheel', 'keyboard']) {
     testWidgets('language pagination: $mode', (tester) async {
       final dir = Directory.systemTemp.createTempSync();
       addTearDown(() => dir.deleteSync(recursive: true));
@@ -27,7 +26,6 @@ void main() {
         'languages.target': 'en',
         'languages.peer_source': 'en',
         'languages.peer_target': 'zh-CN',
-        'recognition.self': mode == 'local_cpu_auto' ? mode : 'local_tinyasr',
       });
       app.core.choices.value = ChoicesState(
         checked: true,
@@ -35,7 +33,7 @@ void main() {
           'languages.source': FieldRule(
             applies: true,
             options: [
-              for (final code in tinyAsrPackLanguages.values.expand((p) => p))
+              for (final code in app.text.languages)
                 Option(value: code, selectable: true, available: true),
             ],
           ),
@@ -82,62 +80,19 @@ void main() {
         await settle();
       }
 
-      if (mode == 'local_cpu_auto') {
-        await wheel();
-      } else {
-        await next();
-      }
+      await next();
       final original = getPages().step;
       expect(getPages().offset, original);
-      if (mode == 'local_cpu_auto') {
-        expect(find.byType(EditableText), findsNothing);
-        await back();
-        expect(getPages().offset, 0);
-        return;
-      }
-      if (mode == 'banner') {
-        ModelsState models(String status) => ModelsState(
-          busy: false,
-          blocked: null,
-          entries: [
-            ModelEntry(
-              id: 'tinyasr-zh',
-              name: 'Chinese',
-              description: null,
-              purpose: 'asr',
-              sizeBytes: 1,
-              status: status,
-              progressPercent: null,
-              failure: null,
-              requiredFiles: [],
-              canDownload: true,
-              canImport: false,
-              canDelete: false,
-              canCancel: false,
-            ),
-          ],
-        );
-        app.core.models.value = models('missing');
-        await settle();
-        expect(getPages().step, lessThan(original));
-        expect(getPages().offset, getPages().step);
-        await next();
-        expect(getPages().offset, 2 * getPages().step);
-        app.core.models.value = models('installed');
-        await settle();
-        expect(getPages().step, original);
-        expect(getPages().offset, 2 * original);
-        await back();
-        expect(getPages().offset, original);
-        return;
-      }
+      await back();
+      expect(getPages().offset, 0);
+      await next();
       await next();
       expect(getPages().offset, 2 * original);
       await tester.enterText(find.byType(EditableText), 'an');
       await settle();
       expect(
         tester.widget<GridView>(grid).childrenDelegate.estimatedChildCount,
-        16,
+        17,
       );
       expect(getPages().offset, 0);
       if (mode == 'wheel') {
@@ -146,16 +101,6 @@ void main() {
         await next();
       }
       expect(getPages().offset, original);
-      var picked = false;
-      app.core.settings.addListener(() {
-        if (app.core.settings['languages.source'] == 'uk') picked = true;
-      });
-      final last = find.byWidgetPredicate(
-        (w) => w is KeyCap && w.label == 'Ukrainian',
-      );
-      await tester.tap(last);
-      await settle();
-      expect(picked, isTrue);
       if (mode == 'keyboard') {
         await tester.tap(
           find.byWidgetPredicate(
@@ -171,6 +116,19 @@ void main() {
       expect(getPages().offset, 0);
       await next();
       expect(getPages().offset, original);
+      await tester.enterText(find.byType(EditableText), 'an');
+      await settle();
+      await next();
+      var picked = false;
+      app.core.settings.addListener(() {
+        if (app.core.settings['languages.source'] == 'uk') picked = true;
+      });
+      await tester.tap(
+        find.byWidgetPredicate((w) => w is KeyCap && w.label == 'Ukrainian'),
+      );
+      await settle();
+      expect(picked, isTrue);
+      expect(app.nav.covers, isEmpty);
     });
   }
 }

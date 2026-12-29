@@ -9,8 +9,8 @@ use puripuly_messages::request::Subscription;
 use puripuly_messages::{Need, NeedKind, UnavailableReason};
 use puripuly_settings::Settings;
 use puripuly_view::{
-    Devices, Extension, Gpu, Keys, LOCAL_MODELS, LoopbackName, LoopbackTarget, ManagedStatus,
-    Microphone, ModelAsset, ModelPurpose, ModelState, ModelStatus, TranslationStatus,
+    Devices, Extension, Gpu, Keys, LoopbackName, LoopbackTarget, ManagedStatus, Microphone,
+    ModelAsset, ModelPurpose, ModelState, ModelStatus, TranslationStatus, local_models,
 };
 use puripuly_voice::machine::Machine;
 use puripuly_voice::{Decision, Verdict};
@@ -305,7 +305,7 @@ fn a_core_without_an_area_answers_as_the_python_core_without_its_owner() {
         let answer = match Query::parse(name, empty.clone()).unwrap() {
             Query::CaptureChannels | Query::ProvidersStatus => base.capture_channels(&chosen, None),
             Query::GpuStatus => base.gpu_status(None),
-            Query::ModelsStatus => base.models_status(&[], None, &ModelFailures::new()),
+            Query::ModelsStatus => base.models_status(&chosen, &[], None, &ModelFailures::new()),
             Query::PhotoStatus { .. } => base.photo_status(&chosen, &photo),
             Query::VoiceInputStatus => base.voice_input_status(no_voice_input(), None),
             other => panic!("{other:?}"),
@@ -433,8 +433,12 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                         base.osc_status((Some(19000), Some(19001)), reported)
                     }
                     Query::ModelsStatus => {
-                        let actual =
-                            base.models_status(&models, Some(&idle_gemma), &ModelFailures::new());
+                        let actual = base.models_status(
+                            &current,
+                            &models,
+                            Some(&idle_gemma),
+                            &ModelFailures::new(),
+                        );
                         narrowed(&mut expected["state"], &actual["state"]);
                         actual
                     }
@@ -623,9 +627,7 @@ fn models() -> Vec<ModelState> {
         importable: false,
         required_files: &[],
     };
-    LOCAL_MODELS
-        .iter()
-        .copied()
+    local_models()
         .chain([dictionary])
         .map(|asset| ModelState {
             asset,

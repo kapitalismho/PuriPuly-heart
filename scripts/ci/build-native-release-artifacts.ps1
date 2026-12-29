@@ -231,12 +231,12 @@ function Assert-NativeInstalledRuntime {
     Assert-NativeWindowStartup -RuntimeRoot $RuntimeRoot -StateRoot $StateRoot -Label $Label
     [void](Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.voice_input_executable) `
         -ArgumentList @("--help") -StateRoot $StateRoot)
-    foreach ($key in @("overlay_executable", "asr_worker_executable", "kanaria_worker_executable", "tinyasr_worker_executable")) {
+    foreach ($key in @("overlay_executable", "asr_worker_executable", "transducer_worker_executable")) {
         $worker = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.$key) `
             -ArgumentList @("--version") -StateRoot $StateRoot
         if ($worker.Output -ne $appVersion) { throw "$Label version mismatch: $($layout.$key) $($worker.Output)" }
     }
-    $ort = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.kanaria_worker_executable) `
+    $ort = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.transducer_worker_executable) `
         -ArgumentList @("--check-ort", (Join-Path $RuntimeRoot $layout.kanaria_ort_dll)) -StateRoot $StateRoot
     if ($ort.Output -ne $kanariaOrtVersion) { throw "$Label Kanaria ONNX Runtime version mismatch: $($ort.Output)" }
     & (Join-Path $PSScriptRoot "stage-p2p-helper.ps1") -RuntimeRoot $RuntimeRoot -Verify
@@ -575,13 +575,10 @@ function Build-Installation {
     Copy-Item -LiteralPath (Join-Path $repoRoot "third_party\openvr\win64\openvr_api.dll") -Destination $OutputDir
     & (Join-Path $PSScriptRoot "build-voice-input-release.ps1") -TargetDir $overlayTarget -OutputDir $OutputDir
     & (Join-Path $PSScriptRoot "build-asr-worker-release.ps1") -TargetDir (Join-Path $BuildRoot "asr") -OutputDir $OutputDir
-    & (Join-Path $PSScriptRoot "build-kanaria-asr-worker-release.ps1") `
-        -TargetDir (Join-Path $BuildRoot "kanaria-asr") `
-        -OutputDir (Split-Path -Parent (Join-Path $OutputDir $layout.kanaria_worker_executable)) `
+    & (Join-Path $PSScriptRoot "build-transducer-asr-worker-release.ps1") `
+        -TargetDir (Join-Path $BuildRoot "transducer-asr") `
+        -OutputDir (Split-Path -Parent (Join-Path $OutputDir $layout.transducer_worker_executable)) `
         -OrtArchive (Join-Path $PinnedInputRoot "onnxruntime-win-x64-$($upstream.versions.kanaria_onnxruntime).zip")
-    & (Join-Path $PSScriptRoot "build-tinyasr-worker-release.ps1") `
-        -TargetDir (Join-Path $BuildRoot "tinyasr-worker") `
-        -OutputDir $OutputDir
 
     Invoke-ReleaseTool managed_gemma_distribution @("prepare", "--cache-dir", $PinnedInputRoot, "--output-root", $llamaRoot)
     Copy-Tree -Source $llamaRoot -Destination (Join-Path $OutputDir $layout.llama_runtime_root)

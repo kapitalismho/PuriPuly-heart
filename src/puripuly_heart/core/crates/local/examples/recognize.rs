@@ -194,8 +194,7 @@ async fn main() -> Result<()> {
     let models = PathBuf::from(next("models folder")?);
     let programs = Programs {
         speech: next("speech worker")?.into(),
-        kanaria: next("kanaria worker")?.into(),
-        tinyasr: Programs::from_environment().tinyasr,
+        transducer: next("transducer worker")?.into(),
     };
     let plan = Plan {
         provider: next("provider")?,

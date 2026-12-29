@@ -2,7 +2,7 @@ use std::sync::{Arc, LazyLock};
 
 use puripuly_base::{Channel, Time};
 use puripuly_listening::machine::{Effect, Event, Machine};
-use puripuly_listening::{Phase, Plan, Reason, Trouble};
+use puripuly_listening::{Hearer, Phase, Plan, Reason, Trouble};
 use puripuly_secrets::{Backend, Secret, SecretStore};
 use puripuly_settings::{Settings, SttProvider};
 
@@ -92,6 +92,55 @@ async fn another_recognizer_after_a_failed_start_does_not_open_the_microphone() 
     let state = talk.machine.state();
     assert_eq!((state.wanted, state.phase), (false, Phase::Off));
     assert_eq!(state.trouble, None);
+}
+
+#[test]
+fn automatic_cpu_recognition_obtains_one_model_for_each_side() {
+    let mut settings = Settings::default();
+    settings.intent.stt.provider = SttProvider::LocalCpuAuto;
+    settings.intent.peer_stt.provider = SttProvider::LocalCpuAuto;
+    for (own, peer, models) in [
+        (
+            "ja",
+            "zh-CN",
+            [
+                "kanaria-v1.0-ja-q8",
+                "fun-asr-nano-2512-q8-0-transcribe-cpu",
+            ],
+        ),
+        (
+            "vi",
+            "ru",
+            [
+                "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+                "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+            ],
+        ),
+        ("th", "ms", ["tinyasr-th-lo", "tinyasr-id-ms"]),
+    ] {
+        settings.intent.languages.source_language = own.into();
+        settings.intent.languages.peer_source_language = peer.into();
+        for (channel, model) in [Channel::Own, Channel::Peer].into_iter().zip(models) {
+            let packages = Hearer::new(&settings, channel).packages();
+            let ids: Vec<_> = packages.iter().map(|package| package.id()).collect();
+            assert_eq!(ids, [model], "{own} {peer}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn automatic_cpu_recognition_refuses_a_language_without_a_model() {
+    for channel in [Channel::Own, Channel::Peer] {
+        let (mut switch, _) = Switch::turned_on(channel, SttProvider::LocalCpuAuto).await;
+        switch.settings.intent.languages.source_language = "sv".into();
+        switch.settings.intent.languages.peer_source_language = "sv".into();
+        let reported = switch.plan().await;
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].failure.code, "stt.language_unsupported");
+        let state = switch.machine.state();
+        assert_eq!((state.wanted, state.phase), (false, Phase::Failed));
+        assert_eq!(Hearer::new(&switch.settings, channel).packages(), []);
+    }
 }
 
 #[tokio::test]

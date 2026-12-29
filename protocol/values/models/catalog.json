@@ -1,4 +1,229 @@
 {
+  "policies": {
+    "huggingface": {
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    },
+    "with_modelscope": {
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [
+          "modelscope"
+        ],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    }
+  },
   "models": [
     {
       "id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
@@ -14,108 +239,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
@@ -131,108 +255,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "fun-asr-nano-2512-q8-0-transcribe-cpu",
@@ -248,108 +271,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "kanaria-v1.0-ja-q8",
@@ -392,108 +314,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
@@ -509,108 +330,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
@@ -626,108 +346,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "gemma-4-e4b-it-qat-ud-q4-k-xl",
@@ -754,123 +373,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [
-          "modelscope"
-        ],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "with_modelscope"
     },
     {
       "id": "gemma-4-26b-a4b-it-qat-ud-q4-k-xl",
@@ -887,123 +390,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "modelscope",
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "modelscope",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [
-          "modelscope"
-        ],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "with_modelscope"
     },
     {
       "id": "tinyasr-zh",
@@ -1019,108 +406,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-en-es-it-pt",
@@ -1136,108 +422,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-ja",
@@ -1253,108 +438,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-ko",
@@ -1370,108 +454,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-fr-de",
@@ -1487,108 +470,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-en-ru-uk",
@@ -1604,108 +486,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-nl-sv-no-da-is-af",
@@ -1721,108 +502,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-pl-cs-sk",
@@ -1838,108 +518,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-hu-fi-et",
@@ -1955,108 +534,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-id-ms",
@@ -2072,108 +550,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-lt-lv",
@@ -2189,108 +566,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-ar",
@@ -2306,108 +582,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-bg-sr-hr-bs-sl-mk",
@@ -2423,108 +598,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-el",
@@ -2540,108 +614,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-hi-mr-ur",
@@ -2657,108 +630,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-ro-sq",
@@ -2774,108 +646,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-th-lo",
@@ -2891,108 +662,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-tr-az",
@@ -3008,108 +678,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     },
     {
       "id": "tinyasr-vi",
@@ -3125,108 +694,7 @@
           }
         }
       ],
-      "sources": [
-        [
-          null,
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "en",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ko",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ja",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "ru",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh-CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh_CN",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          " ZH-cn ",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-Hant-HK",
-          [
-            "hf_mirror",
-            "huggingface"
-          ]
-        ],
-        [
-          "zh-TW",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ],
-        [
-          "zh",
-          [
-            "huggingface",
-            "hf_mirror"
-          ]
-        ]
-      ],
-      "chosen": {
-        "huggingface": [
-          "huggingface"
-        ],
-        "modelscope": [],
-        "hf_mirror": [
-          "hf_mirror"
-        ]
-      }
+      "policy": "huggingface"
     }
   ],
   "runtimes": [

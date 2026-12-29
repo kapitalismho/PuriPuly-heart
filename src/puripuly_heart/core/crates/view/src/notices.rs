@@ -1,6 +1,7 @@
 use puripuly_messages::{Message, Notice, NoticeAction};
 
 use crate::captions;
+use crate::models::display_name;
 use crate::status::{
     CaptionsStatus, GemmaFailure, GemmaNotice, GpuNotice, GpuNoticeAction, GpuNoticeStatus,
     NoticeStatus, RecognitionNotice,
@@ -87,7 +88,7 @@ fn recognition(status: &RecognitionNotice) -> Notice {
         if NAMED_RECOGNITION_MODELS.contains(&model) {
             message.with("model", Message::new(format!("local_stt.model.{model}")))
         } else {
-            message.with("model", model)
+            message.with("model", display_name(model))
         }
     };
     let plain = |key: &str| Message::new(format!("dashboard.local_stt_notice_{key}"));

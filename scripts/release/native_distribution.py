@@ -24,8 +24,7 @@ _PRODUCT_EXECUTABLES = (
     "overlay_executable",
     "voice_input_executable",
     "asr_worker_executable",
-    "kanaria_worker_executable",
-    "tinyasr_worker_executable",
+    "transducer_worker_executable",
 )
 _LAYOUT_KEYS = frozenset(
     {
@@ -201,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "stage-vc-runtime":
         layout = NativeArtifactLayout.load(args.layout)
-        worker = PurePosixPath(layout.values["kanaria_worker_executable"]).parent
+        worker = PurePosixPath(layout.values["transducer_worker_executable"]).parent
         result = stage_vc_runtime(args.target_root, args.cmake_build_dir, (str(worker),))
         _write_json(args.output, result)
     elif args.command == "validate-target":

@@ -6,8 +6,8 @@ use puripuly_messages::{Message, Verification};
 use puripuly_settings::{OverlayTarget, Settings};
 use puripuly_view::{
     CaptionsLifecycle, CaptionsStatus, Devices, Evidence, Extension, ExtensionSecret, Gpu,
-    KeyCheck, Keys, LOCAL_MODELS, LoopbackName, LoopbackTarget, ManagedKey, ManagedKeys,
-    Microphone, ModelAsset, ModelPurpose, ModelState, ModelStatus, SignedIn, Stored,
+    KeyCheck, Keys, LoopbackName, LoopbackTarget, ManagedKey, ManagedKeys, Microphone, ModelAsset,
+    ModelPurpose, ModelState, ModelStatus, SignedIn, Stored, local_models,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -148,8 +148,7 @@ pub fn devices(value: &Value) -> Devices {
 }
 
 pub fn models(statuses: &Value, unknown: ModelStatus) -> Vec<ModelState> {
-    LOCAL_MODELS
-        .into_iter()
+    local_models()
         .chain([READING])
         .map(|asset| ModelState {
             asset,

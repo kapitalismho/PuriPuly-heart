@@ -700,7 +700,7 @@ impl Desk {
     }
 
     fn load(&mut self, now: Time, route: Route, model: Model, effects: &mut Vec<Effect>) {
-        let limit = if matches!(model, Model::Tiny(_)) {
+        let limit = if matches!(model, Model::Tiny(..)) {
             200_000
         } else if model == Model::Kanaria {
             KANARIA_LOAD_LIMIT_MS
@@ -895,11 +895,15 @@ fn cancel(running: &mut Running, effects: &mut Vec<Effect>) {
 mod tiny_lifecycle {
     use super::*;
 
+    fn tiny(language: &str) -> Model {
+        Model::chosen("local_tinyasr", language).unwrap()
+    }
+
     fn open(tenant: TenantId, language: &'static str) -> Event {
         Event::Open {
             tenant,
             setup: Setup {
-                model: Model::Tiny(language),
+                model: tiny(language),
                 device: "cpu".into(),
                 words: [].into(),
             },
@@ -913,11 +917,11 @@ mod tiny_lifecycle {
         desk.on_event(Time(1), Event::Loaded);
         let release = |model| Event::Release { number: 2, model };
         assert!(
-            desk.on_event(Time(2), release(Model::Tiny("en")))
+            desk.on_event(Time(2), release(tiny("en")))
                 .contains(&Effect::Released(2, false))
         );
         assert!(
-            desk.on_event(Time(3), release(Model::Tiny("ja")))
+            desk.on_event(Time(3), release(tiny("ja")))
                 .contains(&Effect::Released(2, true))
         );
     }
@@ -970,7 +974,7 @@ mod tiny_lifecycle {
         desk.on_event(Time(1), Event::Loaded);
         let exit = Event::Exited(Trouble::new("worker_closed"));
         let effects = desk.on_event(Time(2), exit.clone());
-        assert!(effects.contains(&Effect::Load(Route::Cpu, Model::Tiny("ja"))));
+        assert!(effects.contains(&Effect::Load(Route::Cpu, tiny("ja"))));
         desk.on_event(Time(3), Event::Loaded);
         desk.on_event(Time(4), Event::Leave(1));
         let effects = desk.on_event(Time(5), open(2, "ko"));
@@ -978,7 +982,7 @@ mod tiny_lifecycle {
         assert!(!effects.contains(&Effect::Spawn(Route::Cpu)));
         assert!(
             desk.on_event(Time(6), exit)
-                .contains(&Effect::Load(Route::Cpu, Model::Tiny("ko")))
+                .contains(&Effect::Load(Route::Cpu, tiny("ko")))
         );
         desk.on_event(Time(7), Event::Loaded);
         desk.on_event(Time(8), Event::Leave(2));

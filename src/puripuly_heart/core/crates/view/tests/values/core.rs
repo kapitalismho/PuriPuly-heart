@@ -2,11 +2,11 @@ use puripuly_base::{Channel, PhotoStatus};
 use puripuly_messages::{ReceiveRoute, VoicePhase};
 use puripuly_settings::{PhotoRoute, inferred_coordinates};
 use puripuly_view::{
-    COHERE_NANO, CaptionsStatus, DashboardStatus, Evidence, ExtensionsStatus, ModelStatus,
-    NoticeOrder, NoticeStatus, RecognitionNotice, SignedIn, VoiceStatus, build_choices,
-    captions_section, consent_section, credentials_section, dashboard_section, extensions_section,
-    inspect_availability, models_section, photo_section, presets_section, project_settings,
-    recognition_choice, settings_section, voice_control_section,
+    CaptionsStatus, DashboardStatus, Evidence, ExtensionsStatus, ModelStatus, NoticeOrder,
+    NoticeStatus, RecognitionNotice, SignedIn, VoiceStatus, build_choices, captions_section,
+    consent_section, credentials_section, dashboard_section, extensions_section,
+    inspect_availability, models_section, needed_model, photo_section, presets_section,
+    project_settings, recognition_choice, settings_section, voice_control_section,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -79,7 +79,7 @@ fn a_running_core_shows_the_same() {
         );
         let recognizer = recognition_choice(&settings, Channel::Own);
         let missing = (recognizer == "local_cpu_auto").then(|| RecognitionNotice::Missing {
-            model: COHERE_NANO.to_owned(),
+            model: needed_model(&settings, Channel::Own).unwrap().to_owned(),
         });
         let status = NoticeStatus {
             recognition: missing,

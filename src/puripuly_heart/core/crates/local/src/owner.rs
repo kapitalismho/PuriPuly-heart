@@ -14,7 +14,7 @@ use crate::desk::{
 use crate::gpu::{self, FoundGpu, Gpu};
 use crate::packages::{Packages, Waiting};
 use crate::seat::Sound;
-use crate::worker::{Loaded, News, Order, Plan, Programs, Worker};
+use crate::worker::{Engine, Loaded, News, Order, Plan, Programs, Worker};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -307,15 +307,18 @@ impl Owner {
                 self.worker = Some(Worker::start(Plan {
                     programs: self.programs.clone(),
                     packages: self.packages.clone(),
-                    tiny: self.desk.setup().and_then(|setup| match setup.model {
-                        Model::Tiny(code) => Some(code),
-                        _ => None,
-                    }),
-                    kanaria: self
-                        .desk
-                        .setup()
-                        .filter(|setup| setup.model == Model::Kanaria)
-                        .map(|setup| setup.words.clone()),
+                    engine: match self.desk.setup() {
+                        Some(Setup {
+                            model: Model::Tiny(pack, code),
+                            ..
+                        }) => Engine::Tiny(*pack, code),
+                        Some(Setup {
+                            model: Model::Kanaria,
+                            words,
+                            ..
+                        }) => Engine::Kanaria(words.clone()),
+                        _ => Engine::Speech,
+                    },
                     cuda: self.cuda.clone().filter(|_| route == Route::Cuda),
                 }));
             }

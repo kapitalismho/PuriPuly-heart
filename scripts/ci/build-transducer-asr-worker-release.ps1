@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$TargetDir = (Join-Path $PSScriptRoot '..\..\target'),
-    [string]$OutputDir = (Join-Path $PSScriptRoot '..\..\build\kanaria_asr_worker'),
+    [string]$OutputDir = (Join-Path $PSScriptRoot '..\..\build\transducer_asr_worker'),
     [string]$OrtArchive
 )
 
@@ -40,17 +40,17 @@ if (-not $OrtArchive) {
     throw "ONNX Runtime archive missing or invalid: $OrtArchive"
 }
 
-$worker = 'PuriPulyHeartKanariaASRWorker'
+$worker = 'TransducerASRWorker'
 Push-Location $repoRoot
 try {
-    & cargo build --manifest-path src/puripuly_heart/kanaria_asr_worker/Cargo.toml --locked --release --bin $worker --target x86_64-pc-windows-msvc --target-dir $TargetDir
-    if ($LASTEXITCODE -ne 0) { throw "Kanaria ASR worker Cargo build failed: $LASTEXITCODE" }
+    & cargo build --manifest-path src/puripuly_heart/transducer_asr_worker/Cargo.toml --locked --release --bin $worker --target x86_64-pc-windows-msvc --target-dir $TargetDir
+    if ($LASTEXITCODE -ne 0) { throw "Transducer ASR worker Cargo build failed: $LASTEXITCODE" }
 } finally {
     Pop-Location
 }
 
 $zip = [IO.Compression.ZipFile]::OpenRead([IO.Path]::GetFullPath($OrtArchive))
-$tempDir = [IO.Directory]::CreateTempSubdirectory('puripuly-kanaria-').FullName
+$tempDir = [IO.Directory]::CreateTempSubdirectory('puripuly-transducer-').FullName
 try {
     $ort = $zip.GetEntry("$ortRelease/lib/onnxruntime.dll")
     if ($null -eq $ort -or $ort.Length -ne $pin.dll_bytes) { throw 'Invalid ONNX Runtime DLL member' }
@@ -69,4 +69,4 @@ try {
     $zip.Dispose()
     Remove-Item -LiteralPath $tempDir -Recurse -Force
 }
-Write-Host "Kanaria ASR worker and ONNX Runtime staged to $OutputDir"
+Write-Host "Transducer ASR worker and ONNX Runtime staged to $OutputDir"

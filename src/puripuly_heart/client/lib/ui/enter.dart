@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -67,7 +69,7 @@ class _EnterScopeState extends State<EnterScope>
     final (delay, length, curve, rise) = switch (kind) {
       EnterKind.key => (index * 22.0, 320.0, Curve$.back, 22.0),
       EnterKind.item => (80 + index * 60.0, 320.0, Curve$.back, 22.0),
-      EnterKind.line => (index * 150.0, 260.0, Curve$.cubic, 7.0),
+      EnterKind.line => (math.min(index, 10) * 50.0, 260.0, Curve$.cubic, 7.0),
       EnterKind.panel => (index * 50.0, 320.0, Curve$.back, 26.0),
     };
     final start = widget.hold.inMilliseconds + delay;

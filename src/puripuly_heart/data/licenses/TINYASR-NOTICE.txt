@@ -6,7 +6,7 @@ Source: https://github.com/dkaraush/tinyasr
 Crate archive: https://crates.io/api/v1/crates/tinyasr/0.1.0/download
 Crate registry checksum: 535bb570b41437c9e33f180bcd2a36182c0c6a312b115cfb6cdaa7f48ab85a22
 Crate license metadata: GPL-3.0-or-later
-License text: TINYASR-GPL-3.0.txt (GNU General Public License version 3)
+License text: GNU General Public License version 3, in the tinyasr section of RUST-CRATES.txt
 
 TinyASR model repository: https://huggingface.co/TelegramMessenger/TinyASR
 Pinned revision: 7a22af6ecb5b28aab96afb92be6b528b079a4d7d
@@ -16,8 +16,9 @@ licensed under GNU GPL v3.0 or later.
 
 The language archives below are not bundled in the installer. They are
 listed in the application's pinned model catalog and downloaded on demand.
-The TinyASR worker verifies the archive SHA-256 before decompression and
-runs as a separate process launched by PuriPuly Heart.
+TransducerASRWorker.exe, the worker program shared with Kanaria,
+verifies the archive SHA-256 before decompression in TinyASR mode and runs as
+its own process launched by PuriPuly Heart.
 
 Model file (remote path under models/) | bytes | SHA-256
 models/zh.tzf.gz | 37248428 | 533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59

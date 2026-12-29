@@ -43,7 +43,14 @@ fn files(files: &[Asset]) -> Value {
 
 #[test]
 fn models_come_from_the_same_places() {
-    let expected = exported("catalog.json");
+    let mut expected = exported("catalog.json");
+    let policies = expected["policies"].take();
+    for model in expected["models"].as_array_mut().unwrap() {
+        let key = model.as_object_mut().unwrap().remove("policy").unwrap();
+        let policy = &policies[key.as_str().unwrap()];
+        model["sources"] = policy["sources"].clone();
+        model["chosen"] = policy["chosen"].clone();
+    }
     let catalog = Catalog::default();
     let order = [Source::HuggingFace, Source::ModelScope, Source::HfMirror];
     let ours: Vec<_> = models(&catalog)
@@ -98,7 +105,8 @@ fn models_come_from_the_same_places() {
 fn tinyasr_packages_are_pinned_and_importable() {
     let catalog = Catalog::default();
     let mut seen_files = std::collections::BTreeSet::new();
-    for package in Package::TINYASR {
+    for &pack in puripuly_base::tinyasr::Pack::ALL {
+        let package = Package::TinyAsr(pack);
         assert!(package.is_tinyasr());
         assert!(package.importable());
         assert_eq!(Package::from_id(package.id()), Some(package));

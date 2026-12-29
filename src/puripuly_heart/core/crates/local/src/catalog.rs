@@ -1,12 +1,10 @@
 use std::sync::Arc;
 
-use puripuly_base::Channel;
-use puripuly_base::speech::SourceLanguage;
+use puripuly_base::speech::{COHERE_LANGUAGES, SourceLanguage, cpu_provider};
+use puripuly_base::tinyasr::Pack;
+use puripuly_base::{Channel, tinyasr};
 use unicode_normalization::UnicodeNormalization;
 
-const COHERE: &[&str] = &[
-    "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
-];
 const INVENTED_BY_QWEN: [&str; 2] = ["leşme", "acia"];
 const VOICED_MARK: char = '\u{3099}';
 
@@ -18,7 +16,7 @@ pub enum Place {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Model {
-    Tiny(&'static str),
+    Tiny(Pack, &'static str),
     FunAsrNano,
     Kanaria,
     CohereNano,
@@ -40,28 +38,7 @@ impl Model {
     pub fn id(self) -> &'static str {
         match self {
             Self::FunAsrNano => "fun-asr-nano-2512-q8-0-transcribe-cpu",
-            Self::Tiny(lang) => match lang {
-                "zh-Hans" | "zh-Hant" => "tinyasr-zh",
-                "en" | "es" | "it" | "pt" => "tinyasr-en-es-it-pt",
-                "ja" => "tinyasr-ja",
-                "ko" => "tinyasr-ko",
-                "fr" | "de" => "tinyasr-fr-de",
-                "ru" | "uk" => "tinyasr-en-ru-uk",
-                "nl" | "sv" | "no" | "da" => "tinyasr-nl-sv-no-da-is-af",
-                "pl" | "cs" | "sk" => "tinyasr-pl-cs-sk",
-                "hu" | "fi" | "et" => "tinyasr-hu-fi-et",
-                "id" | "ms" => "tinyasr-id-ms",
-                "lt" | "lv" => "tinyasr-lt-lv",
-                "ar" => "tinyasr-ar",
-                "bg" => "tinyasr-bg-sr-hr-bs-sl-mk",
-                "el" => "tinyasr-el",
-                "hi" => "tinyasr-hi-mr-ur",
-                "ro" => "tinyasr-ro-sq",
-                "th" => "tinyasr-th-lo",
-                "tr" => "tinyasr-tr-az",
-                "vi" => "tinyasr-vi",
-                _ => "tinyasr-zh",
-            },
+            Self::Tiny(pack, _) => pack.info().id,
             Self::Kanaria => "kanaria-v1.0-ja-q8",
             Self::CohereNano => "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
             Self::GigaAm => "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
@@ -74,27 +51,9 @@ impl Model {
         Self::ALL
             .into_iter()
             .find(|model| model.id() == id)
-            .or(match id {
-                "tinyasr-zh" => Some(Self::Tiny("zh-Hans")),
-                "tinyasr-en-es-it-pt" => Some(Self::Tiny("en")),
-                "tinyasr-ja" => Some(Self::Tiny("ja")),
-                "tinyasr-ko" => Some(Self::Tiny("ko")),
-                "tinyasr-fr-de" => Some(Self::Tiny("fr")),
-                "tinyasr-en-ru-uk" => Some(Self::Tiny("ru")),
-                "tinyasr-nl-sv-no-da-is-af" => Some(Self::Tiny("nl")),
-                "tinyasr-pl-cs-sk" => Some(Self::Tiny("pl")),
-                "tinyasr-hu-fi-et" => Some(Self::Tiny("hu")),
-                "tinyasr-id-ms" => Some(Self::Tiny("id")),
-                "tinyasr-lt-lv" => Some(Self::Tiny("lt")),
-                "tinyasr-ar" => Some(Self::Tiny("ar")),
-                "tinyasr-bg-sr-hr-bs-sl-mk" => Some(Self::Tiny("bg")),
-                "tinyasr-el" => Some(Self::Tiny("el")),
-                "tinyasr-hi-mr-ur" => Some(Self::Tiny("hi")),
-                "tinyasr-ro-sq" => Some(Self::Tiny("ro")),
-                "tinyasr-th-lo" => Some(Self::Tiny("th")),
-                "tinyasr-tr-az" => Some(Self::Tiny("tr")),
-                "tinyasr-vi" => Some(Self::Tiny("vi")),
-                _ => None,
+            .or_else(|| {
+                let pack = *Pack::ALL.iter().find(|pack| pack.info().id == id)?;
+                Some(Self::Tiny(pack, pack.info().languages[0]))
             })
     }
 
@@ -106,60 +65,17 @@ impl Model {
     }
 
     pub fn chosen(provider: &str, language: &str) -> Option<Self> {
+        let code = primary(language);
+        let provider = if provider == "local_cpu_auto" {
+            cpu_provider(&code)?
+        } else {
+            provider
+        };
         match provider {
-            "local_cpu_auto" => {
-                let language = primary(language);
-                [
-                    Self::FunAsrNano,
-                    Self::Kanaria,
-                    Self::CohereNano,
-                    Self::GigaAm,
-                ]
-                .into_iter()
-                .find(|model| model.knows(&language))
-            }
             "local_fun_asr_nano" => Some(Self::FunAsrNano),
-            "local_tinyasr" => match primary(language).as_str() {
-                "zh" if language.eq_ignore_ascii_case("zh-TW")
-                    || language.eq_ignore_ascii_case("zh-Hant") =>
-                {
-                    Some(Self::Tiny("zh-Hant"))
-                }
-                "zh" => Some(Self::Tiny("zh-Hans")),
-                "en" => Some(Self::Tiny("en")),
-                "es" => Some(Self::Tiny("es")),
-                "it" => Some(Self::Tiny("it")),
-                "pt" => Some(Self::Tiny("pt")),
-                "ja" => Some(Self::Tiny("ja")),
-                "ko" => Some(Self::Tiny("ko")),
-                "fr" => Some(Self::Tiny("fr")),
-                "de" => Some(Self::Tiny("de")),
-                "ru" => Some(Self::Tiny("ru")),
-                "uk" => Some(Self::Tiny("uk")),
-                "nl" => Some(Self::Tiny("nl")),
-                "sv" => Some(Self::Tiny("sv")),
-                "no" => Some(Self::Tiny("no")),
-                "da" => Some(Self::Tiny("da")),
-                "pl" => Some(Self::Tiny("pl")),
-                "cs" => Some(Self::Tiny("cs")),
-                "sk" => Some(Self::Tiny("sk")),
-                "hu" => Some(Self::Tiny("hu")),
-                "fi" => Some(Self::Tiny("fi")),
-                "et" => Some(Self::Tiny("et")),
-                "id" => Some(Self::Tiny("id")),
-                "ms" => Some(Self::Tiny("ms")),
-                "lt" => Some(Self::Tiny("lt")),
-                "lv" => Some(Self::Tiny("lv")),
-                "ar" => Some(Self::Tiny("ar")),
-                "bg" => Some(Self::Tiny("bg")),
-                "el" => Some(Self::Tiny("el")),
-                "hi" => Some(Self::Tiny("hi")),
-                "ro" => Some(Self::Tiny("ro")),
-                "th" => Some(Self::Tiny("th")),
-                "tr" => Some(Self::Tiny("tr")),
-                "vi" => Some(Self::Tiny("vi")),
-                _ => None,
-            },
+            "local_tinyasr" => {
+                return tinyasr::resolve(language).map(|(pack, code)| Self::Tiny(pack, code));
+            }
             "local_kanaria_ja" => Some(Self::Kanaria),
             "local_cohere_nano" => Some(Self::CohereNano),
             "local_gigaam" => Some(Self::GigaAm),
@@ -167,21 +83,23 @@ impl Model {
             "local_cohere_gpu" => Some(Self::CohereGpu),
             _ => None,
         }
-        .filter(|model| *model == Self::QwenGpu || model.knows(&primary(language)))
+        .filter(|model| *model == Self::QwenGpu || model.knows(&code))
     }
 
     fn knows(self, language: &str) -> bool {
         match self {
             Self::FunAsrNano => language == "zh",
-            Self::Tiny(code) => language == primary(code),
+            Self::Tiny(_, code) => language == primary(code),
             Self::Kanaria => language == "ja",
             Self::GigaAm => matches!(language, "ru" | "en"),
-            Self::CohereNano | Self::CohereGpu | Self::QwenGpu => COHERE.contains(&language),
+            Self::CohereNano | Self::CohereGpu | Self::QwenGpu => {
+                COHERE_LANGUAGES.contains(&language)
+            }
         }
     }
 
     pub fn cancels(self) -> bool {
-        !matches!(self, Self::Kanaria | Self::Tiny(_))
+        !matches!(self, Self::Kanaria | Self::Tiny(..))
     }
 
     pub fn invented(self, text: &str) -> bool {
@@ -277,11 +195,20 @@ mod tiny_tests {
             ("uk", "uk", "tinyasr-en-ru-uk"),
         ] {
             let model = Model::chosen("local_tinyasr", source);
-            assert_eq!(model, Some(Model::Tiny(code)));
+            assert!(matches!(model, Some(Model::Tiny(_, lang)) if lang == code));
             assert_eq!(model.unwrap().id(), pack);
             assert_ne!(model, Model::chosen("local_cpu_auto", source));
             assert!(Model::from_package_id(pack).is_some());
         }
         assert_eq!(Model::chosen("local_tinyasr", "ca"), None);
+        for lang in ["th", "id", "ms"] {
+            assert!(
+                matches!(Model::chosen("local_cpu_auto", lang), Some(Model::Tiny(_, code)) if code == lang)
+            );
+        }
+        assert_ne!(
+            Model::chosen("local_cpu_auto", "id"),
+            Model::chosen("local_cpu_auto", "ms")
+        );
     }
 }
