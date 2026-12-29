@@ -75,6 +75,7 @@ GridView languageGrid({
   final leaves = (lines / _rows).ceil();
   final pitch = controller.step / _rows;
   return GridView.builder(
+    key: ObjectKey(controller),
     controller: controller,
     physics: const NeverScrollableScrollPhysics(),
     clipBehavior: Clip.none,
@@ -170,6 +171,17 @@ class _LanguageSheetState extends State<_LanguageSheet> {
     _cover.onTurn = null;
     _leaves.dispose();
     super.dispose();
+  }
+
+  void _replacePages(double step, int leaf) {
+    final previous = _leaves;
+    _leaves = LeafController(step: step, leaf: leaf);
+    _cover.onTurn = _leaves.turn;
+    WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+  }
+
+  void _searchChanged() {
+    setState(() => _replacePages(_leaves.step, 0));
   }
 
   void _flick(DragEndDetails details) {
@@ -326,10 +338,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       final leaf = _leaves.hasClients
           ? math.max(0, (_leaves.position.pixels / _leaves.step).round())
           : 0;
-      final previous = _leaves;
-      _leaves = LeafController(step: step, leaf: leaf);
-      _cover.onTurn = _leaves.turn;
-      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+      _replacePages(step, leaf);
     }
 
     List<Widget> side(int at) {
@@ -423,11 +432,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                             size: 24,
                             hintSize: 22,
                             hint: text('language.search_placeholder'),
-                            onChanged: (_) => setState(() {
-                              if (_leaves.hasClients) {
-                                _leaves.jumpTo(0);
-                              }
-                            }),
+                            onChanged: (_) => _searchChanged(),
                           ),
                         ),
                         if (_search.text.isNotEmpty)
@@ -435,11 +440,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                             label: text('model_assets.action.cancel'),
                             onTap: () {
                               _search.clear();
-                              setState(() {
-                                if (_leaves.hasClients) {
-                                  _leaves.jumpTo(0);
-                                }
-                              });
+                              _searchChanged();
                             },
                             builder: (context, hover, down) =>
                                 const DrawnIcon(Drawn.cross, size: 24),
