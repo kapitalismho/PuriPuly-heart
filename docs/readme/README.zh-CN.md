@@ -1,8 +1,5 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../images/hero-dark.png" />
-    <img src="../images/hero-light.png" alt="PuriPuly" width="420" />
-  </picture><br>
+  <img src="../images/hero.png" alt="PuriPuly" width="420" /><br>
   <sub>VRChat 实时双向语音翻译工具</sub>
 </h1>
 
@@ -63,24 +60,15 @@ https://github.com/user-attachments/assets/74e46802-95b4-41e6-bed0-4405fd01c8d6
 ## Why PuriPuly?
 
 <p>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/overall-dark.png" />
-  <img src="../images/performance/overall-light.png" alt="每句平均错误惩罚，越低越好。PuriPuly 中可用的模型：GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72。其他：Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q8 6.80, Google Translate 7.45。韩语译为英语、日语和简体中文，216 个多轮样本，Gemba MQM 评估。评估模型：Claude Opus 5.6 (high reasoning effort)。" />
-</picture>
+<img src="../images/performance/overall.png" alt="每句平均错误惩罚，越低越好。PuriPuly 中可用的模型：GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72。其他：Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q8 6.80, Google Translate 7.45。韩语译为英语、日语和简体中文，216 个多轮样本，Gemba MQM 评估。评估模型：Claude Opus 5.6 (high reasoning effort)。" />
 </p>
 
 <p>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/free-dark.png" />
-  <img src="../images/performance/free-light.png" alt="免费选项的每句平均错误惩罚，越低越好。倍数以 PuriPuly 的 Index-Translate 为基准。PuriPuly：Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×)。其他：VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q8 6.80 (4.5×), Google Translate 7.45 (5.0×)。韩语译为英语、日语和简体中文，216 个多轮样本，Gemba MQM 评估。评估模型：Claude Opus 5.6 (high reasoning effort)。" />
-</picture>
+<img src="../images/performance/free.png" alt="免费选项的每句平均错误惩罚，越低越好。倍数以 PuriPuly 的 Index-Translate 为基准。PuriPuly：Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×)。其他：VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q8 6.80 (4.5×), Google Translate 7.45 (5.0×)。韩语译为英语、日语和简体中文，216 个多轮样本，Gemba MQM 评估。评估模型：Claude Opus 5.6 (high reasoning effort)。" />
 </p>
 
 <p>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/natural-dark.png" />
-  <img src="../images/performance/natural-light.png" alt="自然度评分为 5 分（满分 5 分）的译文比例，越高越好。PuriPuly 中可用的模型：GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%。其他：DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%。韩语译为英语、日语和简体中文，216 个多轮样本。评估模型：Claude Opus 5.6 (high reasoning effort)。" />
-</picture>
+<img src="../images/performance/natural.png" alt="自然度评分为 5 分（满分 5 分）的译文比例，越高越好。PuriPuly 中可用的模型：GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%。其他：DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%。韩语译为英语、日语和简体中文，216 个多轮样本。评估模型：Claude Opus 5.6 (high reasoning effort)。" />
 </p>
 
 <sub>[评估方法与完整结果](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)</sub>
