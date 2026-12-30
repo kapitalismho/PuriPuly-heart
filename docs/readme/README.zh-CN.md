@@ -34,9 +34,9 @@ https://github.com/user-attachments/assets/74e46802-95b4-41e6-bed0-4405fd01c8d6
 
 ---
 
-<h2 align="center">Finally, talk like real friends.</h2>
+## Finally, talk like real friends.
 
-<p align="center">
+<p>
 想安慰对方，<br>
 却只说得出一句<code>你还好吗？</code><br>
 ——对吧。
@@ -44,14 +44,14 @@ https://github.com/user-attachments/assets/74e46802-95b4-41e6-bed0-4405fd01c8d6
 
 <br>
 
-<p align="center">
+<p>
 想传达的心意，<br>
 靠"翻译器"是传不到的，你知道的。
 </p>
 
 <br>
 
-<p align="center">
+<p>
 所以，我做了这个。
 </p>
 

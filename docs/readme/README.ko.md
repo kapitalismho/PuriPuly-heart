@@ -35,23 +35,23 @@ PuriPuly를 통해 다른 외국인 친구들과 실제로 소통하는 모습�
 
 ---
 
-<h2 align="center">Finally, talk like real friends.</h2>
+## Finally, talk like real friends.
 
-<p align="center">
+<p>
 위로하고 싶었는데<br>
 <code>괜찮아?</code>밖에 못 건넨 적 있잖아요.
 </p>
 
 <br>
 
-<p align="center">
+<p>
 전하고 싶은 마음이<br>
 '번역기'로는 안 되는 거 알잖아요.
 </p>
 
 <br>
 
-<p align="center">
+<p>
 그래서 만들었어요.
 </p>
 

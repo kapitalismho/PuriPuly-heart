@@ -34,9 +34,9 @@ If you want to see more of actual communication with other foreign friends throu
 
 ---
 
-<h2 align="center">Finally, talk like real friends.</h2>
+## Finally, talk like real friends.
 
-<p align="center">
+<p>
 You've been there.<br>
 Wanting to comfort a friend,<br>
 but only managing: <code>Are you okay?</code>
@@ -44,14 +44,14 @@ but only managing: <code>Are you okay?</code>
 
 <br>
 
-<p align="center">
+<p>
 You already know a 'translator'<br>
 can't carry what's truly in your heart.
 </p>
 
 <br>
 
-<p align="center">
+<p>
 So I built one that can.
 </p>
 

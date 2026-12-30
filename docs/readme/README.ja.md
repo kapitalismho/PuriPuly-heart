@@ -34,23 +34,23 @@ PuriPulyを通じて他の外国人の友達と実際に交流している様子
 
 ---
 
-<h2 align="center">Finally, talk like real friends.</h2>
+## Finally, talk like real friends.
 
-<p align="center">
+<p>
 慰めたかったのに、<br>
 <code>大丈夫？</code>としか声がかけられなかったこと、ありますよね。
 </p>
 
 <br>
 
-<p align="center">
+<p>
 伝えたい気持ちが、<br>
 ただの「翻訳機」じゃ届かないこと、わかってますよね。
 </p>
 
 <br>
 
-<p align="center">
+<p>
 だから、作ったんです。
 </p>
 

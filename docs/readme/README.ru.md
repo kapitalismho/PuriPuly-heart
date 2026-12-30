@@ -34,9 +34,9 @@ https://github.com/user-attachments/assets/74e46802-95b4-41e6-bed0-4405fd01c8d6
 
 ---
 
-<h2 align="center">Finally, talk like real friends.</h2>
+## Finally, talk like real friends.
 
-<p align="center">
+<p>
 Бывало же.<br>
 Хочешь поддержать друга,<br>
 а получается только: <code>Ты в порядке?</code>
@@ -44,14 +44,14 @@ https://github.com/user-attachments/assets/74e46802-95b4-41e6-bed0-4405fd01c8d6
 
 <br>
 
-<p align="center">
+<p>
 Ты и сам знаешь, что «переводчик»<br>
 не способен передать то, что на сердце.
 </p>
 
 <br>
 
-<p align="center">
+<p>
 Поэтому я создал такой, который может.
 </p>
 
