@@ -10,6 +10,8 @@
 #include <memory>
 #include <vector>
 
+#include "window_lease.h"
+
 enum class WindowKind { kApp, kCaptions };
 
 class AppWindow {
@@ -43,6 +45,14 @@ class AppWindow {
   RECT Placement() const;
   void Refit(const RECT &wanted);
   void MatchMonitor();
+  bool OpenView(bool first);
+  void Supervise();
+  WindowLease lease_;
+  HANDLE dashboard_ = nullptr;
+  ULONGLONG hidden_since_ = 0;
+  ULONGLONG retry_after_ = 0;
+  bool supervising_ = false;
+  bool parked_ = false;
   void Activate();
   void Retire();
   void SetClickThrough(bool enabled);

@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "app_window.h"
+#include "dashboard.h"
 #include "frame_pacing.h"
 #include "utils.h"
 
@@ -57,6 +58,20 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE previous,
     CreateAndAttachConsole();
   }
   std::vector<std::string> arguments = GetCommandLineArguments();
+  const auto mode = arguments.empty() ? std::string() : arguments.front();
+  if (mode == "run-dashboard") {
+    ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const int result = RunDashboard(arguments);
+    ::CoUninitialize();
+    return result;
+  }
+  if (mode == "register-steamvr" || mode == "unregister-steamvr" ||
+      mode == "enable-steamvr" || mode == "disable-steamvr" ||
+      mode == "steamvr-status") {
+    return SteamStartup(mode);
+  }
+  const bool automatic = mode == "--steamvr";
+  if (automatic && SteamStartup("steamvr-status") != 0) return EXIT_SUCCESS;
   const bool captions =
       !arguments.empty() && arguments.front() == kCaptionsCommand;
 
@@ -67,8 +82,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE previous,
     activate = ::RegisterWindowMessageW((key + L".Activate").c_str());
     only = ::CreateMutexW(nullptr, FALSE, (L"Local\\" + key).c_str());
     if (only != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
-      ::AllowSetForegroundWindow(ASFW_ANY);
-      ::SendNotifyMessageW(HWND_BROADCAST, activate, 0, 0);
+      if (!automatic) {
+        ::AllowSetForegroundWindow(ASFW_ANY);
+        ::SendNotifyMessageW(HWND_BROADCAST, activate, 0, 0);
+      }
       ::CloseHandle(only);
       return EXIT_SUCCESS;
     }

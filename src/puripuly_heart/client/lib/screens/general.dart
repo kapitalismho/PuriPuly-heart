@@ -19,6 +19,35 @@ const localeNames = [
   ('ru', 'Русский', 'Я'),
 ];
 
+class _SteamStart extends StatefulWidget {
+  const _SteamStart();
+
+  @override
+  State<_SteamStart> createState() => _SteamStartState();
+}
+
+class _SteamStartState extends State<_SteamStart> {
+  @override
+  void initState() {
+    super.initState();
+    context.app.steamStart();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.app;
+    return ValueListenableBuilder(
+      valueListenable: app.autoStart,
+      builder: (context, enabled, _) => KeyCap(
+        app.text('steamvr.start'),
+        on: enabled == true,
+        enabled: enabled != null,
+        onTap: () => app.steamStart(enabled != true),
+      ),
+    );
+  }
+}
+
 class GeneralScreen extends StatelessWidget {
   const GeneralScreen({super.key});
 
@@ -72,6 +101,7 @@ class GeneralScreen extends StatelessWidget {
                             onTap: () => app.nav.setFold('locale'),
                           ),
                         ),
+                        const _SteamStart(),
                       ],
               ),
             ),

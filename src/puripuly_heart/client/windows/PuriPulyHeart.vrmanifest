@@ -1,0 +1,13 @@
+{
+  "source": "builtin",
+  "applications": [
+    {
+      "app_key": "com.salee.puripulyheart",
+      "launch_type": "binary",
+      "binary_path_windows": "PuriPulyHeart.exe",
+      "arguments": "--steamvr",
+      "is_dashboard_overlay": true,
+      "strings": {"en_us": {"name": "PuriPuly Heart"}}
+    }
+  ]
+}

@@ -250,10 +250,12 @@ final class CoreState {
   CoreState({
     required List<String> command,
     required File settingsFile,
+    bool panel = false,
     required void Function() onStopped,
   }) : _cache = File('${settingsFile.path}.window') {
     journal = Journal(settingsFile.parent);
     link = CoreLink(
+      panel: panel,
       command: command,
       settings: settingsFile,
       onState: _receive,
@@ -391,7 +393,7 @@ final class CoreState {
       if (Catalog.resolveLocale(locale) != catalog.value.locale) {
         catalog.value = Catalog(locale);
       }
-      _keep();
+      if (!link.panel) _keep();
     } else if (sections.choices != null ||
         update.parts?.choices != null ||
         sections.credentials != null ||

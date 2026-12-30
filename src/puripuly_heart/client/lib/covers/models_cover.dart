@@ -65,6 +65,10 @@ class _ModelsSheetState extends State<_ModelsSheet> {
   }
 
   Future<void> _import(AppModel app, ModelEntry model) async {
+    if (app.panel) {
+      app.say('steamvr.folder');
+      return;
+    }
     final folder = await app.window.pickFolder(
       app.text('model_assets.action.import'),
     );

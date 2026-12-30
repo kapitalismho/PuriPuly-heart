@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../app/model.dart';
 import 'covered.dart';
 import 'enter.dart';
 import 'entry_menu.dart';
@@ -699,6 +700,14 @@ class _EntryState extends State<Entry>
     if (entry.label ?? entry.hint case final label?) {
       field = MergeSemantics(
         child: Semantics(label: label, child: field),
+      );
+    }
+    final app = context.getInheritedWidgetOfExactType<AppScope>()?.model;
+    if (app != null && app.panel && !entry.readOnly) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => app.say('steamvr.typing'),
+        child: ExcludeFocus(child: IgnorePointer(child: field)),
       );
     }
     return MouseRegion(
