@@ -151,6 +151,7 @@ pub enum Answer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     Vulkan { reason: &'static str },
+    Incomplete(Trouble),
     Restarting(Trouble),
     Recovered,
     GaveUp(Trouble),
@@ -510,8 +511,17 @@ impl Desk {
             }
             Err(trouble) => {
                 self.fail(now, &running, trouble.clone(), effects);
-                self.broke(trouble, effects);
-                self.stop(now, effects);
+                if self.place == Place::Gpu
+                    && &*trouble.code == "decode_failure"
+                    && trouble.native.as_ref().is_some_and(|(reason, _)| {
+                        matches!(&**reason, "output_repetition" | "output_truncated")
+                    })
+                {
+                    effects.push(Effect::Note(Note::Incomplete(trouble)));
+                } else {
+                    self.broke(trouble, effects);
+                    self.stop(now, effects);
+                }
             }
         }
     }

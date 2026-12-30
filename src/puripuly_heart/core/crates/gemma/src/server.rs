@@ -163,13 +163,10 @@ async fn launch(plan: Plan) -> Result<(Child, Running), Trouble> {
             Some(found.ok_or(Trouble::UnknownGpu)?.id)
         }
     };
-    if !program.is_file() {
-        return Err(Trouble::ServerMissing);
-    }
-    let version = ask(&program, "--version").await?;
-    if !version.is_some_and(|version| cache::is_pinned_build(&version)) {
-        return Err(Trouble::WrongVersion);
-    }
+    check_version(&program).await.map_err(|error| match error {
+        Trouble::Exited(_) => Trouble::WrongVersion,
+        other => other,
+    })?;
     if let Err(error) = tokio::fs::create_dir_all(&plan.cache).await {
         return Err(Trouble::NotLaunched(error.raw_os_error()));
     }
@@ -210,17 +207,43 @@ async fn free_port() -> std::io::Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
+async fn check_version(program: &Path) -> Result<(), Trouble> {
+    if !program.is_file() {
+        return Err(Trouble::ServerMissing);
+    }
+    if !cache::is_pinned_build(&ask(program, "--version").await?) {
+        return Err(Trouble::WrongVersion);
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+pub struct CudaProbe {
+    pub cuda_devices: usize,
+    pub matched: Option<Arc<str>>,
+}
+
+pub async fn probe_cuda(folder: &Path, name: &str) -> Result<CudaProbe, Trouble> {
+    let program = folder.join(PROGRAM);
+    check_version(&program).await?;
+    let devices = gpu::listed(&ask(&program, "--list-devices").await?);
+    Ok(CudaProbe {
+        cuda_devices: devices.iter().filter(|d| d.id.starts_with("CUDA")).count(),
+        matched: gpu::same_in_cuda(&devices, name).map(|device| device.id),
+    })
+}
+
 pub(crate) async fn devices(program: &Path) -> Vec<Device> {
     if !program.is_file() {
         return Vec::new();
     }
     match ask(program, "--list-devices").await {
-        Ok(Some(output)) => gpu::listed(&output),
-        _ => Vec::new(),
+        Ok(output) => gpu::listed(&output),
+        Err(_) => Vec::new(),
     }
 }
 
-async fn ask(program: &Path, question: &str) -> Result<Option<String>, Trouble> {
+async fn ask(program: &Path, question: &str) -> Result<String, Trouble> {
     let asked = command(program)
         .arg(question)
         .stdout(Stdio::piped())
@@ -230,10 +253,14 @@ async fn ask(program: &Path, question: &str) -> Result<Option<String>, Trouble> 
         .await
         .map_err(|_| Trouble::NotReady)?
         .map_err(|error| Trouble::NotLaunched(error.raw_os_error()))?;
-    Ok(output.status.success().then(|| {
-        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-        format!("{}\n{}", text(&output.stdout), text(&output.stderr))
-    }))
+    if !output.status.success() {
+        return Err(Trouble::Exited(output.status.code()));
+    }
+    Ok(format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    ))
 }
 
 fn command(program: &Path) -> Command {

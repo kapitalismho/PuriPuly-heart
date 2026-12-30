@@ -445,6 +445,28 @@ async fn the_server_does_not_see_other_settings_of_llama() {
     room.handle.close().await;
 }
 
+async fn only_the_pinned_cuda_server_on_the_requested_gpu_passes() {
+    let folder = tempfile::tempdir().unwrap();
+    for (kind, name, expected) in [
+        ("cuda", "Stand-in GPU", Ok((1, Some("CUDA1")))),
+        ("cuda", "Other GPU", Ok((1, None))),
+        ("vulkan", "Stand-in GPU", Ok((0, None))),
+        ("missing", "Stand-in GPU", Err(Trouble::ServerMissing)),
+        ("cuda-wrong", "Stand-in GPU", Err(Trouble::WrongVersion)),
+        ("cuda-exit", "Stand-in GPU", Err(Trouble::Exited(Some(3)))),
+    ] {
+        let server = program(folder.path(), kind);
+        let result = puripuly_gemma::probe_cuda(server.parent().unwrap(), name).await;
+        assert_eq!(
+            result
+                .as_ref()
+                .map(|probe| (probe.cuda_devices, probe.matched.as_deref())),
+            expected.as_ref().copied(),
+            "{kind}"
+        );
+    }
+}
+
 #[tokio::main]
 async fn run() {
     a_prefix_is_warmed_once_and_restored_after_a_restart().await;
@@ -458,7 +480,8 @@ async fn run() {
     a_model_is_let_go_as_soon_as_its_server_ended().await;
     a_lost_request_leaves_the_one_beside_it_its_answer().await;
     the_server_does_not_see_other_settings_of_llama().await;
-    println!("test result: ok. 11 passed");
+    only_the_pinned_cuda_server_on_the_requested_gpu_passes().await;
+    println!("test result: ok. 12 passed");
 }
 
 fn main() {

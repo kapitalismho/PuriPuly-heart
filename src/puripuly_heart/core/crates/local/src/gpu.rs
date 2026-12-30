@@ -115,7 +115,7 @@ fn recent_enough(version: &str) -> bool {
     number(series) * 10_000 + number(build) >= OLDEST_CUDA_DRIVER
 }
 
-fn driver_version(name: &str) -> Option<String> {
+pub fn driver_version(name: &str) -> Option<String> {
     let adapters = windows_registry::LOCAL_MACHINE.open(ADAPTERS).ok()?;
     let mut versions = adapters.keys().ok()?.filter_map(|key| {
         let adapter = adapters.open(format!(r"{key}\0000")).ok()?;

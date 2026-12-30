@@ -222,6 +222,11 @@ impl Driver for Room {
                 took: Duration::ZERO,
             }))),
             workerCancels => self.send(Event::Answered(Err(Trouble::new("cancelled")))),
+            outputIncomplete => {
+                let mut trouble = Trouble::new("decode_failure");
+                trouble.native = Some(("output_repetition".into(), 19));
+                self.send(Event::Answered(Err(trouble)));
+            },
             workerFails => self.send(Event::Answered(Err(Trouble::new("decode_failure")))),
             workerRunsOut => self.send(Event::Answered(Err(Trouble::new("out_of_memory")))),
             workerExits => self.send(Event::Exited(Trouble::new("worker_process_exited"))),

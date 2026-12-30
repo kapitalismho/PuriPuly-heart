@@ -310,6 +310,12 @@ module desk {
     happens({ ...c.quiet().idle(), left: -1 }, false, "", true),
   }
 
+  action outputIncomplete = all {
+    c.phase == "ready",
+    c.runs(),
+    happens({ ...c.quiet().answerFailed(), left: -1 }, false, "", true),
+  }
+
   action workerFails = all {
     c.phase == "ready",
     c.runs(),
@@ -339,12 +345,12 @@ module desk {
 
   action step = any {
     sessionOpens, sentenceEnds, sessionCloses, channelGoesOff, userDeletes, appLooks, workerFinds, filesCome, workerLoads,
-    workerRefuses, workerAnswers, workerCancels, workerFails, workerRunsOut, workerExits, timePasses,
+    workerRefuses, workerAnswers, workerCancels, outputIncomplete, workerFails, workerRunsOut, workerExits, timePasses,
   }
 
   action busyStep = any {
     sessionOpens, sentenceEnds, sessionCloses, channelGoesOff, userDeletes, appLooks, workerFinds, workerLoads, workerAnswers,
-    workerCancels, workerFails, workerRunsOut,
+    workerCancels, outputIncomplete, workerFails, workerRunsOut,
     all { Set("stopping", "dying").contains(c.phase), workerExits },
   }
 

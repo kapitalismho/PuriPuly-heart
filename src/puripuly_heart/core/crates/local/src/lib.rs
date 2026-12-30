@@ -14,4 +14,4 @@ pub use gpu::Gpu;
 pub use owner::Status;
 pub use packages::{Files, Packages, Waiting};
 pub use service::{Local, start};
-pub use worker::Programs;
+pub use worker::{Programs, speech_command};
