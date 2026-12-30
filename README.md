@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-3.0.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-3.1.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/Rust-1.99.1-000000" alt="Rust 1.99.1" />
   <img src="https://img.shields.io/badge/Flutter-3.50.4-02569B" alt="Flutter 3.50.4" />
@@ -103,16 +103,17 @@ It works in many environments, including VRChat and Discord.
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Index-Translate 35B A3B** | Unlimited | Unlimited | 5,000 | 7,260 |
-| **Gemma 4 26B A4B + 31B** | 13,940 | 13,940 | 3,680 | 4,770 |
-| **DeepSeek V4.1 Flash** | 16,800 | 16,800 | 3,860 | 5,070 |
-| **GPT-6 Luna** | 8,680 | 8,680 | 3,170 | 3,950 |
+| **Gemma 4 26B A4B + 31B** | 44,230 | 44,230 | 4,490 | 6,240 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | 35,010 | 35,010 | 4,380 | 6,010 |
+| **DeepSeek V4.1 Flash (Official API)** | 22,050 | 22,050 | 4,080 | 5,460 |
+| **GPT-6 Luna** | 15,730 | 15,730 | 3,790 | 4,970 |
 
 #### Other Models
 
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Gemma 4 E4B & 26B (Local)** | Unlimited | Unlimited | 5,000 | 7,260 |
-| **Qwen 3.8 Flash** | 7,460 | 7,460 | 2,990 | 3,680 |
+| **Qwen 3.8 Flash** | 16,740 | 16,740 | 3,850 | 5,060 |
 
 ### Cost per Utterance
 
@@ -121,24 +122,25 @@ It works in many environments, including VRChat and Discord.
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Index-Translate 35B A3B** | $0 | $0 | ~$0.0002 | ~$0.00014 |
-| **Gemma 4 26B A4B + 31B** | ~$0.00007 | ~$0.00007 | ~$0.0003 | ~$0.00021 |
-| **DeepSeek V4.1 Flash** | ~$0.00006 | ~$0.00006 | ~$0.0003 | ~$0.00020 |
-| **GPT-6 Luna** | ~$0.00012 | ~$0.00012 | ~$0.0003 | ~$0.00025 |
+| **Gemma 4 26B A4B + 31B** | ~$0.00002 | ~$0.00002 | ~$0.0002 | ~$0.00016 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | ~$0.00003 | ~$0.00003 | ~$0.0002 | ~$0.00017 |
+| **DeepSeek V4.1 Flash (Official API)** | ~$0.00005 | ~$0.00005 | ~$0.0002 | ~$0.00018 |
+| **GPT-6 Luna** | ~$0.00006 | ~$0.00006 | ~$0.0003 | ~$0.00020 |
 
 #### Other Models
 
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Gemma 4 E4B & 26B (Local)** | $0 | $0 | ~$0.0002 | ~$0.00014 |
-| **Qwen 3.8 Flash** | ~$0.0001 | ~$0.0001 | ~$0.0003 | ~$0.00027 |
+| **Qwen 3.8 Flash** | ~$0.00006 | ~$0.00006 | ~$0.0003 | ~$0.00020 |
 
-*   *Based on (Input 900 tokens + Output 12 tokens) × 1.2 avg LLM calls per utterance.*
+*   *Based on (Input 400 tokens + Output 12 tokens) × 1.2 avg LLM calls per utterance.*
 *   *Uses per Dollar is derived from the un-rounded values in the Cost per Utterance table.*
 *   *All costs and usage counts are approximate.*
-*   *DeepSeek V4.1 Flash assumes a 70% cache hit rate.*
-*   *GPT-6 Luna uses OpenAI API pricing with no cache discount assumed; when connected through ChatGPT, it uses your Codex limits instead of API charges.*
-*   *Qwen API costs are based on the Beijing region.*
-*   *Pricing as of October 17, 2026.*
+*   *Assumed cache hit rates (share of input tokens served from cache): DeepSeek V4.1 Flash 65% on OpenRouter and 50% on the official API, Gemma 4 50%, GPT-6 Luna 70%.*
+*   *GPT-6 Luna uses OpenAI API pricing; when connected through ChatGPT, it uses your Codex limits instead of API charges.*
+*   *Qwen API costs are based on the Beijing region with no cache discount assumed.*
+*   *Pricing as of December 30, 2026.*
 
 ### Free Credits
 

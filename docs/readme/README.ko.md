@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-3.0.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-3.1.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/Rust-1.99.1-000000" alt="Rust 1.99.1" />
   <img src="https://img.shields.io/badge/Flutter-3.50.4-02569B" alt="Flutter 3.50.4" />
@@ -101,9 +101,10 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 | LLM \ ASR                 | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 | ------------------------- | --------- | ------------------- | ------ | ---------- |
 | **Index-Translate 35B A3B**   | 무제한       | 무제한                 | 5,000회 | 7,260회     |
-| **Gemma 4 26B A4B + 31B** | 13,940회 | 13,940회 | 3,680회 | 4,770회 |
-| **DeepSeek V4.1 Flash**   | 16,800회   | 16,800회             | 3,860회 | 5,070회     |
-| **GPT-6 Luna** | 8,680회 | 8,680회 | 3,170회 | 3,950회 |
+| **Gemma 4 26B A4B + 31B** | 44,230회 | 44,230회 | 4,490회 | 6,240회 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | 35,010회 | 35,010회 | 4,380회 | 6,010회 |
+| **DeepSeek V4.1 Flash (공식 API)** | 22,050회 | 22,050회 | 4,080회 | 5,460회 |
+| **GPT-6 Luna** | 15,730회 | 15,730회 | 3,790회 | 4,970회 |
 
 
 #### 기타 모델
@@ -112,7 +113,7 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 | LLM \ ASR                    | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 | ---------------------------- | --------- | ------------------- | ------ | ---------- |
 | **Gemma 4 E4B & 26B (Local)** | 무제한       | 무제한                 | 5,000회 | 7,260회     |
-| **Qwen 3.8 Flash**           | 7,460회    | 7,460회              | 2,990회 | 3,680회     |
+| **Qwen 3.8 Flash**           | 16,740회   | 16,740회             | 3,850회 | 5,060회     |
 
 
 ### 발화당 비용
@@ -123,9 +124,10 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 | LLM \ ASR                 | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 | ------------------------- | --------- | ------------------- | ------ | ---------- |
 | **Index-Translate 35B A3B**   | 0원        | 0원                  | ~0.3원  | ~0.2원      |
-| **Gemma 4 26B A4B + 31B** | ~0.1원 | ~0.1원 | ~0.4원 | ~0.3원 |
-| **DeepSeek V4.1 Flash**   | ~0.08원    | ~0.08원              | ~0.4원  | ~0.3원      |
-| **GPT-6 Luna** | ~0.16원 | ~0.16원 | ~0.4원 | ~0.4원 |
+| **Gemma 4 26B A4B + 31B** | ~0.03원 | ~0.03원 | ~0.3원 | ~0.2원 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | ~0.04원 | ~0.04원 | ~0.3원 | ~0.2원 |
+| **DeepSeek V4.1 Flash (공식 API)** | ~0.06원 | ~0.06원 | ~0.3원 | ~0.3원 |
+| **GPT-6 Luna** | ~0.09원 | ~0.09원 | ~0.4원 | ~0.3원 |
 
 
 #### 기타 모델
@@ -134,16 +136,16 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 | LLM \ ASR                    | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 | ---------------------------- | --------- | ------------------- | ------ | ---------- |
 | **Gemma 4 E4B & 26B (Local)** | 0원        | 0원                  | ~0.3원  | ~0.2원      |
-| **Qwen 3.8 Flash**            | ~0.2원     | ~0.2원               | ~0.5원  | ~0.4원      |
+| **Qwen 3.8 Flash**            | ~0.08원    | ~0.08원              | ~0.4원  | ~0.3원      |
 
 
-- *(입력 900 토큰 + 출력 12토큰) x 발화 1회당 평균 LLM 호출 횟수 1.2회 가정*
+- *(입력 400 토큰 + 출력 12토큰) x 발화 1회당 평균 LLM 호출 횟수 1.2회 가정*
 - *1달러 당 사용 가능 횟수는 발화당 비용 테이블의 반올림 전 계산값 기준*
 - *모든 비용과 사용 가능 횟수는 근사치 계산*
-- *DeepSeek V4.1 Flash는 캐시 히트율 70% 가정*
-- *GPT-6 Luna는 OpenAI API 요금 기준, 캐시 할인 미적용 가정 / ChatGPT로 연결하면 API 요금 대신 Codex 한도를 사용해요*
-- *Qwen API 비용은 베이징 리전 기준*
-- *요금표 기준: 2026년 10월 17일*
+- *캐시 히트율(입력 토큰 중 캐시된 비율)은 DeepSeek V4.1 Flash OpenRouter 65%, 공식 API 50%, Gemma 4 50%, GPT-6 Luna 70% 가정*
+- *GPT-6 Luna는 OpenAI API 요금 기준 / ChatGPT로 연결하면 API 요금 대신 Codex 한도를 사용해요*
+- *Qwen API 비용은 베이징 리전 기준, 캐시 할인 미적용 가정*
+- *요금표 기준: 2026년 12월 30일*
 - *1 달러 = 1400원*
 
 ### 무료 크레딧
