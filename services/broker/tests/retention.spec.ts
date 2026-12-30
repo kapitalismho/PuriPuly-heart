@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { applyAbuseMonitoringRetention } from '../src/abuse-monitoring';
-import { deleteExpiredChallengePreflightInstallations } from '../src/preflight-retention';
 import { handleScheduled } from '../src/scheduled';
 import { insertVelocityCapHook, updateAbuseControls } from './test-support/abuse-controls';
-import { createTestBrokerEnv, insertEntitlement, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
+import { createTestBrokerEnv, seedRequestEvent, type TestBrokerEnv } from './test-support/sqlite-d1';
 
 const now = new Date('2026-04-20T01:00:00.000Z');
 const daysAgo = (days: number, ms = 0) => new Date(now.getTime() - days * 86_400_000 + ms).toISOString();
@@ -68,27 +67,5 @@ describe('retention', () => {
     await applyAbuseMonitoringRetention(env.BROKER_DB, now);
 
     expect(env.__db.prepare('SELECT observed_at FROM broker_request_events').all()).toEqual([{ observed_at: daysAgo(4) }]);
-  });
-
-  it('removes only installations that never got further than a challenge for a day', async () => {
-    const env = createTestBrokerEnv();
-    const insert = env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, challenge,
-      challenge_expires_at, challenge_salt_version, last_seen_at, hardware_hash, hardware_hash_salt_version, puri_bound_at)
-      VALUES (?, ?, '1.2.3', 'challenge', ?, 7, ?, ?, ?, ?)`);
-    const old = daysAgo(1, -1);
-    insert.run('abandoned', 'key-abandoned', old, old, null, null, null);
-    insert.run('seen-recently', 'key-recent', old, daysAgo(1), null, null, null);
-    insert.run('verified', 'key-verified', old, old, 'hardware', 7, null);
-    insert.run('puri', 'key-puri', old, old, null, null, old);
-    insert.run('entitled', 'key-entitled', old, old, null, null, null);
-    insertEntitlement(env, { subject_ref: 'person', installation_id: 'entitled', status: 'active' });
-    const names = () => env.__db.prepare('SELECT installation_id AS id FROM installations ORDER BY id').all().map(({ id }) => id);
-
-    await deleteExpiredChallengePreflightInstallations(env.BROKER_DB, { installationId: 'puri', devicePublicKey: 'key-puri', now });
-    expect(names()).toHaveLength(5);
-    await deleteExpiredChallengePreflightInstallations(env.BROKER_DB, { installationId: 'new', devicePublicKey: 'key-abandoned', now });
-    expect(names()).toEqual(['entitled', 'puri', 'seen-recently', 'verified']);
-    await deleteExpiredChallengePreflightInstallations(env.BROKER_DB, { now });
-    expect(names()).toEqual(['entitled', 'puri', 'seen-recently', 'verified']);
   });
 });

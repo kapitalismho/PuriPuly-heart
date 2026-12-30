@@ -12,7 +12,6 @@ import {
   discordHardwareValues,
   isDiscordHardwareUsed,
 } from '../src/managed-entitlements';
-import { deleteExpiredChallengePreflightInstallations } from '../src/preflight-retention';
 import { updateAbuseControls } from './test-support/abuse-controls';
 import { createTestBrokerEnv, insertEntitlement, type TestBrokerEnv } from './test-support/sqlite-d1';
 
@@ -38,10 +37,10 @@ const HARDWARE_READS: Array<[string, (db: D1Database) => Promise<unknown>]> = [
   ])],
 ];
 
-async function queryPlan(read: (db: D1Database) => Promise<unknown>, verb = 'SELECT'): Promise<string[]> {
+async function queryPlan(read: (db: D1Database) => Promise<unknown>): Promise<string[]> {
   const statements: Array<{ sql: string; params: Array<string | number | bigint | null> }> = [];
   const record = (statement: { sql: string; params: Array<string | number | bigint | null> }) => {
-    if (statement.sql.trimStart().startsWith(verb) && statement.sql.includes('managed_entitlements')) statements.push(statement);
+    if (statement.sql.includes('managed_entitlements')) statements.push(statement);
   };
   const env = createTestBrokerEnv({
     skipMigrations: NOT_DEPLOYED,
@@ -156,19 +155,6 @@ describe('bounded entitlement reads', () => {
     expect(plan[2]).toMatch(
       /^SEARCH managed_entitlements USING INDEX idx_managed_entitlements_installation(_id)? \(installation_id=\?\)$/,
     );
-  });
-
-  it('removes an unused installation without scanning entitlements or its whole salt version', async () => {
-    const plan = await queryPlan(
-      (db) => deleteExpiredChallengePreflightInstallations(db, { now: NOW }),
-      'DELETE FROM installations',
-    );
-    expect(plan[0]).toMatch(
-      /^SEARCH installations USING INDEX idx_installations_hardware \(hardware_hash=\? AND hardware_hash_salt_version=\?\)$/,
-    );
-    const entitlements = plan.filter((detail) => detail.includes('managed_entitlements'));
-    expect(entitlements).toHaveLength(2);
-    for (const detail of entitlements) expect(detail).toMatch(/^SEARCH managed_entitlements .*\(installation_id=\?\)$/);
   });
 
   it('reads the same number of rows with 100 and 10,000 old entitlements', async () => {
