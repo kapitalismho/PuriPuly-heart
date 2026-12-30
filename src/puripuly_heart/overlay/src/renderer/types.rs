@@ -229,18 +229,6 @@ impl CaptionBlock {
         self
     }
 
-    pub fn with_primary_language(mut self, language: impl Into<String>) -> Self {
-        let language = language.into();
-        self.primary_language = clean_language_option(language);
-        self
-    }
-
-    pub fn with_secondary_language(mut self, language: impl Into<String>) -> Self {
-        let language = language.into();
-        self.secondary_language = clean_language_option(language);
-        self
-    }
-
     pub fn with_language_metadata(
         mut self,
         primary_language: Option<String>,

@@ -362,23 +362,6 @@ fn line_pair(
         }
         lane.apply_spacing()?;
     }
-    if let Some(maps) = &base.engine.diagnostic_guide_units {
-        let mut start = 0;
-        let ranges = positions
-            .iter()
-            .map(|(_, word)| {
-                let end = start + word.text.encode_utf16().count() as u32;
-                let source = base_start + word.range.start..base_start + word.range.end;
-                let guide = start..end;
-                start = end + 1;
-                (source, guide)
-            })
-            .collect();
-        maps.borrow_mut().push(GuideUnitMap {
-            layout: lane.layout.clone(),
-            ranges,
-        });
-    }
     let reading_role = if role == LineRole::Primary {
         LineRole::PrimaryReading
     } else {

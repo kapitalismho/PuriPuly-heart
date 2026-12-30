@@ -5,9 +5,6 @@ use crate::basic_scroll::{Geometry, SCALE, WIDTH};
 #[path = "compact_output.rs"]
 mod compact_output;
 #[cfg(windows)]
-#[path = "guide_diagnostics.rs"]
-mod guide_diagnostics;
-#[cfg(windows)]
 #[path = "scroll_viewport.rs"]
 mod scroll_viewport;
 use std::cell::{Cell, RefCell};
@@ -224,31 +221,6 @@ impl CaptionRenderer {
         Ok(renderer)
     }
 
-    #[cfg(windows)]
-    pub fn new_for_guide_diagnostics(geometry: Geometry) -> Result<Self, CaptionRenderError> {
-        let renderer = Self::new_for_scroll_view(None, geometry)?;
-        if let RenderBackend::Windows(w) = &mut *renderer.backend.borrow_mut() {
-            w.layout_engine.diagnostic_guide_units = Some(Default::default());
-        }
-        Ok(renderer)
-    }
-
-    #[cfg(windows)]
-    pub fn redraw_without_guide_unit(
-        &self,
-        block_id: &str,
-        role: LineRole,
-        source_bytes: std::ops::Range<usize>,
-    ) -> Result<RenderedFrame, CaptionRenderError> {
-        let mut backend = self.backend.borrow_mut();
-        let RenderBackend::Windows(w) = &mut *backend else {
-            return Err(CaptionRenderError::Draw(
-                "guide diagnostics require DirectWrite".into(),
-            ));
-        };
-        w.redraw_without_guide_unit(&self.policy, block_id, role, source_bytes)
-    }
-
     pub fn font_initialization_warning(&self) -> Option<String> {
         match &*self.backend.borrow() {
             #[cfg(windows)]
@@ -310,14 +282,6 @@ impl CaptionRenderer {
             })
     }
 
-    pub fn compose_scroll_pose(
-        &self,
-        source: &ScrollSource,
-        shift: f64,
-    ) -> Result<RenderedFrame, CaptionRenderError> {
-        self.compose_turns(source, [shift; 2], [1.; 2])
-    }
-
     pub fn compose_turns(
         &self,
         source: &ScrollSource,
@@ -354,14 +318,6 @@ impl CaptionRenderer {
             w.commit_pose(frame);
         }
         self.scroll_front.set(Some(index));
-    }
-
-    #[cfg(windows)]
-    pub fn viewport_images(&self) -> Vec<(&'static str, ID3D11Texture2D)> {
-        match &*self.backend.borrow() {
-            RenderBackend::Windows(w) => w.viewport_images(),
-            RenderBackend::Test(_) => Vec::new(),
-        }
     }
 
     pub fn render_empty_frame(&self) -> Result<RenderedFrame, CaptionRenderError> {
@@ -637,20 +593,6 @@ impl CaptionRenderer {
             .set(Some((call, outcome)));
     }
 
-    #[cfg(windows)]
-    #[doc(hidden)]
-    pub fn set_windows_readiness_enqueue_barrier_for_test(
-        &self,
-        enqueued: Arc<Notify>,
-        release: Arc<Notify>,
-    ) {
-        if let RenderBackend::Windows(renderer) = &mut *self.backend.borrow_mut() {
-            renderer
-                .readiness_enqueue_barrier
-                .replace(Some((enqueued, release)));
-        }
-    }
-
     pub fn set_test_readiness_terminal_outcome(&self, outcome: ReadinessOutcome) {
         self.test_readiness_terminal_outcome.set(Some(outcome));
     }
@@ -689,7 +631,6 @@ struct FrameInfo {
     fully_transparent: bool,
     layout: CaptionLayoutResult,
     diagnostics: RenderDiagnostics,
-    required_ink_rows: i32,
     canonical_exception: bool,
     ink: (i32, i32),
     column_source_top: Option<u32>,
@@ -706,29 +647,14 @@ impl ScrollSource {
     pub fn column_source_top(&self) -> Option<u32> {
         self.info.column_source_top
     }
-    pub fn required_ink_rows(&self) -> i32 {
-        self.info.required_ink_rows
-    }
     pub fn canonical_exception(&self) -> bool {
         self.info.canonical_exception
     }
     pub fn turn_ink(&self, index: usize) -> Option<(i32, i32)> {
         self.info.turn_ink.get(index).copied().flatten()
     }
-    pub fn width(&self) -> u32 {
-        self.info.width
-    }
-    pub fn height(&self) -> u32 {
-        self.info.height
-    }
-    pub fn is_fully_transparent(&self) -> bool {
-        self.info.fully_transparent
-    }
     pub fn layout(&self) -> &CaptionLayoutResult {
         &self.info.layout
-    }
-    pub fn diagnostics(&self) -> &RenderDiagnostics {
-        &self.info.diagnostics
     }
 }
 
@@ -739,17 +665,8 @@ impl RenderedFrame {
             FrameData::Column(source) => &source.info,
         }
     }
-    pub fn column_ink(&self) -> (i32, i32) {
-        self.info().ink
-    }
-    pub fn turn_ink(&self, index: usize) -> Option<(i32, i32)> {
-        self.info().turn_ink.get(index).copied().flatten()
-    }
     pub fn canonical_exception(&self) -> bool {
         self.info().canonical_exception
-    }
-    pub fn required_ink_rows(&self) -> i32 {
-        self.info().required_ink_rows
     }
     pub fn width(&self) -> u32 {
         self.info().width
@@ -765,9 +682,6 @@ impl RenderedFrame {
     }
     pub fn layout(&self) -> &CaptionLayoutResult {
         &self.info().layout
-    }
-    pub fn pose_serial(&self) -> Option<u64> {
-        self.output.map(|(_, serial)| serial)
     }
     pub fn output_index(&self) -> Option<usize> {
         self.output.map(|(index, _)| index)
@@ -968,7 +882,6 @@ impl TestCaptionRenderer {
                 diagnostics,
                 ink: (0, 0),
                 column_source_top: None,
-                required_ink_rows: 0,
                 canonical_exception: false,
                 turn_ink: [None, None],
             }),
@@ -979,7 +892,6 @@ impl TestCaptionRenderer {
 struct WindowsCaptionRenderer {
     d2d_factory: ID2D1Factory1,
     dwrite_factory: IDWriteFactory,
-    diagnostic_stock: Option<Box<(PreparedFrameVisuals, CaptionPresentation)>>,
     system_font_collection: IDWriteFontCollection,
     font_fallback: IDWriteFontFallback,
     font_resolver: FontResolver,
@@ -1006,7 +918,6 @@ struct WindowsCaptionRenderer {
     d3d_context: ID3D11DeviceContext,
     signal: Option<super::signal::Signal>,
     outstanding_query: RefCell<Option<ID3D11Query>>,
-    readiness_enqueue_barrier: RefCell<Option<(Arc<Notify>, Arc<Notify>)>>,
     presentation_backend: PresentationBackend,
     adapter_identity: AdapterIdentity,
 }
@@ -1093,7 +1004,6 @@ impl WindowsCaptionRenderer {
         let mut renderer = Self {
             d2d_factory,
             dwrite_factory,
-            diagnostic_stock: None,
             system_font_collection,
             font_fallback,
             font_resolver,
@@ -1120,7 +1030,6 @@ impl WindowsCaptionRenderer {
             d3d_context,
             signal: None,
             outstanding_query: RefCell::new(None),
-            readiness_enqueue_barrier: RefCell::new(None),
             presentation_backend,
             adapter_identity,
         };
@@ -1164,10 +1073,6 @@ impl WindowsCaptionRenderer {
                 self.d3d_context.Flush();
             }
             self.outstanding_query.replace(Some(query));
-        }
-        if let Some((enqueued, release)) = self.readiness_enqueue_barrier.borrow_mut().take() {
-            enqueued.notify_one();
-            release.notified().await;
         }
         let deadline = Instant::now() + GPU_READINESS_TIMEOUT;
         let outcome = resolve_bounded_gpu_readiness(
@@ -1452,17 +1357,6 @@ impl WindowsCaptionRenderer {
         block: &ResolvedBlockLayout,
         prepared: &PreparedFrameVisuals,
     ) -> Result<ID2D1CommandList, CaptionRenderError> {
-        self.build_block_visual_with(policy, block, |role, line| {
-            self.prepared_line_visual(prepared, block, line, role)
-        })
-    }
-
-    fn build_block_visual_with(
-        &self,
-        policy: &CaptionLayoutPolicy,
-        block: &ResolvedBlockLayout,
-        visual: impl Fn(LineRole, &ResolvedLineLayout) -> Result<ID2D1CommandList, CaptionRenderError>,
-    ) -> Result<ID2D1CommandList, CaptionRenderError> {
         let previous_target = unsafe { self.d2d_context.GetTarget().ok() };
         let command_list = unsafe {
             self.d2d_context
@@ -1479,7 +1373,7 @@ impl WindowsCaptionRenderer {
                 if line.text.trim().is_empty() {
                     continue;
                 }
-                let cached = visual(role, line)?;
+                let cached = self.prepared_line_visual(prepared, block, line, role)?;
                 let offset = Vector2 {
                     X: if line.retained.is_some() {
                         line.local_origin.0
@@ -1655,20 +1549,8 @@ impl WindowsCaptionRenderer {
                 block.render_height_scale,
             );
         }
-        self.draw_turn_lines(policy, block, local_top, |role, line| {
-            self.prepared_line_visual(prepared, block, line, role)
-        })
-    }
-
-    fn draw_turn_lines(
-        &self,
-        policy: &CaptionLayoutPolicy,
-        block: &ResolvedBlockLayout,
-        local_top: Option<f32>,
-        visual: impl Fn(LineRole, &ResolvedLineLayout) -> Result<ID2D1CommandList, CaptionRenderError>,
-    ) -> Result<(), CaptionRenderError> {
         for (role, line) in block_lines(block).filter(|(_, line)| !line.text.trim().is_empty()) {
-            let visual = visual(role, line)?;
+            let visual = self.prepared_line_visual(prepared, block, line, role)?;
             let y = local_top.map_or(line.origin_y, |top| {
                 top + line.local_origin.1 * block.render_height_scale
             });
@@ -1697,11 +1579,6 @@ impl WindowsCaptionRenderer {
         height: u32,
         column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
-        if self.layout_engine.diagnostic_guide_units.is_some() && column.is_some() {
-            return Err(CaptionRenderError::Draw(
-                "guide diagnostics require a direct stock scene".into(),
-            ));
-        }
         let (pixel_width, pixel_height) = (
             (width as f32 * self.raster_scale).round() as u32,
             (height as f32 * self.raster_scale).round() as u32,
@@ -1738,20 +1615,14 @@ impl WindowsCaptionRenderer {
         self.frame_text_format_cache_hits = 0;
         self.frame_text_format_cache_misses = 0;
         let mut diagnostics = RenderDiagnostics::default();
-        let cache = if let Some(units) = &self.layout_engine.diagnostic_guide_units {
-            units.borrow_mut().clear();
-            self.diagnostic_stock = None;
-            None
-        } else {
-            Some((&mut self.caches.layout_cache, &mut diagnostics))
-        };
         let layout = match policy.resolve_blocks_for_presentation_windows_cached(
             &blocks,
             width,
             height,
             presentation,
             &self.layout_engine,
-            cache,
+            &mut self.caches.layout_cache,
+            &mut diagnostics,
         ) {
             Ok(layout) => {
                 diagnostics.directwrite_layout_success_count += 1;
@@ -1780,26 +1651,24 @@ impl WindowsCaptionRenderer {
                 geometry,
             );
         }
-        let frame = self.draw_direct(
+        self.draw_direct(
+            policy,
             presentation,
             &layout,
             layout_has_drawable_text,
+            &prepared,
             diagnostics,
-            |w, block| w.draw_turn(policy, block, &prepared, None),
-        )?;
-        if self.layout_engine.diagnostic_guide_units.is_some() {
-            self.diagnostic_stock = Some(Box::new((prepared, presentation.clone())));
-        }
-        Ok(frame)
+        )
     }
 
     fn draw_direct(
         &mut self,
+        policy: &CaptionLayoutPolicy,
         presentation: &CaptionPresentation,
         layout: &ResolvedFrameLayout,
         layout_has_drawable_text: bool,
+        prepared: &PreparedFrameVisuals,
         mut diagnostics: RenderDiagnostics,
-        draw_turn: impl Fn(&Self, &ResolvedBlockLayout) -> Result<(), CaptionRenderError>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         let (width, pixel_width, pixel_height) = (
             layout.surface_width_px,
@@ -1849,7 +1718,7 @@ impl WindowsCaptionRenderer {
                     continue;
                 }
 
-                draw_turn(self, block)?;
+                self.draw_turn(policy, block, prepared, None)?;
             }
             if let Some(band) = layout
                 .speaker_divider
@@ -1870,7 +1739,6 @@ impl WindowsCaptionRenderer {
                     layout: public_layout,
                     diagnostics,
                     canonical_exception: false,
-                    required_ink_rows: 0,
                     ink: (0, 0),
                     column_source_top: None,
                     turn_ink: [None, None],
@@ -2643,9 +2511,16 @@ mod tests {
         BlockBounds, CaptionBlockVariant, CaptionChannel, FontResolver, FontSource,
         LayoutCacheKey, ResolvedBlockLayout, ResolvedFrameLayout, TextStyleKey, VisualBounds,
     };
+    #[cfg(windows)]
+    use crate::{
+        basic_scroll::{CaptionOutput, Geometry, SCALE},
+        readings::{CaptionReadings, ReadingSpan},
+        renderer::{CaptionBlock, CaptionRenderer, LineRole},
+        turn_motion::SmoothScene,
+    };
     use std::cell::Cell;
     #[cfg(windows)]
-    use std::time::Duration;
+    use std::{sync::Arc, time::Duration};
 
     fn style_key(language: &str) -> TextStyleKey {
         FontResolver::with_bundle_available()
@@ -2801,6 +2676,126 @@ mod tests {
         let damage_band = rendered.damage_band.expect("first frame should damage");
         assert_eq!(damage_band.top_px, 0.0);
         assert_eq!(damage_band.bottom_px, 500.0);
+    }
+
+    #[cfg(windows)]
+    fn caption_renderer(geometry: Geometry) -> CaptionRenderer {
+        CaptionRenderer::new_for_caption_output(None, geometry, CaptionOutput::WideMax).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_settled_line_keeps_the_glyphs_it_was_spoken_with() {
+        let g = Geometry::new(1.);
+        let renderer = caption_renderer(g);
+        let [spoken, settled] = [
+            CaptionBlockVariant::ActiveSelf,
+            CaptionBlockVariant::Finalized,
+        ]
+        .map(|variant| {
+            let mut blocks =
+                vec![CaptionBlock::new("self", "Spoken and settled").with_variant(variant)];
+            g.place(&mut blocks);
+            let source = renderer.prepare_scroll_source(blocks, g).unwrap();
+            source.info.diagnostics.line_cache_misses
+        });
+        assert!(spoken > 0);
+        assert_eq!(settled, 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn overtall_ink_is_drawn_at_rest_and_the_next_caption_moves_again() {
+        let g = Geometry::new(1.);
+        let renderer = caption_renderer(g);
+        let mut scene = SmoothScene::default();
+        let stacked = format!("A{}", "\u{301}".repeat(128));
+        for (texts, overtall, moves) in [
+            (["First", "Second"], false, false),
+            (["Second", stacked.as_str()], true, false),
+            (["Second", "Third"], false, false),
+            (["Third", "Fourth"], false, true),
+        ] {
+            let mut blocks = texts.map(|text| CaptionBlock::new(text, text));
+            g.place(&mut blocks);
+            let source = renderer.prepare_scroll_source(blocks.to_vec(), g).unwrap();
+            assert_eq!(source.canonical_exception(), overtall);
+            scene.change(&blocks, g, &source, true);
+            let now = tokio::time::Instant::now();
+            let pose = scene.sample(now);
+            assert_eq!(pose.shifts != [0.; 2], moves, "{texts:?}");
+            let frame = renderer
+                .compose_turns(&source, pose.shifts, pose.alpha)
+                .unwrap();
+            renderer.commit_scroll_frame(&frame);
+            scene.accept(pose, now);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reading_guides_are_laid_out_for_both_texts_inside_their_own_slot() {
+        let span = |start, end, text: &str, reading: Option<&str>| ReadingSpan {
+            start,
+            end,
+            text: text.into(),
+            reading: reading.map(Into::into),
+            language: reading.map(|_| "ko".into()),
+            scheme: reading.map(|_| "rr".into()),
+        };
+        let spans: Arc<[ReadingSpan]> = Arc::new([
+            span(0, 2, "같이", Some("gachi")),
+            span(2, 3, " ", None),
+            span(3, 5, "학교", Some("hakgyo")),
+        ]);
+        let readings = CaptionReadings {
+            primary_readings: Some(spans.clone()),
+            secondary_readings: Some(spans),
+            primary_reading_eligible: true,
+            secondary_reading_eligible: true,
+            ..Default::default()
+        };
+        let g = Geometry::new(1.);
+        let mut blocks = ["upper", "lower"].map(|id| {
+            CaptionBlock::new(id, "같이 학교")
+                .with_secondary_text("같이 학교", true)
+                .with_readings(readings.clone())
+        });
+        g.place(&mut blocks);
+        let source = caption_renderer(g)
+            .prepare_scroll_source(blocks.to_vec(), g)
+            .unwrap();
+        assert_eq!(source.layout().visible_blocks.len(), 2);
+        for (slot, block) in source.layout().visible_blocks.iter().enumerate() {
+            for role in [LineRole::PrimaryReading, LineRole::SecondaryReading] {
+                let guide: String = block
+                    .reading_lines
+                    .iter()
+                    .filter(|line| line.role == role)
+                    .map(|line| line.text.as_str())
+                    .collect();
+                assert!(
+                    guide.contains("gachi") && guide.contains("hakgyo"),
+                    "{guide}"
+                );
+            }
+            let top = g.reading_region.anchor(slot) as f32;
+            let bottom = top + g.reading_region.rows as f32;
+            for line in block
+                .primary_lines
+                .iter()
+                .chain(&block.secondary_line)
+                .chain(&block.reading_lines)
+            {
+                let ink = line.visual_bounds;
+                assert!(ink.top_px < ink.bottom_px);
+                assert!(
+                    (ink.top_px * SCALE).floor() >= top && (ink.bottom_px * SCALE).ceil() <= bottom,
+                    "{} {ink:?} outside {top}..{bottom}",
+                    line.text
+                );
+            }
+        }
     }
 
     #[cfg(windows)]

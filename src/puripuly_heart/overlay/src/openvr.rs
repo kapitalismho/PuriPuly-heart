@@ -598,14 +598,6 @@ pub struct OpenVrOverlay {
     backend: OpenVrBackend,
 }
 
-#[cfg(windows)]
-pub struct OverlayTextureGeometry {
-    pub size: [u32; 2],
-    pub width_meters: f32,
-    pub texel_aspect: f32,
-    pub bounds: [f32; 4],
-}
-
 impl OpenVrOverlay {
     pub fn in_session(
         session: &OpenVrSession,
@@ -648,40 +640,6 @@ impl OpenVrOverlay {
             let _ = aspect;
             Ok(false)
         }
-    }
-
-    #[cfg(windows)]
-    pub fn texture_geometry(&self) -> Result<OverlayTextureGeometry, OpenVrError> {
-        let OpenVrBackend::Windows(overlay) = &self.backend;
-        let api = overlay.overlay_api();
-        let handle = overlay.overlay_handle;
-        let mut width = 0;
-        let mut height = 0;
-        let mut width_meters = 0.;
-        let mut texel_aspect = 0.;
-        let mut bounds = openvr_sys::VRTextureBounds_t {
-            uMin: 0., vMin: 0., uMax: 0., vMax: 0.,
-        };
-        let size = api.GetOverlayTextureSize
-            .ok_or_else(missing_overlay_method("GetOverlayTextureSize"))?;
-        let meters = api.GetOverlayWidthInMeters
-            .ok_or_else(missing_overlay_method("GetOverlayWidthInMeters"))?;
-        let aspect = api.GetOverlayTexelAspect
-            .ok_or_else(missing_overlay_method("GetOverlayTexelAspect"))?;
-        let uv = api.GetOverlayTextureBounds
-            .ok_or_else(missing_overlay_method("GetOverlayTextureBounds"))?;
-        unsafe {
-            map_overlay_error("overlay_texture_size", size(handle, &mut width, &mut height))?;
-            map_overlay_error("overlay_width", meters(handle, &mut width_meters))?;
-            map_overlay_error("overlay_texel_aspect", aspect(handle, &mut texel_aspect))?;
-            map_overlay_error("overlay_texture_bounds", uv(handle, &mut bounds))?;
-        }
-        Ok(OverlayTextureGeometry {
-            size: [width, height],
-            width_meters,
-            texel_aspect,
-            bounds: [bounds.uMin, bounds.vMin, bounds.uMax, bounds.vMax],
-        })
     }
 
     pub fn set_tracked_presentation(
