@@ -51,10 +51,14 @@ fn run(arguments: &[String]) {
     let kind = program.parent().and_then(Path::file_name).expect("a kind");
     let kind = kind.to_string_lossy().into_owned();
     match arguments[0].as_str() {
-        "--version" if kind == "wrong" => {
+        "--version" if kind == "wrong" || kind == "cuda-wrong" => {
             return println!("version: 0.0.1 (build 1, commit 1)");
         }
         "--version" => return println!("{VERSION}"),
+        "--list-devices" if kind == "cuda" || kind == "cuda-wrong" => {
+            return println!("  CUDA1: Stand-in GPU (1024 MiB)");
+        }
+        "--list-devices" if kind == "cuda-exit" => std::process::exit(3),
         "--list-devices" => return println!("  Vulkan0: Stand-in GPU (1024 MiB)"),
         _ => {}
     }

@@ -693,6 +693,64 @@ fn explore(place: Place, inputs: &[Input], cuda: bool, depth: usize, limit: usiz
 }
 
 #[test]
+fn incomplete_output_does_not_cost_a_worker_or_a_repair() {
+    let mut desk = Desk::new(Place::Gpu);
+    let mut send = |event| desk.on_event(Time(1), event);
+    let open = || Event::Open {
+        tenant: 1,
+        setup: setup(Place::Gpu, false),
+    };
+    let submit = |number| Event::Submit {
+        job: JobId { tenant: 1, number },
+        expires: Time(EXPIRY_MS),
+        preview: false,
+    };
+    let gone = || Event::Exited(Trouble::new("worker_closed"));
+    send(Event::Found(
+        [Gpu {
+            id: "gpu:0".into(),
+            description: "NVIDIA GeForce RTX 4070".into(),
+            runs_cuda: true,
+            ..Gpu::default()
+        }]
+        .into(),
+    ));
+    send(open());
+    send(Event::Fetched(true));
+    send(Event::Loaded);
+    send(submit(1));
+    for (number, reason, status) in [(1, "output_repetition", 19), (2, "output_truncated", 18)] {
+        send(submit(number + 1));
+        let mut error = Trouble::new("decode_failure");
+        error.native = Some((reason.into(), status));
+        let effects = send(Event::Answered(Err(error.clone())));
+        assert!(matches!(
+            effects.as_slice(),
+            [
+                Effect::Answer(job, Answer::Failed { trouble, .. }),
+                Effect::Note(Note::Incomplete(_)),
+                Effect::Decode(next)
+            ] if job.number == number && trouble == &error && next.number == number + 1
+        ));
+    }
+    for code in ["backend_failure", "out_of_memory", "decode_failure"] {
+        let mut broken = desk.clone();
+        let error = Event::Answered(Err(Trouble::new(code)));
+        assert!(broken.on_event(Time(2), error).contains(&Effect::Close));
+        assert!(
+            broken
+                .on_event(Time(3), gone())
+                .contains(&Effect::Load(Route::Vulkan, Model::QwenGpu))
+        );
+    }
+    let mut send = |event| desk.on_event(Time(4), event);
+    send(Event::Leave(1));
+    send(gone());
+    send(open());
+    assert!(send(Event::Fetched(true)).contains(&Effect::Load(Route::Cuda, Model::QwenGpu)));
+}
+
+#[test]
 fn two_channels_share_one_worker_in_every_order() {
     explore(
         Place::Gpu,

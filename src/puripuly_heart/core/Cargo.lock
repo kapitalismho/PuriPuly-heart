@@ -2778,8 +2778,10 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "hound",
+ "libloading",
  "log",
  "puripuly-base",
+ "puripuly-gemma",
  "puripuly-models",
  "puripuly-network",
  "puripuly-recognition",
@@ -2789,7 +2791,9 @@ dependencies = [
  "tempfile",
  "tokio",
  "unicode-normalization",
+ "uuid",
  "windows-registry",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

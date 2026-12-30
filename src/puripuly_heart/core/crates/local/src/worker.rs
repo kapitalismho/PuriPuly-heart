@@ -287,23 +287,29 @@ fn from_transducer(line: &str) -> Option<News> {
 
 async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSender<News>) {
     let transducer = !matches!(plan.engine, Engine::Speech);
-    let (program, arguments, words) = match &plan.engine {
-        Engine::Speech => (&plan.programs.speech, vec![OsString::from("--pipe")], None),
+    let (program, mut child_command, words) = match &plan.engine {
+        Engine::Speech => (
+            &plan.programs.speech,
+            speech_command(&plan.programs.speech, plan.cuda.as_deref()),
+            None,
+        ),
         Engine::Tiny(pack, code) => {
             let Some(files) = plan.packages.installed(Model::Tiny(*pack, code)).await else {
                 let _ = news.send(News::Exited(Trouble::new("model_missing")));
                 return;
             };
+            let program = &plan.programs.transducer;
+            let arguments = vec![
+                "--tinyasr".into(),
+                OsString::from(*code),
+                files.model.into_os_string(),
+                paths::shared_data()
+                    .join("vad/silero_vad.onnx")
+                    .into_os_string(),
+            ];
             (
-                &plan.programs.transducer,
-                vec![
-                    "--tinyasr".into(),
-                    OsString::from(*code),
-                    files.model.into_os_string(),
-                    paths::shared_data()
-                        .join("vad/silero_vad.onnx")
-                        .into_os_string(),
-                ],
+                program,
+                command(program, arguments, plan.cuda.as_deref()),
                 None,
             )
         }
@@ -315,7 +321,11 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
             let program = &plan.programs.transducer;
             (
                 program,
-                kanaria_arguments(&files.folder, program, !words.is_empty()),
+                command(
+                    program,
+                    kanaria_arguments(&files.folder, program, !words.is_empty()),
+                    plan.cuda.as_deref(),
+                ),
                 Some(words).filter(|words| !words.is_empty()),
             )
         }
@@ -324,7 +334,7 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
         let _ = news.send(News::Exited(Trouble::new("worker_executable_missing")));
         return;
     }
-    let mut child = match command(program, arguments, plan.cuda.as_deref()).spawn() {
+    let mut child = match child_command.spawn() {
         Ok(child) => child,
         Err(error) => {
             log::error!("speech worker could not be started: {error}");
@@ -417,6 +427,10 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
         exit: status.ok().and_then(|status| status.code()),
         ..Trouble::new("worker_process_exited")
     }));
+}
+
+pub fn speech_command(program: &Path, cuda: Option<&Path>) -> Command {
+    command(program, vec![OsString::from("--pipe")], cuda)
 }
 
 fn command(program: &Path, arguments: Vec<OsString>, cuda: Option<&Path>) -> Command {

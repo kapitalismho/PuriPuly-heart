@@ -14,8 +14,8 @@ mod trouble;
 
 pub use choice::{Model, Prefix, Reason, Route, Selection};
 pub use files::{Files, Found, Waiting};
-pub use gpu::Adapter;
+pub use gpu::{Adapter, supports_cuda};
 pub use llama::Reply;
 pub use owner::{Completion, Gemma, GemmaHandle, Setup, Stage, Status, start};
-pub use server::Programs;
+pub use server::{CudaProbe, Programs, probe_cuda};
 pub use trouble::Trouble;

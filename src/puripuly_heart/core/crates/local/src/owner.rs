@@ -384,6 +384,14 @@ impl Owner {
             Note::Vulkan { reason } => {
                 log::warn!("Local ASR using Vulkan instead of CUDA ({reason})");
             }
+            Note::Incomplete(trouble) => {
+                if let Some((reason, status)) = trouble.native {
+                    log::warn!(
+                        "Local ASR utterance failed (cause={}; native_reason={reason}; native_status={status})",
+                        trouble.code
+                    );
+                }
+            }
             Note::Restarting(trouble) => {
                 failed(&trouble);
                 log::warn!(

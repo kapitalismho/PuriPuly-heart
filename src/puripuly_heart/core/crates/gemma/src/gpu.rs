@@ -139,8 +139,11 @@ pub fn choose(
             .filter(|other| other.name == device.name)
             .count()
             == 1;
-        let runs_cuda = || registered(&device.name).is_some_and(|it| recent_enough(&it.driver));
-        if alone && CUDA_CARD.is_match(&device.name) && runs_cuda() {
+        if alone
+            && supports_cuda(&device.name, || {
+                registered(&device.name).map(|it| it.driver)
+            })
+        {
             return Ok(Choice {
                 cuda: true,
                 ..vulkan(device)
@@ -162,6 +165,10 @@ pub fn choose(
         cuda: false,
         identified: false,
     })
+}
+
+pub fn supports_cuda(name: &str, driver: impl FnOnce() -> Option<String>) -> bool {
+    CUDA_CARD.is_match(name) && driver().is_some_and(|version| recent_enough(&version))
 }
 
 pub fn same_in_cuda(devices: &[Device], name: &str) -> Option<Device> {
