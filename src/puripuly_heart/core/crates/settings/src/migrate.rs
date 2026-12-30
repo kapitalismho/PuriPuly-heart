@@ -20,11 +20,14 @@ const QWEN_38: &str = "qwen38_flash";
 const LEGACY_BROKER: &str = "https://puripuly-heart-broker.kapitalismho.workers.dev";
 const PROMPT_RESET_VERSION: i64 = 60;
 
-const RELEASED_PROMPTS: [&str; 4] = [
+const REPLACED_PROMPT: &str = "0404aa00ebd0285e9442a87db5c62e368e63f025523eea4bf693f09e072fbb25";
+
+const RELEASED_PROMPTS: [&str; 5] = [
     "9badb2a6aa2dca63f57eef67bdd46d8ecbe171b0eff951d1fced92377df8ba6e",
     "a58bc860304d36629e701af1e278d8ac03091f96b748435f87daed1cc4fc8807",
     "e2666581bd2d453c5ffc503a82604594655b926c7fe5c9cb48108715398ae994",
     "5cd516c94c8ad7024d142fb869e39e67caec6ba7dd417de69111077df45bfc54",
+    REPLACED_PROMPT,
 ];
 
 const RETIRED_GEMINI: [&str; 10] = [
@@ -77,9 +80,14 @@ pub(crate) fn own_prompt(raw: &Object) -> Option<&str> {
         .or_else(|| text(prompts, "system_prompt"))
         .or_else(|| text(raw, "system_prompt"))
         .filter(|prompt| !prompt.is_empty() && *prompt != default_prompt())?;
-    let digest = Sha256::digest(prompt.as_bytes());
-    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    (!RELEASED_PROMPTS.contains(&digest.as_str())).then_some(prompt)
+    (!RELEASED_PROMPTS.contains(&digest(prompt).as_str())).then_some(prompt)
+}
+
+fn digest(prompt: &str) -> String {
+    Sha256::digest(prompt.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn section<'a>(raw: &'a Object, name: &str) -> &'a Object {
@@ -125,6 +133,7 @@ pub(crate) fn migrate(raw: &mut Object, version: i64, telemetry_id: &str) {
         || section(section(raw, "state"), "telemetry")
             .contains_key("sent_translation_success_dates_utc");
     let intent = ensure(raw, "intent");
+    let before_voice_input = !intent.contains_key("voice_input");
     migrate_translation(ensure(intent, "translation"), version);
     if let Some(osc) = object(intent, "osc")
         && !osc.contains_key("connection_mode")
@@ -167,7 +176,11 @@ pub(crate) fn migrate(raw: &mut Object, version: i64, telemetry_id: &str) {
     }
     migrate_desktop_audio(ensure(intent, "desktop_audio"));
     let prompts = ensure(intent, "prompts");
-    if version < PROMPT_RESET_VERSION {
+    if version < PROMPT_RESET_VERSION
+        || before_voice_input
+            && text(prompts, "system_prompt_override")
+                .is_some_and(|prompt| digest(prompt) == REPLACED_PROMPT)
+    {
         set(prompts, "system_prompt_override", Value::Null);
     }
     if old_telemetry {
