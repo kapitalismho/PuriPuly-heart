@@ -31,7 +31,6 @@ import { continueIssuanceChecks } from './issuance-check';
 import { runNetworkIdentityBackfill } from './network-identity-migration';
 import { resolveNetworkIdentitySecrets } from './network-identity';
 import { deleteExpiredInstallationRotationState } from './installation-rotation';
-import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { deleteExpiredPuriProofNonces } from './puri-token';
 import { getRelayDailyUsage } from './relay-usage';
 
@@ -137,9 +136,6 @@ async function applyScheduledRetention(db: D1Database, now: Date): Promise<void>
   }
   await runScheduledPhase(failures, () =>
     applyAppActiveDayRetention(db, now),
-  );
-  await runScheduledPhase(failures, () =>
-    deleteExpiredChallengePreflightInstallations(db, { now }),
   );
   if (now.getUTCHours() === 0) {
     await runScheduledPhase(failures, () => releaseFailedDiscordReservations(db, now));

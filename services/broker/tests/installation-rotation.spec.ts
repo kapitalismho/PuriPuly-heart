@@ -193,7 +193,7 @@ describe('installation rotation boundary', () => {
     expect(currentKey(env)).toBe(replacement.devicePublicKey);
   });
 
-  it('honors a noncanonical old spelling only for that exact historical binding, retaining its receipt after preflight expiry', async () => {
+  it('honors a noncanonical old spelling only for that exact historical binding, retaining its receipt a day later', async () => {
     const env = environment();
     const old = await createDeviceKeyPair('ed25519');
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -202,10 +202,7 @@ describe('installation rotation boundary', () => {
     const replacement = await createDeviceKeyPair();
     const request = await proof(historicallyAccepted, replacement);
     expect((await post(env, request)).status).toBe(409);
-    env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, last_seen_at,
-      challenge, challenge_expires_at, challenge_salt_version)
-      VALUES (?, ?, '1.2.3', ?, 'last-challenge', ?, 1)`)
-      .run(installationId, historicallyAccepted.devicePublicKey, now, nextMinute(-1));
+    seedBinding(env, historicallyAccepted);
     expect((await post(env, await proof(old, replacement))).status).toBe(409);
     expect(await (await post(env, request)).json()).toEqual(expectedOutcome(request, 'committed'));
     vi.setSystemTime(new Date(nextMinute(24 * 60 + 1)));
@@ -214,16 +211,11 @@ describe('installation rotation boundary', () => {
     expect(currentKey(env)).toBe(replacement.devicePublicKey);
   });
 
-  it('retains a rotated preflight during ordinary cleanup but removes its receipt and nonce on maintenance deletion', async () => {
+  it('retains a rotated installation during ordinary cleanup but removes its receipt and nonce on maintenance deletion', async () => {
     const env = environment();
     const old = await createDeviceKeyPair('ed25519');
-    const abandoned = await createDeviceKeyPair('ed25519');
     const replacement = await createDeviceKeyPair();
-    const seedPreflight = env.__db.prepare(`INSERT INTO installations (
-      installation_id, device_public_key, app_version, last_seen_at, challenge, challenge_expires_at, challenge_salt_version
-    ) VALUES (?, ?, '1.2.3', ?, 'last-challenge', ?, 1)`);
-    seedPreflight.run(installationId, old.devicePublicKey, now, nextMinute(-1));
-    seedPreflight.run(otherId, abandoned.devicePublicKey, now, nextMinute(-1));
+    seedBinding(env, old);
     const request = await proof(old, replacement);
     expect(await (await post(env, request)).json()).toEqual(expectedOutcome(request, 'committed'));
 

@@ -83,23 +83,6 @@ impl WindowsCaptionRenderer {
         Ok((texture, bitmap))
     }
 
-    pub(super) fn viewport_images(&self) -> Vec<(&'static str, ID3D11Texture2D)> {
-        let mut images = vec![("primary", self.texture.clone())];
-        if let Some((texture, _)) = &self.viewport.alternate {
-            images.push(("alternate", texture.clone()));
-        }
-        if let Some(output) = &self.viewport.primary_output {
-            images.push(("compact_primary", output.texture().clone()));
-        }
-        if let Some(output) = &self.viewport.alternate_output {
-            images.push(("compact_alternate", output.texture().clone()));
-        }
-        if let Some((texture, _)) = &self.viewport.column {
-            images.push(("column", texture.clone()));
-        }
-        images
-    }
-
     pub(super) fn prepare_viewport(&mut self, g: Geometry) -> Result<(), CaptionRenderError> {
         if self.viewport.geometry != Some(g) {
             g.check_viewport_extent(axis_limit(&self._d3d_device))?;
@@ -282,7 +265,6 @@ impl WindowsCaptionRenderer {
                 fully_transparent: !visible,
                 layout: layout.into(),
                 diagnostics,
-                required_ink_rows: required,
                 canonical_exception: exception,
                 ink,
                 column_source_top,

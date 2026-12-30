@@ -203,18 +203,6 @@ describe('Puri installation token boundary', () => {
     expect(enrollments(env)).toEqual({ count: 1 });
   });
 
-  it('does not turn an abandoned and retention-expired legacy preflight into a Puri enrollment', async () => {
-    const env = environment();
-    const key = await createDeviceKeyPair('ed25519');
-    env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, last_seen_at,
-      challenge, challenge_expires_at, challenge_salt_version)
-      VALUES (?, ?, 'trial-version', '2026-10-28T12:00:00.000Z', 'abandoned', '2026-10-28T12:01:00.000Z', 1)`)
-      .run(installationId, key.devicePublicKey);
-    expect((await post(env, await proof(key))).status).toBe(426);
-    expect(env.__db.prepare('SELECT installation_id FROM installations').all()).toEqual([]);
-    expect(enrollments(env)).toEqual({ count: 0 });
-  });
-
   it('counts ML-DSA request bytes and rejects v1-only, mislabeled, or unknown-algorithm proofs', async () => {
     const env = environment();
     const key = await createDeviceKeyPair();
@@ -632,21 +620,14 @@ describe('Puri installation token boundary', () => {
       .toEqual({ installation_id: installationId, puri_bound_at: '2026-10-30T12:00:00.123Z' });
   });
 
-  it('retains established Puri binding in request-time and scheduled preflight cleanup, and expires only old nonces', async () => {
+  it('retains established Puri binding in scheduled cleanup, and expires only old nonces', async () => {
     const env = environment();
     env.__db.prepare(`UPDATE broker_config SET value = json_set(value, '$.dailyReport.enabled', json('false')) WHERE key = 'abuse_controls'`).run();
     const key = await createDeviceKeyPair();
     expect((await post(env, await proof(key))).status).toBe(200);
-    env.__db.prepare(`UPDATE installations SET challenge = 'abandoned', challenge_expires_at = '2026-10-20T12:00:00.000Z',
-      challenge_salt_version = 7, last_seen_at = '2026-10-20T12:00:00.000Z'`).run();
-    const replacement = await createDeviceKeyPair();
-    expect((await post(env, await proof(replacement))).status).toBe(409);
-    env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, challenge, challenge_expires_at,
-      challenge_salt_version, last_seen_at) VALUES (?, ?, '1.2.3', 'abandoned', '2026-10-20T12:00:00.000Z', 7, '2026-10-20T12:00:00.000Z')`).run(otherId, replacement.devicePublicKey);
     await deleteExpiredPuriProofNonces(env.BROKER_DB, new Date(Date.now() + 299_999));
     expect(env.__db.prepare('SELECT COUNT(*) AS count FROM puri_proof_nonces').get()).toEqual({ count: 1 });
     await app.scheduled({ scheduledTime: Date.now() + 300_000 }, env, {});
-    expect(env.__db.prepare('SELECT COUNT(*) AS count FROM installations').get()).toEqual({ count: 2 });
     expect(env.__db.prepare('SELECT COUNT(*) AS count FROM puri_proof_nonces').get()).toEqual({ count: 1 });
     await app.scheduled({ scheduledTime: Date.parse('2026-10-30T13:00:00.000Z') }, env, {});
     expect(env.__db.prepare('SELECT installation_id, device_public_key FROM installations').all()).toEqual([

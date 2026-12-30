@@ -14,7 +14,7 @@ use crate::binding::Binding;
 use crate::broker::{Question, read_acknowledgement, read_assertion, read_issue, read_standing};
 use crate::hardware;
 use crate::machine::{Acknowledged, Goal, Issued, Standing, Trouble};
-use crate::owner::{Looked, Refusal, trial};
+use crate::owner::{Looked, Refusal, Refused as Outcome, trial};
 use crate::refusal::Causes;
 use crate::rejection::{Class, Rejection};
 use crate::saved::{ack_token_name, binding_name, key_name};
@@ -198,6 +198,7 @@ fn standing(expected: &Operation) -> Option<Standing> {
     let named = |text: &Option<String>| text.clone().unwrap_or_default();
     Some(match (expected.state.as_str(), expected.action.as_str()) {
         ("UNKNOWN_OPERATION", _) => Standing::Unknown,
+        (_, "wait") if expected.before_a_key => Standing::Later,
         _ if expected.before_a_key => return None,
         ("FAILED", _) => Standing::Failed {
             expired: expected.expired,
@@ -236,15 +237,44 @@ fn an_operation_stands_where_it_stood_before() {
                 continue;
             }
             let expected = match standing(becomes) {
-                None if question == Question::Status && becomes.action == "wait" => {
-                    Some(Standing::Unanswered)
-                }
+                Some(Standing::Later) if question == Question::Status => Some(Standing::Unanswered),
                 None if question == Question::Status => Some(Standing::Refused),
                 expected => expected,
             };
             assert_eq!(stands, expected, "{question:?} {told}");
         }
     }
+}
+
+#[test]
+fn a_sign_in_that_is_put_off_says_why_and_can_be_resumed() {
+    let answers: Answers = read("answers");
+    let ticket = answers.ticket();
+    let mut told = Vec::new();
+    for given in &answers.answers {
+        let answer = given.answer();
+        let (stands, question) = read_standing(Question::Resume, &answer, Source::Discord, &ticket);
+        if stands != Some(Standing::Later) {
+            continue;
+        }
+        let causes = Causes {
+            question,
+            ..Causes::default()
+        };
+        let goal = Goal::SignIn(Source::Discord);
+        let refusal = Refusal::of(goal, Trouble::Recovering, causes);
+        assert_eq!(refusal.refused, Outcome::ActionRequired, "{}", given.told());
+        let full = given.body.contains("global_cap_reached");
+        let expected = if full {
+            "daily_cap"
+        } else {
+            "recovery_pending"
+        };
+        let id = refusal.message.expect("a text").id;
+        assert_eq!(id, format!("discord_auth.error.{expected}"));
+        told.push(full);
+    }
+    assert!(told.contains(&true) && told.contains(&false));
 }
 
 #[test]

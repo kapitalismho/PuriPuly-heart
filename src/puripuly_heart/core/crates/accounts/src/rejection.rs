@@ -196,10 +196,7 @@ impl Rejection {
         let (Some(code), Some(mut class), Some(subcode)) =
             (code.filter(|code| CODES.contains(code)), class, subcode)
         else {
-            return Self {
-                reached: Reached::Refused,
-                ..Self::malformed(operation, answer)
-            };
+            return Self::malformed(operation, answer);
         };
         let trusted = answer.status == 401
             && nested.is_some()
@@ -213,15 +210,13 @@ impl Rejection {
                 _ => false,
             };
         if matches!(answer.status, 401 | 403) && !trusted {
-            return Self {
-                reached: Reached::Refused,
-                ..Self::by_status(operation, answer)
-            };
+            return Self::by_status(operation, answer);
         }
         if matches!(
             code,
             "authorization_expired" | "resume_issuance_unavailable"
-        ) {
+        ) || nested.is_none() && code == "invalid_request"
+        {
             class = Class::Terminal;
         }
         let category = match (code, class) {

@@ -8,13 +8,6 @@ Native stage timings are read after child exit and matched by scene revision, no
 by compositor frame or wall-clock window.
 The child must apply the last scene, stay quiet for a moment, and end by itself with exit
 code 0 once its input closes. That does not prove continuous quiescence.
-
-Prepare the 220 ms Basic scroll one-wearing playlist without OpenVR: --rehearsal --trial-exe PATH
---output FRESH_DIR. Retain the separate session.json command card and its report hash.
-Only the authorized operator runs it, with SteamVR and the workload already up.
-The native cue labels case and variant; the console numbers them. Use --control
-COMMAND --output LIVE_DIR --attempt N (current.json); stop needs no attempt.
-Observe takes --note "wearer feedback" during review. No microphone or capture.
 """
 
 from __future__ import annotations
@@ -25,13 +18,10 @@ import ctypes as ct
 import hashlib
 import json
 import os
-import platform
 import statistics
-import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
 from ctypes import wintypes as win
 from pathlib import Path
 
@@ -724,55 +714,6 @@ def runtime_processes():
     return found
 
 
-def hardware():
-    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    query = (
-        "$ErrorActionPreference='Stop';"
-        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
-        "@{cpu=@((Get-CimInstance Win32_Processor).Name);"
-        "video=@(Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion)}"
-        "| ConvertTo-Json -Compress"
-    )
-    try:
-        result = subprocess.run(
-            [shell, "-NoProfile", "-NonInteractive", "-Command", query],
-            check=True,
-            timeout=5,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-        )
-        return {"os": platform.platform(), **json.loads(result.stdout.decode("utf-8-sig"))}
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return {"os": platform.platform(), "inventory_unavailable": str(exc)}
-
-
-@contextmanager
-def trial_runtime(executable):
-    devices = hardware()
-    processes = runtime_processes()
-    with OpenVR(executable.with_name("openvr_api.dll")) as vr:
-        state = vr.hmd_state()
-        if not state["hmd_connected"] or state["refresh_hz"] is None:
-            raise RuntimeError(f"connected HMD with reported refresh required: {state}")
-
-        @contextmanager
-        def measure(attempt):
-            runtime_processes()
-            before = vr.frames()
-            try:
-                yield
-            finally:
-                attempt["compositor_case_interval"] = frame_summary(before, vr.frames())
-
-        yield {
-            "hardware": devices,
-            "processes": processes,
-            "steamvr_version": (vr.runtime_version() or b"").decode(errors="replace"),
-            "initial_hmd": state,
-            "workload_limit": "Process presence does not establish scene, settings or representativeness.",
-        }, measure
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
@@ -784,63 +725,11 @@ def main():
         action="store_true",
         help="Inspect an already-running runtime and HMD state; no overlay launch",
     )
-    action.add_argument(
-        "--rehearsal",
-        action="store_true",
-        help="Offline D3D11 and decoded PNG comparison (requires Pillow); no OpenVR",
-    )
-    action.add_argument(
-        "--session", action="store_true", help="Live playlist on already-running SteamVR"
-    )
-    action.add_argument("--control", help="Send a bounded session command")
-    parser.add_argument("--trial-exe", type=Path, help="Staged caption_motion_trial executable")
-    parser.add_argument("--output", type=Path, help="Fresh run directory (existing for --control)")
-    parser.add_argument(
-        "--prepared", type=Path, help="Completed matching offline rehearsal directory"
-    )
-    parser.add_argument("--prepared-sha256", help="Rehearsal report hash from the offline card")
-    parser.add_argument("--attempt", type=int, help="Attempt shown in current.json for --control")
-    parser.add_argument("--note", help="Explicit feedback from the wearer for --control observe")
-    parser.add_argument("--mode", choices=("normal", "compatibility"))
-    parser.add_argument("--order", choices=("h2-wide", "wide-h2"))
+    parser.add_argument("--mode", choices=("normal", "compatibility"), default="normal")
+    parser.add_argument("--order", choices=("h2-wide", "wide-h2"), default="wide-h2")
     args = parser.parse_args()
     if sys.platform != "win32" or ct.sizeof(ct.c_void_p) != 8:
         parser.error("requires Windows x64")
-    if args.session != (args.prepared_sha256 is not None):
-        parser.error("--session requires --prepared-sha256 from the offline session card")
-    if args.rehearsal or args.session or args.control:
-        if args.mode or args.order:
-            parser.error("--mode and --order apply to the production child probe")
-        if not args.control and (args.note or args.attempt is not None):
-            parser.error("--attempt and --note require --control")
-        if args.control and (args.trial_exe or args.prepared):
-            parser.error("--control uses only the session's --output directory")
-        if args.output is None:
-            parser.error("--output is required")
-        import vr_caption_trial as trial
-
-        try:
-            if args.control:
-                if args.control not in trial.COMMANDS:
-                    parser.error(f"--control is one of {', '.join(trial.COMMANDS)}")
-                trial.send_control(args.output, args.control, args.attempt, args.note)
-                return 0
-            if args.trial_exe is None or args.session != (args.prepared is not None):
-                parser.error("--trial-exe is required; --session also requires --prepared")
-            return trial.execute(
-                args.trial_exe,
-                args.output,
-                args.prepared,
-                args.session,
-                trial_runtime,
-                prepared_sha256=args.prepared_sha256,
-            )
-        except (OSError, ValueError) as exc:
-            parser.exit(1, f"{exc}\n")
-    if any((args.trial_exe, args.prepared, args.output, args.note, args.attempt is not None)):
-        parser.error("trial and control options do not apply to the production probe")
-    args.mode = args.mode or "normal"
-    args.order = args.order or "wide-h2"
     return asyncio.run(production_probe(args))
 
 

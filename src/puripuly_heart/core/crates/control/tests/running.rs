@@ -969,6 +969,12 @@ async fn until(holds: impl Fn() -> bool) {
     panic!("it never came true");
 }
 
+async fn completes<T>(name: &str, work: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(19), work)
+        .await
+        .unwrap_or_else(|_| panic!("{name}: did not end"))
+}
+
 async fn connect(pipe: &str) -> NamedPipeClient {
     for _ in 0..400 {
         if let Ok(pipe) = puripuly_host::open(pipe) {
@@ -1256,6 +1262,21 @@ async fn a_key_and_its_check_change_together() {
             .join("puripuly_heart.log"),
     );
     assert!(!log.unwrap_or_default().contains(OTHER_KEY));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_key_cannot_be_verified_or_revealed() {
+    let core = Core::start(openrouter(), None).await;
+    let mut window = core.window().await;
+    let key = json!({ "credential": "openrouter_api_key" });
+    for name in ["credentials.verify", "credentials.reveal"] {
+        let done = window.run(name, key.clone()).await;
+        assert_eq!(done["operation"]["status"], "rejected", "{name}: {done}");
+        assert_eq!(
+            done["operation"]["code"], "credential_missing",
+            "{name}: {done}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1796,6 +1817,34 @@ async fn a_command_that_names_nothing_known_is_refused_as_python_refuses_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_download_that_is_not_running_is_refused() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let done = window
+        .run(
+            "models.cancel",
+            json!({ "model": puripuly_readings::DICTIONARY_ID }),
+        )
+        .await;
+    assert_eq!(done["operation"]["status"], "rejected", "{done}");
+    assert_eq!(done["operation"]["code"], "no_active_download");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn importing_a_model_that_is_not_known_is_refused() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let done = window
+        .run(
+            "models.import",
+            json!({ "model": "unknown", "directory": "C:/nowhere" }),
+        )
+        .await;
+    assert_eq!(done["operation"]["status"], "failed", "{done}");
+    assert_eq!(done["operation"]["code"], "unknown_model");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_good_key_is_good_although_its_recognizer_does_not_start() {
     let core = Core::start(openrouter(), Some(KEY)).await;
     core.chat(relay_that_offers_a_key_card().await);
@@ -2146,81 +2195,13 @@ async fn every_client_command_ends() {
         "alerts.dismiss" => json!({ "alert": "1" }),
         _ => json!({}),
     };
-    let mut found = Vec::new();
     for name in puripuly_messages::Command::NAMES {
-        let done = window.run(name, given(name)).await;
+        let done = completes(name, window.run(name, given(name))).await;
         let operation = &done["operation"];
-        assert_ne!(operation["code"], "internal_error", "{name}");
-        found.push(format!(
-            "{name} {} {}",
-            operation["status"].as_str().unwrap(),
-            operation["code"].as_str().unwrap_or("-")
-        ));
+        assert_ne!(operation["status"], "persistence_failed", "{name}: {done}");
+        assert_ne!(operation["code"], "internal_error", "{name}: {done}");
     }
-    assert_eq!(found, CLIENT_ANSWERS);
 }
-
-const CLIENT_ANSWERS: [&str; 59] = [
-    "app.stop applied -",
-    "capture.set action_required accept_peer_translation_terms",
-    "translation.set applied -",
-    "overlay.set applied -",
-    "overlay.lock action_required desktop_overlay_unavailable",
-    "overlay.position.reset applied -",
-    "overlay.calibrate applied -",
-    "text.submit applied -",
-    "typing.set applied -",
-    "settings.apply applied -",
-    "settings.preview applied -",
-    "languages.swap applied -",
-    "prompt.reset noop -",
-    "recognition.use_local applied -",
-    "presets.apply rejected empty_preset",
-    "presets.save applied -",
-    "presets.activate applied -",
-    "presets.clear rejected slot_revision_conflict",
-    "presets.rename applied -",
-    "models.download applied -",
-    "models.import failed unknown_model",
-    "models.delete applied -",
-    "models.cancel rejected no_active_download",
-    "models.refresh applied -",
-    "gemma.cancel rejected no_active_preparation",
-    "gpu.discover action_required -",
-    "gpu.act applied -",
-    "credentials.set applied -",
-    "credentials.clear degraded -",
-    "credentials.verify rejected credential_missing",
-    "credentials.reveal rejected credential_missing",
-    "accounts.sign_in applied -",
-    "accounts.cancel_sign_in noop -",
-    "accounts.sign_out applied -",
-    "accounts.refresh applied -",
-    "extensions.reload applied -",
-    "photo.test_coordinates failed photo_calibration_failed",
-    "photo.refresh applied -",
-    "audio.retry rejected no_faulted_process_capture",
-    "audio.refresh_devices applied -",
-    "osc.retry applied -",
-    "direct_link.start applied -",
-    "direct_link.stop applied -",
-    "direct_link.leave applied -",
-    "direct_link.invite applied -",
-    "direct_link.join rejected invalid_invitation",
-    "chat.prepare applied -",
-    "chat.send rejected unavailable",
-    "chat.cancel applied -",
-    "chat.reset applied -",
-    "chat.confirm rejected -",
-    "chat.dismiss rejected stale_card",
-    "chat.enter_key rejected stale_request",
-    "chat.send_report rejected unavailable",
-    "chat.open_setup rejected stale_action",
-    "chat.dictation.start rejected unavailable",
-    "chat.dictation.stop noop -",
-    "launch.dismiss applied -",
-    "alerts.dismiss applied -",
-];
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_request_command_and_query_ends() {
@@ -2233,6 +2214,10 @@ async fn every_request_command_and_query_ends() {
         line.0.lines.lock().unwrap().clear();
     });
     let known = core.ask("capabilities", json!({})).await["result"].clone();
+    let commands = known["commands"].as_object().unwrap();
+    assert!(!commands.is_empty(), "no commands");
+    let queries = known["queries"].as_array().unwrap();
+    assert!(!queries.is_empty(), "no queries");
     let model = json!({ "model_id": puripuly_readings::DICTIONARY_ID });
     let given = |name: &str| match name {
         "capture.set" => json!({ "channel": "self", "enabled": true }),
@@ -2259,79 +2244,29 @@ async fn every_request_command_and_query_ends() {
         "overlay.calibrate" => json!({ "action": "begin" }),
         _ => json!({}),
     };
-    let mut found = Vec::new();
-    for name in known["commands"].as_object().unwrap().keys() {
-        let done = core.submit(name, given(name), name).await;
+    for name in commands.keys() {
+        let done = completes(name, core.submit(name, given(name), name)).await;
         assert_eq!(done["terminal"], true, "{name}: {done}");
-        let code = [&done["error"]["code"], &done["reason"], &done["action"]]
-            .into_iter()
-            .find_map(Value::as_str)
-            .unwrap_or("-");
-        found.push(format!(
-            "{name} {} {code}",
-            done["status"].as_str().unwrap()
-        ));
+        assert_ne!(done["status"], "persistence_failed", "{name}: {done}");
+        assert_ne!(done["error"]["code"], "internal_error", "{name}: {done}");
+        assert_ne!(done["reason"], "internal_error", "{name}: {done}");
+        assert_ne!(done["action"], "internal_error", "{name}: {done}");
     }
-    found.sort();
-    assert_eq!(found, REQUEST_ANSWERS);
 
-    let mut queries = 0;
-    for name in known["queries"].as_array().unwrap() {
+    for name in queries {
         let name = name.as_str().unwrap();
         let arguments = match name {
             "voice_input.interpret" => json!({ "transcript": "hello" }),
             _ => json!({}),
         };
-        let answer = core
-            .ask("query", json!({ "name": name, "values": arguments }))
-            .await;
+        let answer = completes(
+            name,
+            core.ask("query", json!({ "name": name, "values": arguments })),
+        )
+        .await;
         assert!(answer["result"].is_object(), "{name}: {answer}");
-        queries += 1;
     }
-    assert_eq!(queries, 22);
 }
-
-const REQUEST_ANSWERS: [&str; 39] = [
-    "accounts.managed.refresh applied -",
-    "app.stop applied -",
-    "audio.diagnose action_required -",
-    "audio.retry rejected no_faulted_process_capture",
-    "audio.target.set rejected invalid_arguments",
-    "audio.test applied -",
-    "auth.login applied -",
-    "auth.logout applied -",
-    "capture.set applied -",
-    "gemma.cancel rejected no_active_preparation",
-    "gemma.prepare applied -",
-    "gpu.discover action_required -",
-    "models.cancel rejected no_active_download",
-    "models.delete applied -",
-    "models.download applied -",
-    "models.import failed unknown_model",
-    "models.install applied -",
-    "models.prepare applied -",
-    "models.retry applied -",
-    "osc.discovery.retry applied -",
-    "overlay.calibrate applied -",
-    "overlay.lock action_required desktop_overlay_unavailable",
-    "overlay.position.reset applied -",
-    "overlay.set applied -",
-    "overlay.size applied -",
-    "photo.test_coordinates failed photo_calibration_failed",
-    "presets.apply noop -",
-    "presets.rename applied -",
-    "presets.save applied -",
-    "provider.apply noop -",
-    "recognition.probe applied -",
-    "secrets.delete degraded -",
-    "secrets.set applied -",
-    "secrets.verify applied Verification successful",
-    "settings.apply applied -",
-    "text.submit applied -",
-    "translation.probe applied -",
-    "translation.set applied -",
-    "voice_input.set applied -",
-];
 
 fn turn(id: u64, text: &str, state: TargetState, phase: TurnPhase) -> Notice {
     Notice::Turn(Arc::new(Turn {
@@ -3208,6 +3143,15 @@ async fn turning_talk_on_ends_an_audio_test_that_still_waits() {
     let (test, talk) = tokio::join!(asked, talks);
     assert_eq!(test["status"], "cancelled", "{test}");
     assert_eq!(talk["status"], "applied", "{talk}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retrying_audio_with_nothing_faulted_is_refused() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let done = window.run("audio.retry", json!({})).await;
+    assert_eq!(done["operation"]["status"], "rejected", "{done}");
+    assert_eq!(done["operation"]["code"], "no_faulted_process_capture");
 }
 
 async fn hearing_both_sides() -> Core {

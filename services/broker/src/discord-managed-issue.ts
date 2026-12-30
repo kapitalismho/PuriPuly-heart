@@ -45,7 +45,6 @@ import { existingOrNewInstallationBindingParameters, existingOrNewInstallationBi
 import { withManagedIssueTiming, type ManagedIssueTiming } from './issue-timing';
 import { issueManagedKey, restoreAttempt, startIssueAttempt } from './managed-issue-flow';
 import { getInstallationEntitlementRecord } from './managed-state';
-import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { nonEmptyString, parseIsoDate, readJsonBody, stringValue, validatePublicInput } from './public-input';
 import type {
   BrokerPendingDiscordOAuthSessionsConfig,
@@ -183,7 +182,6 @@ export async function handleDiscordAuthStart(
   }
 
   const now = new Date();
-  await deleteExpiredChallengePreflightInstallations(c.env.BROKER_DB, { installationId, devicePublicKey, now });
   const existingInstallation = await getInstallation(c.env.BROKER_DB, installationId);
   const trustedInstallationId =
     existingInstallation && existingInstallation.device_public_key !== devicePublicKey
@@ -305,11 +303,6 @@ async function issueDiscordOpenRouterKey(
 
   const now = new Date();
   const nowIso = now.toISOString();
-  await deleteExpiredChallengePreflightInstallations(c.env.BROKER_DB, {
-    installationId: input.value.installationId,
-    devicePublicKey: input.value.devicePublicKey,
-    now,
-  });
   const requestContext = {
     endpoint: `${DISCORD_OPENROUTER_ISSUE_METHOD} ${DISCORD_OPENROUTER_ISSUE_PATH}`,
     now,

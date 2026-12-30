@@ -20,7 +20,6 @@ import {
   type NetworkIdentitySecrets,
 } from './network-identity';
 import type { BrokerEndpointRateLimitConfig } from './persistence';
-import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { parseIsoDate, readJsonBody, validatePublicInput } from './public-input';
 
 const TOKEN_LIFETIME_SECONDS = 3600;
@@ -134,11 +133,6 @@ export async function handlePuriToken(c: Context<BrokerEnv>): Promise<Response> 
   });
   if (subjectHook) {
     return errorResponse(c, subjectHook.status, subjectHook);
-  }
-  if (request.signature_alg === 'ed25519') {
-    await deleteExpiredChallengePreflightInstallations(c.env.BROKER_DB, {
-      installationId: request.installation_id, devicePublicKey: request.device_public_key, now,
-    });
   }
 
   const enrollmentLimits = [controls.puriEnrollmentShortIp, controls.puriEnrollmentLongIp];

@@ -345,7 +345,8 @@ pub fn read_standing(
     let standing = unanswered(&rejection);
     let expired = matches!(standing, Standing::Failed { .. });
     if question == Question::Resume && !expired && rejection.is_before_a_key(source) {
-        return (None, Some(rejection));
+        let may_come_later = source == Source::Discord && rejection.class == Class::Retryable;
+        return (may_come_later.then_some(Standing::Later), Some(rejection));
     }
     (Some(standing), Some(rejection))
 }

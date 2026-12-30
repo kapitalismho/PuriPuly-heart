@@ -439,6 +439,8 @@ impl Driver for Room {
                 self.held = Held::Ready;
                 self.send(Event::Resumed(None))?;
             },
+            resumeIsPutOff => self.send(Event::Resumed(Some(Standing::Later)))?,
+            resumeIsLost => self.send(Event::Resumed(Some(Standing::Unanswered)))?,
             resumeWaits => self.send(Event::Resumed(Some(self.standing())))?,
             acknowledgementArrives(answered: bool) => {
                 let Some((_, Effect::Outside(Outside::Acknowledge(receipt)))) = &self.running else {

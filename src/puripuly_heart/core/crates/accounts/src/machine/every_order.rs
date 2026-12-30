@@ -498,6 +498,10 @@ impl World {
             }
             Outside::Resume(ticket) => {
                 let operation = &ticket.operation_id;
+                if machine.goal.source() == Source::Discord {
+                    let later = Event::Resumed(Some(Standing::Later));
+                    nexts.extend(self.lost().map(|world| world.learns(operation, later)));
+                }
                 for (world, standing) in self.resumes(operation) {
                     nexts.push(world.learns(operation, Event::Resumed(standing)));
                     nexts.extend(world.crashes());
@@ -792,6 +796,45 @@ fn waits(goal: Goal, answer: impl Fn(u8) -> Standing) -> (Vec<u64>, Trouble) {
         };
         effect = machine.on_event(event);
     }
+}
+
+fn resumes(source: Source, answer: &Standing) -> (u8, u8, Trouble) {
+    let operation = id(1);
+    let mut kept = nothing();
+    Edit::Begin(source, ticket(&operation)).apply(&mut kept.saved);
+    kept.resume_token = Reading::Found(token(&operation));
+    let (mut machine, mut effect) = Machine::begin(Goal::SignIn(source), kept);
+    let (mut asked, mut resumed) = (0, 0);
+    loop {
+        let event = match effect {
+            Effect::Outside(Outside::Status(_)) => {
+                asked += 1;
+                Event::Status(Standing::Ready { again: true })
+            }
+            Effect::Outside(Outside::Resume(_)) => {
+                resumed += 1;
+                Event::Resumed(Some(answer.clone()))
+            }
+            Effect::Outside(Outside::Pause { .. }) => Event::Paused,
+            Effect::End(Err(trouble)) => return (asked, resumed, trouble),
+            effect => panic!("{effect:?}"),
+        };
+        effect = machine.on_event(event);
+    }
+}
+
+#[test]
+fn a_resume_that_stays_unanswered_is_given_up_for_now_and_loses_nothing() {
+    for source in Source::ALL {
+        let ended = resumes(source, &Standing::Unanswered);
+        assert_eq!(ended, (5, 5, Trouble::Recovering));
+    }
+}
+
+#[test]
+fn a_resume_that_is_put_off_ends_at_once_and_loses_nothing() {
+    let ended = resumes(Source::Discord, &Standing::Later);
+    assert_eq!(ended, (1, 1, Trouble::Recovering));
 }
 
 #[test]

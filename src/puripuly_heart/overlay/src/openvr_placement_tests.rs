@@ -482,7 +482,7 @@ async fn basic_scroll_submits_compact_images_and_retains_only_successful_replace
         };
         g.place(&mut turns);
         let source = renderer.prepare_scroll_source(turns, g).unwrap();
-        let frame = renderer.compose_scroll_pose(&source, shift).unwrap();
+        let frame = renderer.compose_turns(&source, [shift; 2], [1.; 2]).unwrap();
         assert_eq!(frame.layout().speaker_divider.is_some(), !clear);
         assert_eq!(frame.is_fully_transparent(), clear);
         assert_eq!(

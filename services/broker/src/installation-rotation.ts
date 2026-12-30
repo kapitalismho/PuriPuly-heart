@@ -16,7 +16,6 @@ import {
 } from './crypto';
 import { MANAGED_OPERATION_AUTH_TTL_MS } from './managed-operation';
 import { resolveRequestNetworkIdentityCandidates } from './network-identity';
-import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { parseIsoDate, readJsonBody, validatePublicInput } from './public-input';
 
 export const INSTALLATION_ROTATE_PATH = '/v1/installation/rotate';
@@ -122,7 +121,6 @@ export async function handleInstallationRotate(c: Context<BrokerEnv>): Promise<R
   }
 
   const db = c.env.BROKER_DB;
-  await deleteExpiredChallengePreflightInstallations(db, { installationId: installation_id, devicePublicKey: old_public_key, now });
   const nowIso = now.toISOString();
   const abandonedBefore = new Date(now.getTime() - MANAGED_OPERATION_AUTH_TTL_MS).toISOString();
   const bindings = [installation_id, old_public_key, new_public_key, operation_id] as const;

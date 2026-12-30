@@ -756,7 +756,8 @@ impl CaptionLayoutPolicy {
         surface_height_px: u32,
         presentation: &CaptionPresentation,
         engine: &DirectWriteLayoutEngine,
-        mut cache: Option<(&mut LayoutCache, &mut RenderDiagnostics)>,
+        cache: &mut LayoutCache,
+        diagnostics: &mut RenderDiagnostics,
     ) -> Result<ResolvedFrameLayout, windows::core::Error> {
         let content_width_px = self.content_width_px(surface_width_px);
         let text_scale = presentation.text_scale.max(0.1);
@@ -796,12 +797,10 @@ impl CaptionLayoutPolicy {
                     secondary_style.style_key,
                     fit_scales,
                 );
-                if let Some((cache, diagnostics)) = cache.as_mut() {
-                    if cache.contains_key(&key) {
-                        diagnostics.layout_cache_hits += 1;
-                    } else {
-                        diagnostics.layout_cache_misses += 1;
-                    }
+                if cache.contains_key(&key) {
+                    diagnostics.layout_cache_hits += 1;
+                } else {
+                    diagnostics.layout_cache_misses += 1;
                 }
                 PreparedWindowsBlockLayout {
                     key,
@@ -832,27 +831,19 @@ impl CaptionLayoutPolicy {
                 }
                 resolved
             };
-            let build = || {
-                self.build_windows_block_template(
+            let resolved = if let Some(template) = cache.get(&prepared.key) {
+                materialize(prepared.key, template)
+            } else {
+                let template = self.build_windows_block_template(
                     engine,
                     block,
                     content_width_px,
                     text_scale,
                     &prepared,
-                )
-            };
-            let resolved = if let Some((cache, _)) = cache.as_mut() {
-                if let Some(template) = cache.get(&prepared.key) {
-                    materialize(prepared.key, template)
-                } else {
-                    let template = build()?;
-                    let resolved = materialize(prepared.key.clone(), &template);
-                    cache.insert(prepared.key, template);
-                    resolved
-                }
-            } else {
-                let template = build()?;
-                materialize(prepared.key, &template)
+                )?;
+                let resolved = materialize(prepared.key.clone(), &template);
+                cache.insert(prepared.key, template);
+                resolved
             };
             resolved_blocks.push(resolved);
         }
@@ -968,14 +959,7 @@ struct WrappingBoundary {
 }
 
 #[cfg(windows)]
-pub(super) struct GuideUnitMap {
-    pub layout: IDWriteTextLayout,
-    pub ranges: Vec<(std::ops::Range<u32>, std::ops::Range<u32>)>,
-}
-
-#[cfg(windows)]
 pub(crate) struct DirectWriteLayoutEngine {
-    pub(super) diagnostic_guide_units: Option<Box<RefCell<Vec<GuideUnitMap>>>>,
     outline_factory: windows::Win32::Graphics::Direct2D::ID2D1Factory1,
     raster: f32,
     guide_metrics:
@@ -1001,7 +985,6 @@ impl DirectWriteLayoutEngine {
         bundled_font_collection: Option<WindowsBundledFontCollection>,
     ) -> Self {
         Self {
-            diagnostic_guide_units: None,
             outline_factory: outline_factory.clone(),
             raster,
             guide_metrics: RefCell::new(BoundedLruCache::with_capacity(LAYOUT_GUIDE_CACHE_CAP)),

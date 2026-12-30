@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -62,13 +63,13 @@ enum Work {
     Cuda,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Posted {
     number: i64,
     admitted: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Place {
     talk: Option<Task>,
     look: bool,
@@ -77,7 +78,7 @@ struct Place {
     holds: Option<Arc<Prefix>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Child {
     selection: Selection,
     route: Route,
@@ -136,14 +137,16 @@ impl World {
         }
     }
 
-    fn key(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
+    fn key(&self, text: &mut String) -> u64 {
+        text.clear();
         let trail = Vec::new();
         let world = Self {
             trail,
             ..self.clone()
         };
-        format!("{world:?}").hash(&mut hasher);
+        write!(text, "{world:?}").unwrap();
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -319,7 +322,7 @@ impl World {
         let quiet = matches!(input, Input::Admits(_) | Input::Leaves(_));
         match world.event(input) {
             Some(event) => world.apply(event),
-            None if quiet && format!("{:?}", world.child) != format!("{:?}", self.child) => {}
+            None if quiet && world.child != self.child => {}
             None => return None,
         }
         world.check(input);
@@ -519,14 +522,15 @@ fn after(cuda: bool, inputs: &[Input]) -> World {
 }
 
 fn explore(from: World, inputs: &[Input], depth: usize) -> usize {
-    let mut seen = HashSet::from([from.key()]);
+    let mut text = String::new();
+    let mut seen = HashSet::from([from.key(&mut text)]);
     let mut edge = vec![from];
     for _ in 0..depth {
         let mut further = Vec::new();
         for world in edge {
             for input in inputs {
                 if let Some(next) = world.next(*input)
-                    && seen.insert(next.key())
+                    && seen.insert(next.key(&mut text))
                 {
                     next.clone().drain();
                     further.push(next);

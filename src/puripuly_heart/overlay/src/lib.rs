@@ -6,7 +6,7 @@ pub mod photo;
 pub mod pipe;
 pub mod presentation;
 pub mod quiet_tail;
-pub mod readings;
+mod readings;
 pub mod renderer;
 mod retry_episode;
 pub mod runtime;
@@ -14,7 +14,7 @@ mod runtime_diagnostics;
 pub use runtime_diagnostics::{NativeCause, NativeFailure};
 mod spatial_policy;
 pub mod state;
-pub mod turn_motion;
+mod turn_motion;
 #[cfg(windows)]
 mod win_wait;
 
