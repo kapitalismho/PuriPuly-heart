@@ -30,6 +30,7 @@ module trial {
     inVain: bool,
     questions: int,
     failures: int,
+    failedResumes: int,
     got: int,
   }
 
@@ -70,6 +71,10 @@ module trial {
     if (w.questions == 0) w.ask()
     else if (w.questions >= w.limit()) w.ended("recovering")
     else { ...w, doing: "pausing" }
+
+  pure def resumeFails(w: World): World =
+    if (w.failedResumes == 4) w.ended("recovering")
+    else { ...w, failedResumes: w.failedResumes + 1 }.askAgain()
 
   pure def store(w: World, key: int): World =
     { ...w, got: key, inVain: false }.writes("binding", "acking")
@@ -112,7 +117,7 @@ module trial {
   pure def begins(w: World, goal: str): World = {
     val started = {
       ...w, goal: goal, asked: "nothing", authorized: false, reissued: false, toAck: false,
-      inVain: false, questions: 0, failures: 0, got: 0, result: "none",
+      inVain: false, questions: 0, failures: 0, failedResumes: 0, got: 0, result: "none",
     }
     if (goal == "sign in" or w.source == "qq") started.looks()
     else if (w.unrecorded() != "none") started.writes(w.unrecorded(), if (w.hasOther()) "claimed" else "looking")
@@ -191,7 +196,7 @@ module trial {
       c' = {
         source: account, other: { binding: 0, ackToken: 0, key: 0, claimed: false }, owner: "none", op: 0, token: 0, binding: 0, ackToken: 0, key: 0, acking: 0, active: 0, claimed: false,
         goal: "none", doing: "off", write: "none", later: "none", result: "none", asked: "nothing",
-        authorized: false, reissued: false, toAck: false, inVain: false, questions: 0, failures: 0, got: 0,
+        authorized: false, reissued: false, toAck: false, inVain: false, questions: 0, failures: 0, failedResumes: 0, got: 0,
       },
       b' = { held: "unknown", offered: 0, travels: false, whose: account, oldRequests: Set(), oldKeys: Set() },
       ops' = 0, made' = 0, confirmed' = Set(), sent' = 0, givenUp' = false, died' = false, wentWrong' = false, forgot' = Set(),
@@ -416,14 +421,24 @@ module trial {
     all {
       c.doing == "resuming", b.mayOffer(), made < 9,
       b.held == "ready" or b.held == "expired" or (b.held == "fresh" and c.source == "qq"),
-      becomes(if (answered) c.store(made + 1) else c.askAgain(), b.offers(made + 1)),
+      becomes(if (answered) c.store(made + 1) else c.resumeFails(), b.offers(made + 1)),
       made' = made + 1,
     }
   }
 
   action resumeIsRefused = all {
     c.doing == "resuming", Set("fresh", "ready", "expired").contains(b.held),
-    becomes(if (c.toAck) c.askAgain() else c.drop("resume"), { ...b, held: "ready" }), made' = made,
+    becomes(if (c.toAck) c.resumeFails() else c.drop("resume"), { ...b, held: "ready" }), made' = made,
+  }
+
+  action resumeIsPutOff = all {
+    c.doing == "resuming", c.source == "discord",
+    becomes(c.ended("recovering"), b), made' = made,
+  }
+
+  action resumeIsLost = all {
+    c.doing == "resuming",
+    becomes(c.resumeFails(), b), made' = made,
   }
 
   action resumeWaits = all {
@@ -479,7 +494,7 @@ module trial {
     userSwitches, userSignsIn, userSignsIn, appPrepares, resultIsSeen, personConfirms, personConfirms, personConfirms, personGivesUp, userCancels,
     writeSucceeds, writeSucceeds, writeSucceeds, writeSucceeds, writeSucceeds, writeSucceeds, writeFails,
     keyIsIssued, issueIsSlow, issueIsTaken, issueIsRefused, issueIsNotSent, lateRequestArrives, brokerFinishes, offerExpires,
-    brokerBegins, hourPasses, resumeIsRefused,
+    brokerBegins, hourPasses, resumeIsRefused, resumeIsPutOff, resumeIsLost,
     oldRequestArrives, oldKeyLapses, statusIsTold, statusIsTold, statusIsTold, statusIsLost, pauseEnds, pauseEnds, resumeIssues, resumeIssues, resumeWaits,
     acknowledgementArrives, acknowledgementArrives, acknowledgementIsLost, processDies,
   }
@@ -497,13 +512,14 @@ module trial {
   val okMeansUsable = c.doing == "ended" and c.result == "ok" implies c.usable()
   val oneAccount = not(c.key > 0 and c.other.key > 0)
   val unknownIsForgotten = c.doing == "authorizing" or c.result == "key required" implies c.op == 0
+  val recoveringKeepsTheOperation = c.result == "recovering" implies c.op > 0 and c.token == c.op
   val shutOutForAReason = and {
     c.result == "other pending" implies c.op > 0 and c.owner != c.source,
     c.result == "claimed" implies c.hasOther(),
   }
   val safe = and {
     usedIsAcknowledged, storedBeforeAcknowledged, oneSecondIssue, noKeyIsGivenUp, issuedCanBeResumed, okMeansUsable,
-    oneAccount, unknownIsForgotten, shutOutForAReason,
+    oneAccount, unknownIsForgotten, recoveringKeepsTheOperation, shutOutForAReason,
   }
 
   val recoveredAfterDeath = died and c.usable()

@@ -190,6 +190,7 @@ fn discord(goal: Goal, trouble: Trouble, causes: &Causes) -> (Message, bool) {
     let halted = causes.halt.as_ref().map(|halt| halt.message.clone());
     let refused = || causes.request.as_ref().map_or(DISCORD_RETRY, discord_text);
     let preparing = matches!(goal, Goal::Prepare(_));
+    let is_full = |rejection: &Rejection| rejection.is("global_cap_reached");
     let id = match trouble {
         Trouble::Claimed => "discord_auth.error.already_claimed_qq",
         Trouble::ClaimUnsaved => "managed_auth.error.claim_conflict",
@@ -204,6 +205,9 @@ fn discord(goal: Goal, trouble: Trouble, causes: &Causes) -> (Message, bool) {
         | Trouble::Unbound
         | Trouble::DeliveryLost
         | Trouble::KeyRequired => "discord_auth.error.action_required",
+        Trouble::Recovering if causes.question.as_ref().is_some_and(is_full) => {
+            "discord_auth.error.daily_cap"
+        }
         Trouble::Recovering | Trouble::TokenUnreadable => "discord_auth.error.recovery_pending",
         Trouble::Unreadable if !preparing => "discord_auth.error.recovery_pending",
         Trouble::ReleaseUnverified => "managed_release.restart",
@@ -231,7 +235,10 @@ fn discord(goal: Goal, trouble: Trouble, causes: &Causes) -> (Message, bool) {
     .any(|end| message.id.ends_with(end))
         || matches!(
             trouble,
-            Trouble::AckLater | Trouble::BindingUnstored | Trouble::AckTokenUnstored
+            Trouble::Recovering
+                | Trouble::AckLater
+                | Trouble::BindingUnstored
+                | Trouble::AckTokenUnstored
         );
     (message, resumable)
 }

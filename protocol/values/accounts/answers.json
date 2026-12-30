@@ -240,7 +240,7 @@
      "class": "retryable",
      "subcode": null,
      "retry_after_ms": null,
-     "before_a_key": true,
+     "before_a_key": false,
      "text": "discord_auth.error.retry"
     },
     "same_operation": null
@@ -259,7 +259,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "resumed": {
     "succeeded": false,
@@ -269,7 +269,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "acknowledged": "later"
   },
@@ -330,7 +330,7 @@
      "class": "retryable",
      "subcode": null,
      "retry_after_ms": null,
-     "before_a_key": true,
+     "before_a_key": false,
      "text": "discord_auth.error.retry"
     },
     "same_operation": null
@@ -349,7 +349,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "resumed": {
     "succeeded": false,
@@ -359,7 +359,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "acknowledged": "later"
   },
@@ -375,7 +375,7 @@
      "class": "retryable",
      "subcode": null,
      "retry_after_ms": null,
-     "before_a_key": true,
+     "before_a_key": false,
      "text": "discord_auth.error.retry"
     },
     "same_operation": null
@@ -394,7 +394,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "resumed": {
     "succeeded": false,
@@ -404,7 +404,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "acknowledged": "later"
   },
@@ -1130,6 +1130,51 @@
    "acknowledged": "later"
   },
   {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"code\":\"invalid_request\",\"message\":\"operation installation binding changed\"}",
+   "discord": {
+    "rejection": {
+     "code": "invalid_request",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later"
+  },
+  {
    "status": 410,
    "headers": {
     "content-type": "application/json"
@@ -1450,6 +1495,51 @@
    "headers": {
     "content-type": "application/json"
    },
+   "body": "{\"ok\":false,\"code\":\"rate_limited\",\"message\":\"refused\",\"retry_after_ms\":600000}",
+   "discord": {
+    "rejection": {
+     "code": "rate_limited",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": 600000,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": 600000,
+    "text": "qq_auth.error.rate_limited"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later"
+  },
+  {
+   "status": 429,
+   "headers": {
+    "content-type": "application/json"
+   },
    "body": "",
    "discord": {
     "rejection": {
@@ -1623,6 +1713,51 @@
     "reference": null,
     "delivery_id": null,
     "before_a_key": false
+   },
+   "acknowledged": "later"
+  },
+  {
+   "status": 500,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"internal_error\",\"class\":\"retryable\",\"subcode\":\"entitlement_reservation_failed\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "internal_error",
+     "class": "retryable",
+     "subcode": "entitlement_reservation_failed",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": true,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
    },
    "acknowledged": "later"
   },
@@ -1818,7 +1953,7 @@
      "class": "retryable",
      "subcode": null,
      "retry_after_ms": null,
-     "before_a_key": true,
+     "before_a_key": false,
      "text": "discord_auth.error.retry"
     },
     "same_operation": null
@@ -1837,7 +1972,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "resumed": {
     "succeeded": false,
@@ -1847,7 +1982,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "acknowledged": "later"
   },
@@ -1863,7 +1998,7 @@
      "class": "retryable",
      "subcode": null,
      "retry_after_ms": null,
-     "before_a_key": true,
+     "before_a_key": false,
      "text": "discord_auth.error.retry"
     },
     "same_operation": null
@@ -1882,7 +2017,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "resumed": {
     "succeeded": false,
@@ -1892,7 +2027,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "acknowledged": "later"
   },
@@ -1908,7 +2043,7 @@
      "class": "retryable",
      "subcode": null,
      "retry_after_ms": null,
-     "before_a_key": true,
+     "before_a_key": false,
      "text": "discord_auth.error.retry"
     },
     "same_operation": null
@@ -1927,7 +2062,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "resumed": {
     "succeeded": false,
@@ -1937,7 +2072,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "acknowledged": "later"
   },
@@ -2088,7 +2223,7 @@
      "class": "retryable",
      "subcode": null,
      "retry_after_ms": null,
-     "before_a_key": true,
+     "before_a_key": false,
      "text": "discord_auth.error.retry"
     },
     "same_operation": null
@@ -2107,7 +2242,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "resumed": {
     "succeeded": false,
@@ -2117,7 +2252,7 @@
     "key": false,
     "reference": null,
     "delivery_id": null,
-    "before_a_key": true
+    "before_a_key": false
    },
    "acknowledged": "later"
   },
@@ -3732,7 +3867,7 @@
      "class": "retryable",
      "subcode": null,
      "retry_after_ms": null,
-     "before_a_key": true,
+     "before_a_key": false,
      "text": "discord_auth.error.retry"
     },
     "same_operation": null
@@ -3777,7 +3912,7 @@
      "class": "retryable",
      "subcode": null,
      "retry_after_ms": null,
-     "before_a_key": true,
+     "before_a_key": false,
      "text": "discord_auth.error.retry"
     },
     "same_operation": null

@@ -9,6 +9,7 @@ use crate::ticket::Ticket;
 
 const QUESTIONS: u8 = 60;
 const FAILED_QUESTIONS: u8 = 5;
+const FAILED_RESUMES: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Goal {
@@ -144,6 +145,7 @@ pub enum Outside {
 pub enum Standing {
     Unknown,
     Unanswered,
+    Later,
     Refused,
     Failed {
         expired: bool,
@@ -226,6 +228,7 @@ pub struct Machine {
     acknowledged_in_vain: bool,
     questions: u8,
     failed_questions: u8,
+    failed_resumes: u8,
 }
 
 impl Goal {
@@ -454,6 +457,7 @@ impl Machine {
             acknowledged_in_vain: false,
             questions: 0,
             failed_questions: 0,
+            failed_resumes: 0,
         };
         let effect = machine.start();
         (machine, effect)
@@ -693,14 +697,21 @@ impl Machine {
                 }
                 self.drop_operation(Then::End(Err(Trouble::Stalled)))
             }
+            None | Some(Standing::Unanswered) => {
+                self.failed_resumes += 1;
+                if self.failed_resumes == FAILED_RESUMES {
+                    return end(Trouble::Recovering);
+                }
+                self.ask_again()
+            }
             Some(standing) => self.settled(standing),
-            None => self.ask_again(),
         }
     }
 
     fn settled(&mut self, standing: Standing) -> Effect {
         match standing {
             Standing::Delivered(delivery) => self.store(delivery),
+            Standing::Later => end(Trouble::Recovering),
             Standing::Refused => end(Trouble::Stopped),
             Standing::Failed { expired } => {
                 let trouble = if expired {
