@@ -40,6 +40,7 @@ anyhow.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 quint-connect = "=0.1.2"
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = "0.29"
 
 [[test]]

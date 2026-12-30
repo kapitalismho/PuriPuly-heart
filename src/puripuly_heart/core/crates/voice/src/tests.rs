@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use puripuly_accounts::Source;
 use puripuly_base::{Channel, Failure, Time};
@@ -13,6 +14,7 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::decide::{Addresses, Decider, TrialKey, TrialKeys, TrialKeysRead};
@@ -238,7 +240,7 @@ impl Received {
 }
 
 async fn next_question(listener: &TcpListener) -> (Received, TcpStream) {
-    let patience = std::time::Duration::from_secs(5);
+    let patience = Duration::from_secs(5);
     let (mut stream, _) = tokio::time::timeout(patience, listener.accept())
         .await
         .expect("no question came")
@@ -461,8 +463,16 @@ async fn the_openrouter_key_is_the_one_translation_uses_or_the_only_verified_one
     assert_eq!(decision.verdict, expected);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+fn hold_clock() -> mpsc::Sender<()> {
+    let (held, dropped) = mpsc::channel();
+    let longest = Duration::from_secs(20);
+    tokio::task::spawn_blocking(move || dropped.recv_timeout(longest));
+    held
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_slow_service_leaves_time_for_the_next_and_a_changed_setting_ends_the_question() {
+    let held = Mutex::new(Some(hold_clock()));
     let (mut settings, _) = asks_only("openrouter_decider", &[]);
     settings.intent.translation.connection = Connection::Managed;
     settings.state.provider_verification.gemini = verified("gemini", names::GEMINI, "second");
@@ -472,15 +482,24 @@ async fn a_slow_service_leaves_time_for_the_next_and_a_changed_setting_ends_the_
     };
     let trial = Arc::new(Trial(Source::Discord, Ok(trial)));
     let bench = bench(settings.clone(), &[(names::GEMINI, "second")], trial).await;
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     let silent_then_refused = async {
-        let (kept, _) = bench.listener.accept().await.unwrap();
+        let (first, kept) = next_question(&bench.listener).await;
+        assert_eq!(first.path, "openrouter_decider");
+        held.lock().unwrap().take();
         let received = answer_next(&bench.listener, 401, "").await;
         drop(kept);
         received
     };
     let tries = Mutex::new(Vec::new());
-    let tried = |trial| tries.lock().unwrap().push(trial);
+    let tried = |trial: journal::Trial| {
+        held.lock().unwrap().replace(hold_clock());
+        tries.lock().unwrap().push(trial);
+    };
+    let took = || -> Vec<_> {
+        let tries = tries.lock().unwrap();
+        tries.iter().map(|trial| trial.took_ms).collect()
+    };
     let deciding = bench.decider.decide("Do the usual thing".into(), &tried);
     let (decision, received) = tokio::join!(deciding, silent_then_refused);
     assert_eq!(received.path, "gemini_decision");
@@ -490,21 +509,25 @@ async fn a_slow_service_leaves_time_for_the_next_and_a_changed_setting_ends_the_
         ("gemini_decision", "check_classifier_access"),
     ];
     assert_eq!(routes(&tries), expected);
-    let waited = tries.lock().unwrap()[0].took_ms;
-    assert!((2_200..3_400).contains(&waited), "{waited}");
-    let took = began.elapsed().as_millis();
-    assert!((2_200..3_400).contains(&took), "{took}");
+    assert_eq!(took(), [2_200, 0]);
+    assert_eq!(began.elapsed(), Duration::from_millis(2_200));
 
-    let never = async { bench.listener.accept().await.unwrap() };
+    let never = async {
+        let (_, kept) = next_question(&bench.listener).await;
+        held.lock().unwrap().take();
+        kept
+    };
     let with_gemini = settings.clone();
     settings.state.provider_verification.gemini = Verification::Unknown;
     bench.settings.send_replace(Arc::new(settings.clone()));
-    let began = std::time::Instant::now();
-    let deciding = bench.decider.decide("Do the usual thing".into(), &|_| {});
+    tries.lock().unwrap().clear();
+    let began = Instant::now();
+    let deciding = bench.decider.decide("Do the usual thing".into(), &tried);
     let (decision, _kept) = tokio::join!(deciding, never);
     assert_eq!(decision.verdict, Verdict::Unavailable("deadline".into()));
-    let took = began.elapsed().as_millis();
-    assert!((3_500..4_200).contains(&took), "{took}");
+    assert_eq!(routes(&tries), [("openrouter_decider", "route_timeout")]);
+    assert_eq!(took(), [3_500]);
+    assert_eq!(began.elapsed(), Duration::from_millis(3_500));
 
     let answers = values("answers");
     let good = text(&rows(&answers["responses"])[0]["body"]).to_owned();
