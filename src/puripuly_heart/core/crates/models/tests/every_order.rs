@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use puripuly_base::{Failure, FailureCategory};
@@ -198,11 +199,16 @@ fn explore(packages: &[Package]) {
         ]);
     }
     let first = World::new(packages);
-    let mut known = HashSet::from([format!("{first:?}")]);
+    let key = |world: &World| {
+        let mut hasher = DefaultHasher::new();
+        format!("{world:?}").hash(&mut hasher);
+        hasher.finish()
+    };
+    let mut known = HashSet::from([key(&first)]);
     let mut queue = VecDeque::from([first]);
     while let Some(world) = queue.pop_front() {
         for next in events.iter().filter_map(|event| world.next(event)) {
-            if known.insert(format!("{next:?}")) {
+            if known.insert(key(&next)) {
                 assert!(known.len() < LIMIT, "not every order was tried");
                 queue.push_back(next);
             }

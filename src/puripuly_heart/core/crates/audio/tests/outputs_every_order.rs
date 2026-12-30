@@ -96,9 +96,14 @@ impl Room {
         inputs
     }
 
-    fn state(&self) -> String {
+    fn state(&self) -> (World, Option<Choice>, bool, Option<u64>) {
         let look_in = self.machine.next_look().map(|at| at.since(self.now));
-        format!("{:?}", (&self.world, &self.capture, self.broken, look_in))
+        (
+            self.world.clone(),
+            self.capture.clone(),
+            self.broken,
+            look_in,
+        )
     }
 
     fn take(&mut self, input: Input) {

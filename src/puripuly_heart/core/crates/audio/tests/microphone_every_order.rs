@@ -707,8 +707,11 @@ impl World {
 
     fn key(&self) -> String {
         let text = format!("{self:?}");
-        let (before, attempts) = text.split_at(text.find("attempts: [").unwrap());
-        let after = &attempts[attempts.find("] }, wanted").unwrap()..];
+        let attempts = format!(
+            ", attempts: {:?} }}, wanted: ",
+            self.opener.status().attempts
+        );
+        let (before, after) = text.split_once(&attempts).unwrap();
         let parts = [before, after].map(|part| {
             let times = part.match_indices("Time(");
             (
@@ -723,6 +726,10 @@ impl World {
                 .iter()
                 .any(|at| follows(part, *at, "heard: Some(Time("))
         });
+        assert_eq!(
+            heard,
+            self.device.is_some_and(|device| device.heard.is_some())
+        );
         let mut key = String::with_capacity(before.len() + after.len());
         for (part, times) in parts {
             let mut copied = 0;

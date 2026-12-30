@@ -11,7 +11,7 @@ pub enum Wish {
     Named(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Output {
     pub id: DeviceId,
     pub name: String,
@@ -23,7 +23,7 @@ pub struct Outputs {
     pub default: Option<DeviceId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Choice {
     pub output: Output,
     pub fallback: bool,
