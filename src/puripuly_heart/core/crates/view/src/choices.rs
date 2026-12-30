@@ -31,7 +31,7 @@ const CPU: &str = "settings.stt.section.cpu_inference";
 const GPU: &str = "settings.stt.section.gpu_inference";
 const CUSTOM: &str = "settings.stt.section.custom";
 
-pub(crate) const RECOGNITION: [(&str, &str); 16] = [
+pub(crate) const RECOGNITION: [(&str, &str); 17] = [
     ("rolling_free", RECOMMENDED_CLOUD),
     ("soniox", RECOMMENDED_CLOUD),
     ("qwen_audio", RECOMMENDED_CLOUD),
@@ -46,6 +46,7 @@ pub(crate) const RECOGNITION: [(&str, &str); 16] = [
     ("local_gigaam", CPU),
     ("local_fun_asr_nano", CPU),
     ("local_kanaria_ja", CPU),
+    ("local_tinyasr", CPU),
     ("custom_offline", CUSTOM),
     ("custom_realtime", CUSTOM),
 ];

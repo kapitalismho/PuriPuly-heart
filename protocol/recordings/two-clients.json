@@ -215,10 +215,39 @@
         "choices.recognition.self.options.custom_offline.reason": null,
         "choices.recognition.self.options.custom_realtime.available": true,
         "choices.recognition.self.options.custom_realtime.reason": null,
+        "choices.recognition.self.options.local_cpu_auto.reason": {
+          "id": "availability.asset_missing",
+          "values": {
+            "model": {
+              "id": "local_stt.model.kanaria-v1.0-ja-q8",
+              "values": {}
+            },
+            "scope": {
+              "id": "availability.scope.self",
+              "values": {}
+            }
+          }
+        },
         "choices.recognition.self.options.local_kanaria_ja.reason": {
           "id": "availability.asset_missing",
           "values": {
-            "model": "Kanaria v1.0 Q8",
+            "model": {
+              "id": "local_stt.model.kanaria-v1.0-ja-q8",
+              "values": {}
+            },
+            "scope": {
+              "id": "availability.scope.self",
+              "values": {}
+            }
+          }
+        },
+        "choices.recognition.self.options.local_tinyasr.reason": {
+          "id": "availability.asset_missing",
+          "values": {
+            "model": {
+              "id": "local_stt.model.tinyasr-ja",
+              "values": {}
+            },
             "scope": {
               "id": "availability.scope.self",
               "values": {}
@@ -251,7 +280,6 @@
         "dashboard.translation.needs": null,
         "dashboard.translation.needs.id": null,
         "dashboard.translation.needs.kind": null,
-        "notices": [],
         "notices.local_stt.message": null,
         "notices.local_stt.tone": null,
         "notices.local_stt.working": null,

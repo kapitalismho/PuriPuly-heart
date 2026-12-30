@@ -114,6 +114,7 @@ open_id!(SttProvider {
     LocalCohereNano = "local_cohere_nano",
     LocalGigaam = "local_gigaam",
     LocalFunAsrNano = "local_fun_asr_nano",
+    LocalTinyAsr = "local_tinyasr",
     LocalKanariaJapanese = "local_kanaria_ja",
     LocalQwenGpu = "local_qwen_gpu",
     LocalCohereGpu = "local_cohere_gpu",

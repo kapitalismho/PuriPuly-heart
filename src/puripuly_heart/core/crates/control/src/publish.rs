@@ -506,8 +506,7 @@ pub(crate) fn models(
     dictionary: &readings::DictionaryState,
     snapshot: &Snapshot,
 ) -> Vec<ModelState> {
-    puripuly_view::LOCAL_MODELS
-        .iter()
+    puripuly_view::local_models()
         .map(|asset| {
             let state = Package::from_id(asset.id)
                 .map(|package| snapshot.of(package))
@@ -523,7 +522,7 @@ pub(crate) fn models(
                 Kept::Deleting => (ModelStatus::Deleting, None),
             };
             ModelState {
-                asset: *asset,
+                asset,
                 status,
                 progress_percent,
                 failure: state.failure.as_ref().map(|failure| failure.code.clone()),

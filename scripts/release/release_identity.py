@@ -13,16 +13,17 @@ PACKAGED_LICENSE_PATHS = (
     "app/puripuly_heart/data/licenses/TRANSCRIBE-CPP-GGML-LICENSE.txt",
     "app/puripuly_heart/data/licenses/TRANSCRIBE-CPP-MINIZ-LICENSE.txt",
     "app/puripuly_heart/data/licenses/TRANSCRIBE-CPP-SILERO-VAD-LICENSE.txt",
+    "app/puripuly_heart/data/licenses/TINYASR-NOTICE.txt",
     "LICENSE.txt",
     "LICENSE.onnxruntime.txt",
     "ThirdPartyNotices.onnxruntime.txt",
     "data/flutter_assets/NOTICES.Z",
-    "kanaria_asr_worker/LICENSE",
-    "kanaria_asr_worker/ThirdPartyNotices.txt",
     "p2p/LICENSE.node.txt",
     "third_party/llama.cpp/LICENSE",
     "third_party/noto-sans/OFL.txt",
     "third_party/noto-sans-cjk/OFL.txt",
+    "transducer_asr_worker/LICENSE",
+    "transducer_asr_worker/ThirdPartyNotices.txt",
 )
 
 

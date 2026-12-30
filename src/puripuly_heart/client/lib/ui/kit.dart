@@ -741,6 +741,7 @@ class LabelField extends StatefulWidget {
     this.focusNode,
     this.obscure = false,
     this.onSubmitted,
+    this.onChanged,
     this.onLeft,
     this.stored,
     this.shown,
@@ -755,6 +756,7 @@ class LabelField extends StatefulWidget {
   final FocusNode? focusNode;
   final bool obscure;
   final ValueChanged<String>? onSubmitted;
+  final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onLeft;
   final String? stored;
   final Widget? shown;
@@ -905,6 +907,7 @@ class _LabelFieldState extends State<LabelField> {
           expands: widget.multiline,
           maxLength: widget.maxLength,
           onSubmitted: widget.onSubmitted,
+          onChanged: widget.onChanged,
         ),
       ),
     ),

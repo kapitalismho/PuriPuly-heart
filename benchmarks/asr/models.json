@@ -89,7 +89,7 @@
       ],
       "worker": {
         "kind": "native",
-        "executable": "build/kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe",
+        "executable": "build/transducer_asr_worker/TransducerASRWorker.exe",
         "ort_dylib": "onnxruntime.dll",
         "model_dir": "kanaria-v1.0-ja-q8",
         "threads": 2,
@@ -105,7 +105,7 @@
       },
       "provenance": {
         "family": "kanaria-v1.0",
-        "engine": "Parapper-ASR parapper-models ReazonSpeechOrtAsrEngine in the shipped src/puripuly_heart/kanaria_asr_worker process",
+        "engine": "Parapper-ASR parapper-models ReazonSpeechOrtAsrEngine in the shipped src/puripuly_heart/transducer_asr_worker process",
         "source": {
           "repository": "https://github.com/Parakeet-Inc/Parapper-ASR",
           "commit": "88f91f47b455d60bb4bba8e6362e25aaa4324c65",
@@ -114,7 +114,7 @@
           "assets": "Product manifest kanaria-v1.0-ja-q8: Parakeet-Inc/kanaria at ead5e7489283b69b7d3ee5657c41695cadeacaa4 (Apache-2.0)"
         },
         "runtime": {
-          "onnxruntime": "1.24.4 Microsoft win-x64 release staged beside the shipped worker by scripts/ci/build-kanaria-asr-worker-release.ps1",
+          "onnxruntime": "1.24.4 Microsoft win-x64 release staged beside the shipped worker by scripts/ci/build-transducer-asr-worker-release.ps1",
           "ort_api_version": "1.24.4",
           "ort_dll_sha256": "b95efb2113b603bbbf3f191061c5516a871ed546893c820e4f3b7b6c358dbf2a",
           "rust_toolchain": "1.99.1"
@@ -363,7 +363,8 @@
         "en",
         "ko",
         "ja",
-        "zh"
+        "zh",
+        "vi"
       ],
       "repository": "handy-computer/cohere-transcribe-2.0-nano-gguf",
       "revision": "e964315c3683c5c767418452ccce0819f455ac11",

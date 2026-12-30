@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
@@ -6,11 +7,14 @@ import '../app/covers.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
 import '../core/protocol.dart';
+import '../core/search.dart';
 import '../ui/enter.dart';
 import '../ui/fit_text.dart';
+import '../ui/glide.dart';
 import '../ui/kit.dart';
 import '../ui/tokens.dart';
 import 'asking.dart';
+import 'search_field.dart';
 
 String fileSize(int bytes) {
   final megabytes = bytes / (1 << 20);
@@ -18,10 +22,6 @@ String fileSize(int bytes) {
       ? '${(megabytes / 1024).toStringAsFixed(1)} GB'
       : '${megabytes.toStringAsFixed(1)} MB';
 }
-
-String modelName(ModelEntry model) => model.name.replaceFirst(_build, '');
-
-final _build = RegExp(r'\s(?:Q\d\S*|QAT\s.*)$');
 
 final class ModelsCover extends CoverPage {
   ModelsCover({this.model});
@@ -45,8 +45,11 @@ class _ModelsSheet extends StatefulWidget {
 }
 
 class _ModelsSheetState extends State<_ModelsSheet> {
+  static const _step = 61.0;
+
   late String? _open = widget.first;
   late final _asking = Asking(() => setState(() {}));
+  final _search = TextEditingController();
 
   @override
   void initState() {
@@ -56,6 +59,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
 
   @override
   void dispose() {
+    _search.dispose();
     _asking.dispose();
     super.dispose();
   }
@@ -108,15 +112,55 @@ class _ModelsSheetState extends State<_ModelsSheet> {
           ),
         ),
         SheetBody(
+          bottom: 0,
+          left: sheetLeft - 12,
+          right: 52,
           child: ValueListenableBuilder(
             valueListenable: app.core.models,
-            builder: (context, models, _) => Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                for (final model in models?.entries ?? const <ModelEntry>[])
-                  _row(app, model),
-              ],
-            ),
+            builder: (context, models, _) {
+              if (models == null) {
+                return const SizedBox();
+              }
+              final entries = models.entries;
+              final shown = modelsMatching(text, entries, _search.text);
+              final at = entries.indexWhere(
+                (model) => model.id == widget.first,
+              );
+              final top = math.max(0, math.min(at - 4, entries.length - 9));
+              return Glide(
+                start: top * _step,
+                builder: (context, controller) => Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: SearchField(
+                        label: text('model_assets.search_placeholder'),
+                        controller: _search,
+                        onChanged: (_) {
+                          _asking.stop();
+                          controller.jumpTo(0);
+                          setState(() => _open = null);
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    Expanded(
+                      child: ListView.builder(
+                        controller: controller,
+                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 40),
+                        itemExtent: _step,
+                        itemCount: shown.length,
+                        itemBuilder: (context, index) => Align(
+                          key: ValueKey(shown[index].id),
+                          alignment: Alignment.topCenter,
+                          child: _row(app, shown[index]),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -140,6 +184,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
   Widget _row(AppModel app, ModelEntry model) {
     final text = app.text;
     final tones = Tones.of(context);
+    final name = modelName(text, model);
     final installed = model.status == 'installed';
     final percent = model.progressPercent;
     final working =
@@ -160,7 +205,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                 alignment: Alignment.centerLeft,
                 child: WordButton(
                   ink: installed || working ? tones.on : tones.label,
-                  label: model.name,
+                  label: name,
                   onTap: working
                       ? null
                       : () {
@@ -170,7 +215,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                   builder: (context, hover, down) => _Grow(
                     share: installed ? 1 : (percent ?? 0) / 100,
                     child: FitText(
-                      modelName(model),
+                      name,
                       size: 33,
                       lines: open ? 2 : 1,
                       height: 1.15,

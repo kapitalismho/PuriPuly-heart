@@ -21,7 +21,7 @@ use crate::seat::Sound;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SPEECH: &str = "PuriPulyHeartASRWorker.exe";
-const KANARIA: &str = "PuriPulyHeartKanariaASRWorker.exe";
+const TRANSDUCER: &str = "TransducerASRWorker.exe";
 const ONNX_RUNTIME: &str = "onnxruntime.dll";
 const CUDA_FOLDER: &str = "PURIPULY_ASR_CUDA_DIR";
 const THREADS: u32 = 2;
@@ -40,16 +40,17 @@ const HIDDEN_KINDS: [&str; 4] = ["LLAMA_ARG_", "CUDA_", "GGML_CUDA_", "GGML_VK_"
 #[derive(Clone, Debug)]
 pub struct Programs {
     pub speech: PathBuf,
-    pub kanaria: PathBuf,
+    pub transducer: PathBuf,
 }
 
 impl Programs {
     pub fn from_environment() -> Self {
         let directory = paths::executable_directory();
-        let built = directory
+        let checkout = directory
             .ancestors()
             .find(|path| path.join("src/puripuly_heart/asr_worker/src").is_dir())
-            .map(|checkout| checkout.join("build"));
+            .map(Path::to_path_buf);
+        let built = checkout.as_ref().map(|root| root.join("build"));
         let program = |installed: PathBuf, folder: &str, name: &str| {
             let staged = built.as_ref().map(|build| build.join(folder).join(name));
             match staged {
@@ -59,19 +60,25 @@ impl Programs {
         };
         Self {
             speech: program(directory.join(SPEECH), "asr_worker", SPEECH),
-            kanaria: program(
-                directory.join("kanaria_asr_worker").join(KANARIA),
-                "kanaria_asr_worker",
-                KANARIA,
+            transducer: program(
+                directory.join("transducer_asr_worker").join(TRANSDUCER),
+                "transducer_asr_worker",
+                TRANSDUCER,
             ),
         }
     }
 }
 
+pub(crate) enum Engine {
+    Speech,
+    Kanaria(Arc<[Arc<str>]>),
+    Tiny(puripuly_base::tinyasr::Pack, &'static str),
+}
+
 pub(crate) struct Plan {
     pub programs: Programs,
     pub packages: Arc<dyn Packages>,
-    pub kanaria: Option<Arc<[Arc<str>]>>,
+    pub engine: Engine,
     pub cuda: Option<PathBuf>,
 }
 
@@ -192,10 +199,11 @@ struct Bound {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum FromKanaria {
+enum FromTransducer {
     Event {
         event: String,
         hotwords: Option<Hotwords>,
+        error: Option<String>,
     },
     Answer {
         status: String,
@@ -246,15 +254,23 @@ fn from_speech(line: &str) -> Option<News> {
     })
 }
 
-fn from_kanaria(line: &str) -> Option<News> {
+fn from_transducer(line: &str) -> Option<News> {
     Some(match serde_json::from_str(line).ok()? {
-        FromKanaria::Event { event, hotwords } if event == "ready" => News::Loaded(Loaded {
+        FromTransducer::Event {
+            event, hotwords, ..
+        } if event == "ready" => News::Loaded(Loaded {
             backend: Route::Cpu.as_str().into(),
             device: Route::Cpu.as_str().into(),
             rejected_words: hotwords.map_or(0, |hotwords| hotwords.rejected),
         }),
-        FromKanaria::Event { .. } => News::Refused(Trouble::new("worker_activation_failed")),
-        FromKanaria::Answer {
+        FromTransducer::Event { error, .. } => {
+            let code = match error.as_deref() {
+                Some("model_invalid") => "model_invalid",
+                _ => "worker_activation_failed",
+            };
+            News::Refused(Trouble::new(code))
+        }
+        FromTransducer::Answer {
             status,
             text,
             recognize_ms,
@@ -270,14 +286,33 @@ fn from_kanaria(line: &str) -> Option<News> {
 }
 
 async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSender<News>) {
-    let (program, arguments, words) = match &plan.kanaria {
-        None => (&plan.programs.speech, vec![OsString::from("--pipe")], None),
-        Some(words) => {
+    let transducer = !matches!(plan.engine, Engine::Speech);
+    let (program, arguments, words) = match &plan.engine {
+        Engine::Speech => (&plan.programs.speech, vec![OsString::from("--pipe")], None),
+        Engine::Tiny(pack, code) => {
+            let Some(files) = plan.packages.installed(Model::Tiny(*pack, code)).await else {
+                let _ = news.send(News::Exited(Trouble::new("model_missing")));
+                return;
+            };
+            (
+                &plan.programs.transducer,
+                vec![
+                    "--tinyasr".into(),
+                    OsString::from(*code),
+                    files.model.into_os_string(),
+                    paths::shared_data()
+                        .join("vad/silero_vad.onnx")
+                        .into_os_string(),
+                ],
+                None,
+            )
+        }
+        Engine::Kanaria(words) => {
             let Some(files) = plan.packages.installed(Model::Kanaria).await else {
                 let _ = news.send(News::Exited(Trouble::new("model_missing")));
                 return;
             };
-            let program = &plan.programs.kanaria;
+            let program = &plan.programs.transducer;
             (
                 program,
                 kanaria_arguments(&files.folder, program, !words.is_empty()),
@@ -285,7 +320,6 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
             )
         }
     };
-    let is_kanaria = plan.kanaria.is_some();
     if !program.is_file() {
         let _ = news.send(News::Exited(Trouble::new("worker_executable_missing")));
         return;
@@ -313,8 +347,8 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
     }
     let listening = child.stdout.take().map(|stdout| {
         let news = news.clone();
-        let read = if is_kanaria {
-            from_kanaria
+        let read = if transducer {
+            from_transducer
         } else {
             from_speech
         };
@@ -334,7 +368,7 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
         tokio::select! {
             order = orders.recv() => match order {
                 Some(Order::Look) => send(&packets, line(&ToSpeech::Look {})),
-                Some(Order::Load { .. }) if is_kanaria => {}
+                Some(Order::Load { .. }) if transducer => {}
                 Some(Order::Load { model, route, device, channel }) => {
                     match plan.packages.installed(model).await {
                         Some(files) => send(&packets, line(&ToSpeech::Load {
@@ -351,8 +385,8 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
                 }
                 Some(Order::Decode { id, channel, language, words, sound }) => {
                     let samples = sound.len();
-                    let head = if is_kanaria {
-                        kanaria_task(id, samples, &words)
+                    let head = if transducer {
+                        transducer_task(id, samples, &words)
                     } else {
                         text(&ToSpeech::Recognize {
                             id,
@@ -363,7 +397,7 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
                     };
                     send(&packets, Packet::Sound(head, sound));
                 }
-                Some(Order::Cancel(_)) if is_kanaria => {}
+                Some(Order::Cancel(_)) if transducer => {}
                 Some(Order::Cancel(id)) => send(&packets, line(&ToSpeech::Cancel { id })),
                 Some(Order::Close) => packets = None,
                 Some(Order::Kill) => {
@@ -446,7 +480,7 @@ fn hotword(word: &str) -> Value {
     json!({"surface": word, "readings": catalog::readings(word)})
 }
 
-fn kanaria_task(id: u64, samples: usize, words: &[String]) -> String {
+fn transducer_task(id: u64, samples: usize, words: &[String]) -> String {
     let mut task = json!({"type": "recognize", "id": id, "samples": samples});
     if !words.is_empty() {
         task["hotwords"] = words.iter().map(|word| hotword(word)).collect();
@@ -591,21 +625,21 @@ mod tests {
     }
 
     #[test]
-    fn kanaria_is_understood() {
+    fn transducer_is_understood() {
         assert!(matches!(
-            from_kanaria(r#"{"event":"ready","protocol":1,"pid":4,"hotwords":{"accepted":2,"rejected":1}}"#),
+            from_transducer(r#"{"event":"ready","protocol":1,"pid":4,"hotwords":{"accepted":2,"rejected":1}}"#),
             Some(News::Loaded(loaded)) if loaded.rejected_words == 1
         ));
         assert!(matches!(
-            from_kanaria(r#"{"event":"fatal","error":"no model"}"#),
+            from_transducer(r#"{"event":"fatal","error":"no model"}"#),
             Some(News::Refused(_))
         ));
         assert!(matches!(
-            from_kanaria(r#"{"id":1,"status":"ok","text":"はい","recognize_ms":4.5}"#),
+            from_transducer(r#"{"id":1,"status":"ok","text":"はい","recognize_ms":4.5}"#),
             Some(News::Answered(Ok(heard))) if &*heard.text == "はい" && heard.took == Duration::from_micros(4_500)
         ));
         assert!(matches!(
-            from_kanaria(r#"{"id":1,"status":"error","error":"x"}"#),
+            from_transducer(r#"{"id":1,"status":"error","error":"x"}"#),
             Some(News::Answered(Err(_)))
         ));
     }
@@ -644,11 +678,11 @@ mod tests {
             r#"{"type":"hotwords","entries":[{"surface":"カナリア","readings":["かなりあ"]},{"surface":"漢字","readings":[]}]}"#
         );
         assert_eq!(
-            kanaria_task(3, 16, &[]),
+            transducer_task(3, 16, &[]),
             r#"{"type":"recognize","id":3,"samples":16}"#
         );
         assert_eq!(
-            kanaria_task(3, 16, &["マイク".into()]),
+            transducer_task(3, 16, &["マイク".into()]),
             r#"{"type":"recognize","id":3,"samples":16,"hotwords":[{"surface":"マイク","readings":["まいく"]}]}"#
         );
     }

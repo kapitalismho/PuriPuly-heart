@@ -10,14 +10,14 @@ import '../app/model.dart';
 import '../app/nav.dart';
 import '../core/language_order.dart';
 import '../core/protocol.dart';
+import '../core/search.dart';
 import '../screens/deck.dart';
-import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/glide.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
-import '../ui/slab.dart';
 import '../ui/tokens.dart';
+import 'search_field.dart';
 
 const _common = [
   'ja',
@@ -64,14 +64,15 @@ class _LanguageSheetState extends State<_LanguageSheet> {
   static const _rows = 3;
   static const _gap = 34.0;
   static const _margin = 12.0;
-  static const _leaf = 684.0;
+  static const _head = 144.0;
+  static const _pitch = 180.0;
 
   late final Set<String> _used;
-  late final List<String> _entries = [if (_second) '', ..._arrange()];
-  late final double _head = _source ? 144 : 0;
-  late final double _pitch = (_leaf - _head) / _rows;
+  late final List<String> _all = [if (_second) '', ..._arrange()];
+  late List<String> _entries = _all;
   late final LeafController _leaves;
   late final OpenCover _cover = CoverScope.of(context);
+  final _search = TextEditingController();
 
   String get _field => widget.page.field;
   bool get _source => _field == 'languages.peer_source';
@@ -88,7 +89,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
     final hints = _hinting
         ? context.app.core.settings.list(_hints)
         : const <String>[];
-    final start = _entries.indexWhere(
+    final start = _all.indexWhere(
       (code) => hints.isEmpty ? code == chosen : hints.contains(code),
     );
     _leaves = LeafController(
@@ -100,9 +101,18 @@ class _LanguageSheetState extends State<_LanguageSheet> {
 
   @override
   void dispose() {
+    _search.dispose();
     _cover.onTurn = null;
     _leaves.dispose();
     super.dispose();
+  }
+
+  void _searched(String query) {
+    while (_leaves.turn(-1)) {}
+    _leaves.jumpTo(0);
+    setState(() {
+      _entries = languagesMatching(context.app.text, _all, query);
+    });
   }
 
   void _flick(DragEndDetails details) {
@@ -249,24 +259,42 @@ class _LanguageSheetState extends State<_LanguageSheet> {
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              if (_source)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  child: _AutoKey(
-                    on: _auto,
-                    enabled: auto?.selectable ?? false,
-                    note: _hinting
-                        ? text('settings.peer_auto_languages.title')
-                        : '',
-                    onTap: auto?.selectable ?? false
-                        ? _toggleAuto
-                        : () => auto?.reason == null
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: Row(
+                  spacing: 20,
+                  children: [
+                    Expanded(
+                      child: SearchField(
+                        label: text('dashboard.language.search_placeholder'),
+                        controller: _search,
+                        onChanged: _searched,
+                      ),
+                    ),
+                    if (_source)
+                      Expanded(
+                        child: KeyCap(
+                          text('dashboard.peer_source.automatic'),
+                          note: _hinting
+                              ? text('settings.peer_auto_languages.title')
+                              : '',
+                          depth: 14,
+                          height: 108,
+                          textSize: 40,
+                          tone: KeyTone.tonal,
+                          on: _auto,
+                          enabled: auto?.selectable ?? false,
+                          onBlocked: () => auto?.reason == null
                               ? null
                               : app.tell(auto!.reason!),
-                  ),
+                          onTap: _toggleAuto,
+                        ),
+                      ),
+                  ],
                 ),
+              ),
               Positioned.fill(
                 left: -_margin,
                 right: -_margin,
@@ -302,7 +330,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                                   ((leaves - 1) * _rows - lines) * _pitch,
                             ),
                             gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
+                                const SliverGridDelegateWithFixedCrossAxisCount(
                                   crossAxisCount: _columns,
                                   mainAxisExtent: _pitch - _gap,
                                   mainAxisSpacing: _gap,
@@ -322,6 +350,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                                         'dashboard.language.secondary_target.none',
                                       )
                                     : text.language(code),
+                                key: ValueKey(code),
                                 depth: 16,
                                 height: _pitch - _gap,
                                 textSize: 48,
@@ -349,50 +378,6 @@ class _LanguageSheetState extends State<_LanguageSheet> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _AutoKey extends StatelessWidget {
-  const _AutoKey({
-    required this.on,
-    required this.enabled,
-    required this.note,
-    required this.onTap,
-  });
-
-  final bool on;
-  final bool enabled;
-  final String note;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final key = Slab(
-      kind: keyKind(context, depth: 14, tone: KeyTone.tonal),
-      height: 108,
-      on: on,
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            FitText(
-              context.app.text('dashboard.peer_source.automatic'),
-              size: 40,
-            ),
-            if (on && note.isNotEmpty) ...[
-              const SizedBox(width: 26),
-              Flexible(child: FitText(note, size: 28, opacity: .85)),
-            ],
-          ],
-        ),
-      ),
-    );
-    return Enter(
-      kind: EnterKind.key,
-      child: enabled ? key : Opacity(opacity: .45, child: key),
     );
   }
 }

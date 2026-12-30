@@ -188,7 +188,7 @@ impl Check<'_> {
                 .into_iter()
                 .collect();
         }
-        self.recognizer(subject, settings, channel, provider, hints)
+        self.recognizer(subject, settings, channel, provider, language, hints)
     }
 
     fn direct_voice(&self, subject: Subject) -> Option<UnavailableReason> {
@@ -297,6 +297,7 @@ impl Check<'_> {
         settings: &Settings,
         channel: Channel,
         provider: &str,
+        language: &str,
         hints: &[&str],
     ) -> Vec<UnavailableReason> {
         let name = subject.name;
@@ -317,12 +318,8 @@ impl Check<'_> {
                 .chain(self.recognizer_key(subject, settings, provider))
                 .collect();
         }
-        let required = recognition::required_models(provider);
-        if !required.is_empty() {
-            return required
-                .iter()
-                .filter_map(|model| self.model(subject, model))
-                .collect();
+        if let Some(model) = recognition::required_model(provider, language) {
+            return self.model(subject, model).into_iter().collect();
         }
         if custom_stt::is_custom(provider) {
             let custom = &settings.intent.stt.custom;

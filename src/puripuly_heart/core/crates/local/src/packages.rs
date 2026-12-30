@@ -26,7 +26,7 @@ pub trait Packages: Send + Sync + 'static {
 impl Packages for ModelsHandle {
     fn installed(&self, model: Model) -> Waiting<'_, Option<Files>> {
         Box::pin(async move {
-            let found = ModelsHandle::installed(self, package(model)).await?;
+            let found = ModelsHandle::installed(self, package(model)?).await?;
             Some(Files {
                 model: found.files.first()?.clone(),
                 folder: found.folder,
@@ -35,7 +35,9 @@ impl Packages for ModelsHandle {
     }
 
     fn damaged(&self, model: Model) {
-        ModelsHandle::damaged(self, package(model));
+        if let Some(package) = package(model) {
+            ModelsHandle::damaged(self, package);
+        }
     }
 
     fn fetch_cuda(&self) -> Waiting<'static, Option<PathBuf>> {
@@ -56,13 +58,6 @@ impl Packages for ModelsHandle {
     }
 }
 
-fn package(model: Model) -> Package {
-    match model {
-        Model::FunAsrNano => Package::FunAsrNano,
-        Model::Kanaria => Package::Kanaria,
-        Model::CohereNano => Package::CohereNano,
-        Model::GigaAm => Package::GigaAm,
-        Model::QwenGpu => Package::QwenGpu,
-        Model::CohereGpu => Package::CohereGpu,
-    }
+fn package(model: Model) -> Option<Package> {
+    Package::from_id(model.id())
 }

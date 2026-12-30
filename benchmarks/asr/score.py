@@ -15,7 +15,8 @@ else:
     import judge
     import runtime_contract
 
-METRICS = {"en": "WER", "ko": "CER", "ja": "CER", "zh": "CER"}
+V1_METRICS = {"en": "WER", "ko": "CER", "ja": "CER", "zh": "CER"}
+METRICS = {**V1_METRICS, "th": "CER", "id": "WER", "vi": "SyER"}
 MEANING_LABELS = ("preserved", "changed", "unjudgeable")
 LANGUAGE_FLAGS = ("same", "different", "uncertain")
 NOISE = ("noise15", "noise5")
@@ -44,12 +45,13 @@ GATING_RULE = (
 def units(text, language):
     if language not in METRICS:
         raise ValueError(f"Unsupported scoring language: {language}")
-    text = unicodedata.normalize("NFKC", text or "").casefold()
+    spaced = METRICS[language] != "CER"
+    form = "NFC" if language in ("th", "vi") else "NFKC"
+    text = unicodedata.normalize(form, text or "").casefold()
     text = "".join(
-        c if unicodedata.category(c)[0] in "LNM" else (" " if language == "en" else "")
-        for c in text
+        c if unicodedata.category(c)[0] in "LNM" else (" " if spaced else "") for c in text
     )
-    return text.split() if language == "en" else list(text)
+    return text.split() if spaced else list(text)
 
 
 def distance(reference, hypothesis):
@@ -592,7 +594,7 @@ def summarize(results: Path, *, primary=None, quality=None, comparisons=(), orde
                 "note": "Imported external meaning ratings (protocol v1/v2); no punctuation axis.",
             }
         ),
-        "normalization": "NFKC + casefold; retain Unicode L/N/M. EN punctuation becomes word separators (WER); KO/JA/ZH punctuation and whitespace are removed (Unicode character CER). No numeral, script, spelling or semantic-equivalence rewrite. Primary uses app-returned text; raw rates require a raw observation for every successful speech row.",
+        "normalization": "NFC for TH/VI, NFKC otherwise; casefold and retain Unicode L/N/M. Punctuation separates words in EN/ID (WER) and whitespace-delimited syllables in VI (SyER). KO/JA/ZH/TH exclude punctuation and spaces (Unicode code point CER). No numeral, script, spelling or semantic-equivalence rewrite. Primary uses app-returned text; raw rates require a raw observation for every successful speech row.",
         "percentiles": "Linear interpolation at (n-1)*q. Successful resident calls only for speed; reloaded/unknown excluded. Legacy uninterrupted is inferred, not observed: recorded resident mode and successful first/warmups, with no preceding failure. All speech counts for accuracy, independent of timing eligibility or later cleanup failure.",
         "paired_rules": "Paired scopes match the same input ids. Literal gains/losses compare per-row edit counts. Axis gains/losses compare resolved labels only (meaning: preserved < changed; punctuation: acceptable < readability_issue < intent_changed); any other outcome on either side is unresolved. Noise pairs compare each noisy row with its own clean parent.",
         "cells": cells,
@@ -664,8 +666,8 @@ def frozen_files(protocol_path):
     expected = protocol["expected_cells"]
     if version == 1 and (
         len(expected) != len(set(expected))
-        or Counter(cell.partition("-")[0] for cell in expected) != dict.fromkeys(METRICS, 6)
-        or set(protocol["manifests"]) != METRICS.keys()
+        or Counter(cell.partition("-")[0] for cell in expected) != dict.fromkeys(V1_METRICS, 6)
+        or set(protocol["manifests"]) != V1_METRICS.keys()
     ):
         raise ValueError("Expected four manifests and six distinct primary cells per language")
     reviewer = judge.load_judge(protocol, protocol_path.parent) if version == 3 else None

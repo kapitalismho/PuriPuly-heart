@@ -4,10 +4,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::Value;
 
-pub const MAX_SAMPLES: u64 = 16_000 * 600;
-
 #[derive(Debug, PartialEq)]
-pub struct Args {
+pub struct KanariaArgs {
     pub model_dir: PathBuf,
     pub ort_dylib: PathBuf,
     pub threads: i32,
@@ -16,10 +14,18 @@ pub struct Args {
 }
 
 #[derive(Debug, PartialEq)]
+pub struct TinyArgs {
+    pub language: String,
+    pub model_path: PathBuf,
+    pub vad_path: PathBuf,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum Command {
     Version,
     CheckOrt(PathBuf),
-    Serve(Args),
+    Kanaria(KanariaArgs),
+    Tiny(TinyArgs),
 }
 
 pub fn parse_args(arguments: impl IntoIterator<Item = String>) -> Result<Command> {
@@ -40,6 +46,18 @@ pub fn parse_args(arguments: impl IntoIterator<Item = String>) -> Result<Command
             bail!("--check-ort takes exactly one DLL path");
         }
         return Ok(Command::CheckOrt(PathBuf::from(path)));
+    }
+    if arguments.peek().is_some_and(|flag| flag == "--tinyasr") {
+        arguments.next();
+        let values: Vec<String> = arguments.collect();
+        let Ok([language, model_path, vad_path]) = <[String; 3]>::try_from(values) else {
+            bail!("--tinyasr takes a language, a model path and a VAD path");
+        };
+        return Ok(Command::Tiny(TinyArgs {
+            language,
+            model_path: model_path.into(),
+            vad_path: vad_path.into(),
+        }));
     }
     let mut model_dir = None;
     let mut ort_dylib = None;
@@ -70,7 +88,7 @@ pub fn parse_args(arguments: impl IntoIterator<Item = String>) -> Result<Command
             bail!("{flag} was given more than once");
         }
     }
-    Ok(Command::Serve(Args {
+    Ok(Command::Kanaria(KanariaArgs {
         model_dir: model_dir.ok_or_else(|| anyhow!("--model-dir is required"))?,
         ort_dylib: ort_dylib.ok_or_else(|| anyhow!("--ort-dylib is required"))?,
         threads: threads.ok_or_else(|| anyhow!("--threads is required"))?,
@@ -163,7 +181,7 @@ mod tests {
     #[test]
     fn parses_the_contract_command_line() {
         let expected = |await_hotwords| {
-            Command::Serve(Args {
+            Command::Kanaria(KanariaArgs {
                 model_dir: PathBuf::from("m"),
                 ort_dylib: PathBuf::from("o"),
                 threads: 2,
@@ -180,6 +198,14 @@ mod tests {
         assert_eq!(
             args(&["--check-ort", "onnxruntime.dll"]).unwrap(),
             Command::CheckOrt(PathBuf::from("onnxruntime.dll"))
+        );
+        assert_eq!(
+            args(&["--tinyasr", "ko", "model.tzf.gz", "vad.onnx"]).unwrap(),
+            Command::Tiny(TinyArgs {
+                language: "ko".to_owned(),
+                model_path: PathBuf::from("model.tzf.gz"),
+                vad_path: PathBuf::from("vad.onnx"),
+            })
         );
     }
 
@@ -202,6 +228,8 @@ mod tests {
         assert!(args(&["--version", "--threads", "2"]).is_err());
         assert!(args(&["--check-ort"]).is_err());
         assert!(args(&["--check-ort", "onnxruntime.dll", "--version"]).is_err());
+        assert!(args(&["--tinyasr", "ko", "model.tzf.gz"]).is_err());
+        assert!(args(&["--tinyasr", "ko", "model.tzf.gz", "vad.onnx", "2"]).is_err());
     }
 
     #[test]

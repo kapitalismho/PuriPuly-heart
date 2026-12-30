@@ -1,17 +1,13 @@
 use std::collections::BTreeMap;
 
 use puripuly_base::Channel;
-use puripuly_view::{
-    COHERE_GPU, COHERE_NANO, FUN_ASR_NANO, GIGAAM, KANARIA, ModelPurpose, ModelState, ModelStatus,
-    QWEN_GPU,
-};
+use puripuly_settings::Settings;
+use puripuly_view::{COHERE_GPU, ModelPurpose, ModelState, ModelStatus, QWEN_GPU, needed_model};
 use serde_json::{Value, json};
 
 use crate::arguments::Backend;
 use crate::diagnostics::Diagnostic;
 use crate::receipt::{Outcome, Status};
-
-pub const CPU_MODELS: [&str; 4] = [COHERE_NANO, GIGAAM, FUN_ASR_NANO, KANARIA];
 
 pub type ModelFailures = BTreeMap<&'static str, Diagnostic>;
 
@@ -70,6 +66,20 @@ pub fn model_backend(id: &str) -> Backend {
     } else {
         Backend::Cpu
     }
+}
+
+pub fn needed_models(
+    settings: &Settings,
+    channels: &[Channel],
+    backend: Backend,
+) -> Vec<&'static str> {
+    let mut needed: Vec<_> = channels
+        .iter()
+        .filter_map(|channel| needed_model(settings, *channel))
+        .filter(|id| model_backend(id) == backend)
+        .collect();
+    needed.dedup();
+    needed
 }
 
 fn names(channels: &[Channel]) -> Vec<&'static str> {
@@ -183,7 +193,11 @@ pub(crate) fn recognition_choices(models: &[ModelState]) -> Vec<Value> {
         .collect()
 }
 
-pub fn recognition_models(models: &[ModelState], failures: &ModelFailures) -> Value {
+pub fn recognition_models(
+    settings: &Settings,
+    models: &[ModelState],
+    failures: &ModelFailures,
+) -> Value {
     let states: Vec<Value> = recognition(models)
         .map(|model| {
             json!({
@@ -207,7 +221,8 @@ pub fn recognition_models(models: &[ModelState], failures: &ModelFailures) -> Va
         .collect();
     json!({
         "models": states,
-        "required_cpu_model_ids": CPU_MODELS,
+        "required_cpu_model_ids":
+            needed_models(settings, &[Channel::Own, Channel::Peer], Backend::Cpu),
         "gpu_model_id": QWEN_GPU,
         "activities": activities,
     })
