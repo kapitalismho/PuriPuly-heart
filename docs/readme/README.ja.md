@@ -70,7 +70,7 @@ PuriPulyを通じて他の外国人の友達と実際に交流している様子
 <img src="../images/performance/natural.png" alt="自然さが5点満点中5点と評価された翻訳の割合。高いほど良い。PuriPulyで使用できるモデル：GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%。その他：DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
 </p>
 
-<sub>[評価方法と全結果](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)</sub>
+全体の実験結果は[こちら](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)を参照してください。
 
 ### [📥 ダウンロード](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 

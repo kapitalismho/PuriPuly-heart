@@ -71,7 +71,7 @@ So I built one that can.
 <img src="docs/images/performance/natural.png" alt="Share of translations rated 5 out of 5 for naturalness, higher is better. Models available in PuriPuly: GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%. Others: DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%. Korean to English, Japanese and Simplified Chinese, 216 multi-turn samples. Judge model: Claude Opus 5.6 (high reasoning effort)." />
 </p>
 
-<sub>[Method and full results](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)</sub>
+For the full results, see [here](https://github.com/kapitalismho/korean-llm-context-translation-benchmark).
 
 ### [📥 Download](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 

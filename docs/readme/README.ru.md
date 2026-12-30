@@ -71,7 +71,7 @@ https://github.com/user-attachments/assets/74e46802-95b4-41e6-bed0-4405fd01c8d6
 <img src="../images/performance/natural.png" alt="Доля переводов с оценкой естественности 5 из 5, чем выше, тем лучше. Модели, доступные в PuriPuly: GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%. Другие: DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%. Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
 </p>
 
-<sub>[Методика и полные результаты](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)</sub>
+Полные результаты — [здесь](https://github.com/kapitalismho/korean-llm-context-translation-benchmark).
 
 ### [📥 Скачать](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 
