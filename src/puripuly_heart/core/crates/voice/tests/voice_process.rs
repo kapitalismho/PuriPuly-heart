@@ -32,6 +32,7 @@ use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
 const PATIENCE: Duration = Duration::from_secs(20);
+const SOME_BLOCKS: usize = 10;
 const SPOKEN: &str = "Hide the captions";
 const UNCLEAR: &str = "Make it a little nicer for my new friend";
 
@@ -162,17 +163,35 @@ fn wrist(folder: &Path, session: &str) {
     }
 }
 
+async fn within<T>(what: &str, waiting: impl Future<Output = T>) -> T {
+    let Ok(came) = timeout(PATIENCE, waiting).await else {
+        panic!("not within {PATIENCE:?}: {what}");
+    };
+    came
+}
+
+async fn reached(what: &str, reached: impl Fn() -> bool) {
+    let looking = async {
+        while !reached() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    within(what, looking).await;
+}
+
 struct Counted {
     gap: Arc<AtomicBool>,
     inner: Arc<dyn Microphones>,
     open: Arc<AtomicUsize>,
     most: Arc<AtomicUsize>,
+    blocks: Arc<AtomicUsize>,
 }
 
 struct CountedStream {
     gap: Arc<AtomicBool>,
     inner: Box<dyn Stream>,
     open: Arc<AtomicUsize>,
+    blocks: Arc<AtomicUsize>,
 }
 
 impl Microphones for Counted {
@@ -184,8 +203,12 @@ impl Microphones for Counted {
         let inner = self.inner.open(device, way)?;
         let open = self.open.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(open, Ordering::SeqCst);
-        let (open, gap) = (self.open.clone(), self.gap.clone());
-        Ok(Box::new(CountedStream { gap, inner, open }))
+        Ok(Box::new(CountedStream {
+            gap: self.gap.clone(),
+            inner,
+            open: self.open.clone(),
+            blocks: self.blocks.clone(),
+        }))
     }
 
     fn watch(&self, changed: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn Send>, u32> {
@@ -206,7 +229,10 @@ impl Stream for CountedStream {
         if self.gap.swap(false, Ordering::SeqCst) {
             take(Some(Loss::Estimated(1_600)), &[]);
         }
-        self.inner.read(take)
+        self.inner.read(&mut |lost, sound| {
+            take(lost, sound);
+            self.blocks.fetch_add(1, Ordering::SeqCst);
+        })
     }
 }
 
@@ -239,6 +265,7 @@ struct World {
     microphone: Microphone,
     open: Arc<AtomicUsize>,
     most: Arc<AtomicUsize>,
+    blocks: Arc<AtomicUsize>,
     asked: Arc<AtomicUsize>,
 }
 
@@ -305,6 +332,7 @@ impl World {
         let (models, _) = models::start(setup);
         let open: Arc<AtomicUsize> = Arc::default();
         let most: Arc<AtomicUsize> = Arc::default();
+        let blocks: Arc<AtomicUsize> = Arc::default();
         let gap: Arc<AtomicBool> = Arc::default();
         let microphone = Microphone::start(microphone::Setup {
             choice: Choice::saved("", ""),
@@ -314,6 +342,7 @@ impl World {
                 inner: microphone::from_environment(),
                 open: open.clone(),
                 most: most.clone(),
+                blocks: blocks.clone(),
             }),
         });
         let programs = Programs::from_environment();
@@ -364,6 +393,7 @@ impl World {
             microphone,
             open,
             most,
+            blocks,
             asked,
         };
         world.until(|status| status.available).await;
@@ -415,9 +445,12 @@ impl World {
     }
 
     async fn close(self) {
-        timeout(PATIENCE, self.voice.close()).await.unwrap();
-        sleep(Duration::from_millis(200)).await;
-        assert_eq!(self.open.load(Ordering::SeqCst), 0);
+        within("voice control closes", self.voice.close()).await;
+        within("nobody listens any more", self.microphone.released()).await;
+        reached("every device is closed", || {
+            self.open.load(Ordering::SeqCst) == 0
+        })
+        .await;
         assert!(
             self.most.load(Ordering::SeqCst) <= 1,
             "two devices were open"
@@ -475,7 +508,7 @@ async fn a_spoken_command_is_carried_out() {
     let shown = status.result.unwrap();
     assert_eq!(shown.outcome.lines[0].kind, "applied");
     assert_eq!(&*shown.heard.unwrap().0, SPOKEN);
-    sleep(Duration::from_millis(100)).await;
+    reached("the wrist was tapped twice", || world.taps().len() >= 2).await;
     assert_eq!(world.taps(), ["ready", "applied"]);
     let written = world.written.lock().unwrap().clone();
     let [(heard, facts)] = &written[..] else {
@@ -497,7 +530,10 @@ async fn a_spoken_command_is_carried_out() {
         "{facts}"
     );
     assert_eq!(world.asked.load(Ordering::SeqCst), 1);
-    assert_eq!(world.open.load(Ordering::SeqCst), 0);
+    reached("the microphone closes after the command", || {
+        world.open.load(Ordering::SeqCst) == 0
+    })
+    .await;
     world.close().await;
 }
 
@@ -505,7 +541,8 @@ type Heard = Vec<(Instant, Option<Interruption>)>;
 
 struct Talk {
     over: Arc<AtomicBool>,
-    talking: std::thread::JoinHandle<Heard>,
+    told: watch::Receiver<Heard>,
+    talking: std::thread::JoinHandle<()>,
 }
 
 impl Talk {
@@ -513,37 +550,52 @@ impl Talk {
         let mut talk = microphone.open(Purpose::Talk).await.unwrap();
         let over = Arc::new(AtomicBool::new(false));
         let ended = over.clone();
+        let (tell, told) = watch::channel(Heard::new());
         let talking = std::thread::spawn(move || {
-            let mut told = Heard::new();
             while !ended.load(Ordering::SeqCst) {
-                match talk.next(Duration::from_millis(50)) {
-                    Arrival::Sound(_) => told.push((Instant::now(), None)),
-                    Arrival::Interrupted(why) => told.push((Instant::now(), Some(why))),
-                    Arrival::Nothing => {}
+                let why = match talk.next(Duration::from_millis(50)) {
+                    Arrival::Sound(_) => None,
+                    Arrival::Interrupted(why) => Some(why),
+                    Arrival::Nothing => continue,
                     Arrival::Ended(failure) => panic!("talk ended: {failure:?}"),
-                }
+                };
+                tell.send_modify(|told| told.push((Instant::now(), why)));
             }
-            told
         });
-        Self { over, talking }
+        let mut talk = Self {
+            over,
+            told,
+            talking,
+        };
+        talk.until("talk hears", |told| !told.is_empty()).await;
+        talk
     }
 
-    fn heard(self) -> Heard {
+    async fn until(&mut self, what: &str, reached: impl Fn(&Heard) -> bool) {
+        let told = within(what, self.told.wait_for(|told| reached(told))).await;
+        assert!(told.is_ok(), "talk ended before: {what}");
+    }
+
+    async fn heard_after_the_gap(mut self) -> Heard {
+        self.until("talk hears again", |told| {
+            let gap = told.iter().position(|(_, why)| why.is_some());
+            gap.is_some_and(|gap| told.len() > gap + SOME_BLOCKS)
+        })
+        .await;
         self.over.store(true, Ordering::SeqCst);
-        self.talking.join().unwrap()
+        self.talking.join().unwrap();
+        self.told.borrow().clone()
     }
 }
 
 async fn talk_goes_on_after_a_command() {
     let mut world = World::custom().await;
     let talk = Talk::on(&world.microphone).await;
-    sleep(Duration::from_millis(500)).await;
     world.speak(Duration::from_millis(1_500)).await;
     let released = Instant::now();
     assert!(matches!(world.report().await, Report::Began(_)));
     assert!(matches!(world.report().await, Report::Run(_)));
-    sleep(Duration::from_millis(1_000)).await;
-    let told = talk.heard();
+    let told = talk.heard_after_the_gap().await;
     let gap = told.iter().position(|(_, why)| why.is_some()).unwrap();
     assert_eq!(told[gap].1, Some(Interruption::HandedOver));
     assert!(told[gap + 1..].iter().all(|(_, why)| why.is_none()));
@@ -558,22 +610,23 @@ async fn talk_goes_on_after_a_command() {
 async fn talk_hears_nothing_of_a_button_that_stays_down() {
     let mut world = World::custom().await;
     let talk = Talk::on(&world.microphone).await;
-    sleep(Duration::from_millis(500)).await;
     world.act("hold");
     world
         .until(|status| status.phase == VoicePhase::Listening)
         .await;
     world.act("limit");
     world.until(|status| status.state == "cancelled").await;
-    sleep(Duration::from_millis(6_500)).await;
+    let sounded = world.blocks.load(Ordering::SeqCst) + SOME_BLOCKS;
+    reached("the microphone hears while the button is down", || {
+        world.blocks.load(Ordering::SeqCst) >= sounded
+    })
+    .await;
     let before = Instant::now();
     world.act("free");
     world.until(|status| status.state == "rearmed").await;
-    sleep(Duration::from_millis(500)).await;
-    let told = talk.heard();
+    let told = talk.heard_after_the_gap().await;
     let gap = told.iter().position(|(_, why)| why.is_some()).unwrap();
     assert_eq!(told[gap].1, Some(Interruption::HandedOver));
-    assert!(told.len() > gap + 1, "talk never heard again");
     assert!(
         told[gap + 1..]
             .iter()
