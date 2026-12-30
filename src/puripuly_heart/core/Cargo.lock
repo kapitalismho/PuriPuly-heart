@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-accounts"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-audio"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "caseless",
@@ -2474,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-base"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "puripuly-messages",
  "serde",
@@ -2485,7 +2485,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-captions"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "icu_properties",
@@ -2507,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-catalog"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "pretty_assertions",
  "puripuly-base",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-child"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "log",
  "tokio",
@@ -2529,7 +2529,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-cli"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "clap",
  "puripuly-base",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-control"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "log",
@@ -2586,7 +2586,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-conversation"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "puripuly-base",
@@ -2599,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-direct"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -2620,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-gemma"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2643,7 +2643,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-heart-core"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "clap",
  "embed-resource",
@@ -2688,7 +2688,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-helpers"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "clipboard-win",
  "jiff 0.2.46",
@@ -2705,7 +2705,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-host"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "indexmap 2.15.0",
@@ -2725,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-link"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -2748,7 +2748,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-listening"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "hound",
@@ -2773,7 +2773,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-local"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2794,7 +2794,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-messages"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2802,7 +2802,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-models"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "fs4",
@@ -2824,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-network"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "futures-util",
  "http",
@@ -2846,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-photo"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2879,7 +2879,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-puri"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2906,7 +2906,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-readings"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "flate2",
  "log",
@@ -2931,7 +2931,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-recognition"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "log",
@@ -2944,7 +2944,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-recognize"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "clap",
  "hound",
@@ -2967,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-rehearse"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "clap",
  "puripuly-base",
@@ -2989,7 +2989,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-relay"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3011,7 +3011,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-scene"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "jiff 0.2.46",
@@ -3030,7 +3030,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-secrets"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek 3.0.0",
@@ -3053,7 +3053,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-services"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3076,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-settings"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
  "caseless",
@@ -3099,7 +3099,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-signin"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3127,7 +3127,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-speech"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-translate-photo"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "clap",
  "jiff 0.2.46",
@@ -3162,7 +3162,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-translation"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -3188,7 +3188,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-view"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "puripuly-base",
  "puripuly-messages",
@@ -3199,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-voice"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "caseless",
@@ -3235,7 +3235,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-vrchat"
-version = "3.0.9"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "http-body-util",
