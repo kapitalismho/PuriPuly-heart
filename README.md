@@ -1,8 +1,8 @@
-<p align="center">
-  <img src="src/puripuly_heart/data/icons/icon.png" alt="PuriPuly — Real-Time Two-Way Voice Translator for VRChat" width="128" />
-</p>
-
-<h1 align="center">PuriPuly<br>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png" />
+    <img src="docs/images/hero-light.png" alt="PuriPuly" width="420" />
+  </picture><br>
   <sub>Real-Time Two-Way Voice Translator for VRChat</sub>
 </h1>
 
@@ -37,16 +37,55 @@ If you want to see more of actual communication with other foreign friends throu
 
 ---
 
-## Finally, talk like real friends.
+<h2 align="center">Finally, talk like real friends.</h2>
 
-You've been there.  
-Wanting to comfort a friend,  
-but only managing: "Are you okay?"
+<p align="center">
+You've been there.<br>
+Wanting to comfort a friend,<br>
+but only managing: <code>Are you okay?</code>
+</p>
 
-You already know a 'translator'  
+<br>
+
+<p align="center">
+You already know a 'translator'<br>
 can't carry what's truly in your heart.
+</p>
 
+<br>
+
+<p align="center">
 So I built one that can.
+</p>
+
+<br>
+
+## Why PuriPuly?
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/performance/overall-dark.png" />
+  <img src="docs/images/performance/overall-light.png" alt="Mean error penalty per sentence, lower is better. Models available in PuriPuly: GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72. Others: Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q8 6.80, Google Translate 7.45. Korean to English, Japanese and Simplified Chinese, 216 multi-turn samples, Gemba MQM evaluation. Judge model: Claude Opus 5.6 (high reasoning effort)." />
+</picture>
+</p>
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/performance/free-dark.png" />
+  <img src="docs/images/performance/free-light.png" alt="Mean error penalty per sentence for free options, lower is better. Multiples are relative to Index-Translate in PuriPuly. PuriPuly: Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×). Others: VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q8 6.80 (4.5×), Google Translate 7.45 (5.0×). Korean to English, Japanese and Simplified Chinese, 216 multi-turn samples, Gemba MQM evaluation. Judge model: Claude Opus 5.6 (high reasoning effort)." />
+</picture>
+</p>
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/performance/natural-dark.png" />
+  <img src="docs/images/performance/natural-light.png" alt="Share of translations rated 5 out of 5 for naturalness, higher is better. Models available in PuriPuly: GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%. Others: DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%. Korean to English, Japanese and Simplified Chinese, 216 multi-turn samples. Judge model: Claude Opus 5.6 (high reasoning effort)." />
+</picture>
+</p>
+
+<sub>[Method and full results](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)</sub>
+
+### [📥 Download](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 
 ## What is PuriPuly?
 
@@ -55,17 +94,17 @@ We aim for natural translation through LLMs.
 Beyond stiff literal translation, so real person-to-person conversation can happen.
 It works in many environments, including VRChat and Discord.
 
-- **LLM-Powered Localization** — Slang, colloquialisms, and casual/formal speech, all rendered naturally.
-- **Context Memory** — Keeps the conversation flowing naturally with awareness of prior context.
-- **Two-way Voice Translation** — Translates the other person's voice too, with VR subtitle overlay support.
-- **Photo Translation** — Instantly translates photos taken in VR, free every day.
-- **No setup required** — No need to configure the complicated settings yourself; the built-in agent provides the best experience.
-- **Local speech recognition and translation** — Run Cohere and Qwen speech recognition and Gemma translation on your own computer.
+- **LLM-Powered Localization**: Slang, colloquialisms, and casual/formal speech, all rendered naturally.
+- **Context Memory**: Keeps the conversation flowing naturally with awareness of prior context.
+- **Two-way Voice Translation**: Translates the other person's voice too, with VR subtitle overlay support.
+- **Photo Translation**: Instantly translates photos taken in VR, free every day.
+- **No setup required**: No need to configure the complicated settings yourself; the built-in agent provides the best experience.
+- **Local speech recognition and translation**: Run Cohere and Qwen speech recognition and Gemma translation on your own computer.
 
 ## Q&A
 
 - **How good is the translation quality?**
-→ You can comfortably have even the deepest conversations people can share. It also outperforms traditional commercial translation services by a wide margin. See the 'Translation Comparison' section below for details.
+→ You can comfortably have even the deepest conversations people can share. It also outperforms traditional commercial translation services by a wide margin. See the translation comparison charts above for details.
 
 - **How long does it take from speaking to getting a translation?**
 → Under optimal conditions, latency is around 1 second, measured from when the speaker finishes talking.
@@ -80,19 +119,7 @@ It works in many environments, including VRChat and Discord.
 → **Voice translation never sends your audio or conversation to PuriPuly servers.** All source code is public in this repository, so you can verify the network behavior yourself.  
   If you use cloud models, the audio or text they need goes directly to the provider. [Puri chat and support reports you choose to send](PRIVACY.md#6-puri-assistant-and-voluntary-support-reports) go through PuriPuly servers.
 
-### [📥 Download](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
-
 ---
-
-## Translation Comparison
-![Mean error penalty per sentence. Korean to EN / JA / ZH-Hans, 216 multi-turn samples, Gemba MQM evaluation; lower is better. Coral bars are models available in PuriPuly: GPT-6 Luna (0.189), DeepSeek V4.1 Flash (0.452), Gemma 4 26B A4B (0.639), Index-Translate 35B A3B (1.090), Gemma 4 E4B QAT Q4 (1.927). Gray bars are external baselines: Qwen 3.8 Live Translate (1.168), Papago (2.784), Gemini 3.5 Live Translate (2.969), Soniox Translate (3.501), DeepL (3.938), Google Translate (4.477). Only results with a character error rate (CER) of 5% or less were selected for Qwen 3.8, Gemini 3.5, and Soniox. Judge model: GPT-6 Astra (high reasoning effort).](docs/images/performance/1.png)
-
-![Mean error penalty per sentence for free options. Korean to English, Japanese, and Simplified Chinese. 216 multi-turn samples, Gemba MQM evaluation, lower is better. Each bar shows the score and how many times PuriPuly's error penalty it is. PuriPuly Index-Translate 35B A3B: 1.103 (1.0×). VRCLS: 2.694 (2.4×). Gemini 3.5 Live Translate in KiKitan: 2.969 (2.7×). PLaMo 3 Translate 0.8B Q4 in VRCS: 3.932 (3.6×). DeepL in VRCT: 3.974 (3.6×). Google Translate in KiKitan and VRCT: 4.503 (4.1×). Hy-MT2 1.8B Q4 in OVR Overlay Translator: 5.048 (4.6×). Only Gemini 3.5 Live Translate results with a character error rate (CER) of 5% or less were selected. Judge model: GPT-6 Astra (high reasoning effort).](docs/images/performance/2.png)
-
-- Coral bars show PuriPuly configurations at the time of the benchmark.
-- We ran the experiment using Microsoft's Gemba MQM framework.
-- It was set up as a multi-turn environment to better resemble real conversation.
-- For the full results, see [here](https://github.com/kapitalismho/korean-llm-context-translation-benchmark).
 
 ## Cost
 
@@ -227,22 +254,22 @@ For cloud ASR, we recommend starting with **Gemini Transcribe Live 1**.
 <summary><h3>OpenRouter</h3></summary>
 
 1. Open **Settings > Translation** and set the options inside the red circle as shown in the screenshot.
-   ![step0](docs/images/openrouter/0.png)
+   ![PuriPuly settings with Gemma 4 26B + 31B translation set to OpenRouter](docs/images/openrouter/0.png)
 
 2. Scroll down to **API Keys**, open **OpenRouter**, and click the button inside the red circle.
-   ![step1](docs/images/openrouter/1.png)
+   ![OpenRouter API key screen in PuriPuly with the Authenticate with OpenRouter button circled](docs/images/openrouter/1.png)
 
 3. Login at OpenRouter.
-   ![step2](docs/images/openrouter/2.png)
+   ![OpenRouter account sign-up form](docs/images/openrouter/2.png)
 
 4. Click the button inside the red circle to exit the payment screen.
-   ![step3](docs/images/openrouter/3.png)
+   ![OpenRouter credit amount screen with the Maybe later link circled](docs/images/openrouter/3.png)
 
 5. Click the **Authorize** button.
-   ![step4](docs/images/openrouter/4.png)
+   ![OpenRouter authorization request with the Authorize button circled](docs/images/openrouter/4.png)
 
 6. Prepay as much as you plan to use.
-   ![step5](docs/images/openrouter/5.png)
+   ![OpenRouter Credits page with the Add Credits button circled](docs/images/openrouter/5.png)
 
 <details>
 <summary><h3>If clicking Authorize didn't authenticate you</h3></summary>
@@ -252,13 +279,13 @@ You can bypass browser authorization by creating an API key as below and pasting
 Network, proxy, TLS certificate, and service errors do not mean your key is invalid. The app distinguishes these failures and automatically records safe diagnostic metadata without the key or authorization code. SOCKS5 proxies are supported; native Windows startup preserves explicitly configured CA certificate settings. Certificate verification stays enabled, and an unavailable proxy is not silently bypassed.
 
 6. Click your account in the top right, go to the API Keys tab on the left, then click the Create button in the center.
-   ![step6](docs/images/openrouter/6.png)
+   ![OpenRouter API Keys page with the account menu, API Keys tab and Create button circled](docs/images/openrouter/6.png)
 
 7. Click the Create button.
-   ![step7](docs/images/openrouter/7.png)
+   ![OpenRouter API key form with the Create button circled](docs/images/openrouter/7.png)
 
 8. Click the button to copy the API key, then click **Paste** in **Settings > Translation > API Keys > OpenRouter**.
-   ![step8](docs/images/openrouter/8.png)
+   ![New OpenRouter API key with the copy button circled](docs/images/openrouter/8.png)
 
 </details>
 
@@ -268,22 +295,22 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 <summary><h3>DeepSeek</h3></summary>
 
 1. Open **Settings > Translation** and set the options inside the red circle as shown in the screenshot.
-   ![step0](docs/images/deepseek/0.png)
+   ![PuriPuly settings with DeepSeek V4.1 Flash translation set to the DeepSeek API](docs/images/deepseek/0.png)
 
 2. Go to the [DeepSeek official homepage](https://www.deepseek.com/en/) and click the **Access API** button.
-   ![step1](docs/images/deepseek/1.png)
+   ![DeepSeek home page with Access API circled](docs/images/deepseek/1.png)
 
 3. Login on the homepage.
-   ![step2](docs/images/deepseek/2.png)
+   ![DeepSeek Platform login page](docs/images/deepseek/2.png)
 
 4. Go to the API Keys tab and click **Create new API Keys**.
-   ![step3](docs/images/deepseek/3.png)
+   ![DeepSeek API keys page with the Create new API key button circled](docs/images/deepseek/3.png)
 
 5. Click the button to copy the API key, then click **Paste** in **Settings > Translation > API Keys > DeepSeek**.
-   ![step4](docs/images/deepseek/4.png)
+   ![New DeepSeek API key with the Copy button circled](docs/images/deepseek/4.png)
 
 6. Go to the Top Up tab and prepay as much as you plan to use.
-   ![step5](docs/images/deepseek/5.png)
+   ![DeepSeek Top up page with payment amounts and methods](docs/images/deepseek/5.png)
 
 </details>
 
@@ -291,10 +318,10 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 <summary><h3>Cloud Free Tier ASR (Gemini, Deepgram, ElevenLabs)</h3></summary>
 
 1. Open **Settings > Translation** and set the two ASR options as shown in the screenshot.
-   ![step1](docs/images/ASR_freetier/1.png)
+   ![PuriPuly settings with both speech recognition options set to Auto Select, Cloud Free Tier](docs/images/ASR_freetier/1.png)
 
 2. (Optional) Open **API Keys**, click **Auto Select (Cloud Free Tier)** at the top, and select the ASR providers you want to use.
-   ![step2](docs/images/ASR_freetier/2.png)
+   ![PuriPuly Cloud Free Tier providers: ElevenLabs Scribe, Gemini Transcribe Live 1 and Deepgram](docs/images/ASR_freetier/2.png)
 
 3. Follow the guides below to issue API keys and paste them in **API Keys**.
 
@@ -302,31 +329,31 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 <summary><h3>Gemini</h3></summary>
 
 1. Go to [Google AI Studio](https://aistudio.google.com/apikey) and click the **Get API key** button.
-   ![step1](docs/images/gemini/1.png)
+   ![Google AI Studio API Keys page with the Create API key button circled](docs/images/gemini/1.png)
 
 2. Create a new project.
-   ![step2](docs/images/gemini/2.png)
+   ![Google AI Studio key form with Create project circled in the project list](docs/images/gemini/2.png)
 
 3. Choose any name for the project.
-   ![step3](docs/images/gemini/3.png)
+   ![Google AI Studio new project form with the name field and Create project button circled](docs/images/gemini/3.png)
 
 4. Select the project you created and click **Create key**.
-   ![step4](docs/images/gemini/4.png)
+   ![Google AI Studio key form with a project selected and the Create key button circled](docs/images/gemini/4.png)
 
 5. Click the circled area.
-   ![step5](docs/images/gemini/5.png)
+   ![Google AI Studio API key list with the new Gemini API key circled](docs/images/gemini/5.png)
 
 6. Click the circled area to copy the key.
-   ![step6](docs/images/gemini/6.png)
+   ![Gemini API key details with the copy button circled](docs/images/gemini/6.png)
 
 <details>
 <summary><h3>For Gemini paid subscribers</h3></summary>
 
 7. Go to [Google Developer Program](https://developers.google.com/program/my-benefits) and join the program.
-   ![step8](docs/images/gemini/8.png)
+   ![Google Developer Program benefits page with the Join the program button circled](docs/images/gemini/8.png)
 
 8. Select your paid-tier project.
-   ![step9](docs/images/gemini/9.png)
+   ![Google Developer Program benefits with the billing account for monthly Gen AI and Cloud credits circled](docs/images/gemini/9.png)
 
 </details>
 
@@ -336,22 +363,22 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 <summary><h3>Deepgram</h3></summary>
 
 1. Login to the [Deepgram Console](https://console.deepgram.com/).
-   ![step1](docs/images/deepgram/1.png)
+   ![Deepgram home page with the Sign Up Free button circled](docs/images/deepgram/1.png)
 
 2. If you see a welcome message/survey, click **Skip**.
-   ![step2](docs/images/deepgram/2.png)
+   ![Deepgram welcome survey with Skip circled](docs/images/deepgram/2.png)
 
 3. Select **STT (Speech-to-Text)** on the service selection screen.
-   ![step3](docs/images/deepgram/3.png)
+   ![Deepgram first service selection with Speech to Text circled](docs/images/deepgram/3.png)
 
 4. In the API Keys menu, click **Create a New API Key**.
-   ![step4](docs/images/deepgram/4.png)
+   ![Deepgram console with the Free API Key button circled](docs/images/deepgram/4.png)
 
 5. Enter a key name (e.g., `puripuly`) and create.
-   ![step5](docs/images/deepgram/5.png)
+   ![Deepgram API key form with the key name field and Create Key button circled](docs/images/deepgram/5.png)
 
 6. Copy the generated key and paste it into PuriPuly settings.
-   ![step6](docs/images/deepgram/6.png)
+   ![New Deepgram API key with the copy button circled](docs/images/deepgram/6.png)
 
 </details>
 
@@ -359,31 +386,31 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 <summary><h3>ElevenLabs</h3></summary>
 
 1. Go to [ElevenLabs](https://elevenlabs.io) and click **Sign up**.
-   ![step1](docs/images/elevenlabs/1.png)
+   ![ElevenLabs home page with the Sign up button circled](docs/images/elevenlabs/1.png)
 
 2. Click **Continue**.
-   ![step2](docs/images/elevenlabs/2.png)
+   ![ElevenLabs platform choice with the Continue button circled](docs/images/elevenlabs/2.png)
 
 3. Enter your name, check the box, and click **Next**.
-   ![step3](docs/images/elevenlabs/3.png)
+   ![ElevenLabs profile form with the age confirmation box and Next button circled](docs/images/elevenlabs/3.png)
 
 4. Keep clicking **Skip**.
-   ![step4](docs/images/elevenlabs/4.png)
+   ![ElevenLabs sign-up question with Skip circled](docs/images/elevenlabs/4.png)
 
 5. If a payment screen appears, click **Skip**.
-   ![step5](docs/images/elevenlabs/5.png)
+   ![ElevenLabs plan selection with Skip circled](docs/images/elevenlabs/5.png)
 
 6. Click **Switch** in the bottom left and switch to **ElevenAPI**.
-   ![step6](docs/images/elevenlabs/6.png)
+   ![ElevenLabs menu with Switch and ElevenAPI circled](docs/images/elevenlabs/6.png)
 
 7. Click **API keys** in the left tab, then click **Create Key** in the center.
-   ![step7](docs/images/elevenlabs/7.png)
+   ![ElevenLabs API Keys page with the Create Key button circled](docs/images/elevenlabs/7.png)
 
 8. Grant **Speech to Text** permission and click **Create Key**.
-   ![step8](docs/images/elevenlabs/8.png)
+   ![ElevenLabs API key permissions with Speech to Text access and the Create Key button circled](docs/images/elevenlabs/8.png)
 
 9. Copy the API key and paste it into PuriPuly.
-   ![step9](docs/images/elevenlabs/9.png)
+   ![New ElevenLabs API key with the Copy to Clipboard button](docs/images/elevenlabs/9.png)
 
 </details>
 
@@ -397,22 +424,22 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
    - [Outside Mainland China](https://bailian.console.alibabacloud.com)
 
 2. Login at the URL above. Make sure to select the correct Region for your API key (e.g., Beijing).
-   ![step2](docs/images/qwen/1.png)
+   ![Alibaba Cloud Model Studio with the China (Beijing) region highlighted and Log In circled](docs/images/qwen/1.png)
 
 3. Click the **gear icon** in the top right.
-   ![step3](docs/images/qwen/2.png)
+   ![Alibaba Cloud Model Studio with the gear icon circled](docs/images/qwen/2.png)
 
 4. Create a workspace and go to the **API-KEY** page.
-   ![step4](docs/images/qwen/3.png)
+   ![Alibaba Cloud Model Studio Workspaces page with Add Workspace and API Key circled](docs/images/qwen/3.png)
 
 5. Click **Create API Key**.
-   ![step5](docs/images/qwen/4.png)
+   ![Alibaba Cloud Model Studio API Key page with the Create API Key button circled](docs/images/qwen/4.png)
 
 6. Assign an account and workspace, then click OK.
-   ![step6](docs/images/qwen/5.png)
+   ![Qwen API key form with the account, workspace and OK button circled](docs/images/qwen/5.png)
 
 7. Click the circled area to copy the key.
-   ![step7](docs/images/qwen/6.png)
+   ![Qwen API key list with the copy button circled](docs/images/qwen/6.png)
 
 </details>
 
@@ -420,22 +447,22 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 <summary><h3>Soniox</h3></summary>
 
 1. Login to [Soniox Console](https://console.soniox.com/).
-   ![step1](docs/images/soniox/1.png)
+   ![Soniox home page with the Build with API button circled](docs/images/soniox/1.png)
 
 2. Enter an organization name of your choice.
-   ![step2](docs/images/soniox/2.png)
+   ![Soniox form for setting an organization name](docs/images/soniox/2.png)
 
 3. Click **Add Funds** to link a payment method.
-   ![step3](docs/images/soniox/3.png)
+   ![Soniox console dashboard with the Add now payment link circled](docs/images/soniox/3.png)
 
 4. Soniox requires prepaid credits. Once added, go to the **API Keys** menu.
-   ![step4](docs/images/soniox/4.png)
+   ![Soniox payment method page with Add payment method and the API Keys menu circled](docs/images/soniox/4.png)
 
 5. Create a new API Key.
-   ![step5](docs/images/soniox/5.png)
+   ![Soniox Create API key form](docs/images/soniox/5.png)
 
 6. Copy the generated key and paste it into PuriPuly settings.
-   ![step6](docs/images/soniox/6.png)
+   ![Soniox API key list with the copy button circled](docs/images/soniox/6.png)
 
 </details>
 

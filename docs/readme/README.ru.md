@@ -1,8 +1,8 @@
-<p align="center">
-  <img src="../../src/puripuly_heart/data/icons/icon.png" alt="PuriPuly — двусторонний голосовой переводчик для VRChat в реальном времени" width="128" />
-</p>
-
-<h1 align="center">PuriPuly<br>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../images/hero-dark.png" />
+    <img src="../images/hero-light.png" alt="PuriPuly" width="420" />
+  </picture><br>
   <sub>двусторонний голосовой переводчик для VRChat в реальном времени</sub>
 </h1>
 
@@ -37,16 +37,55 @@ https://github.com/user-attachments/assets/74e46802-95b4-41e6-bed0-4405fd01c8d6
 
 ---
 
-## Finally, talk like real friends.
+<h2 align="center">Finally, talk like real friends.</h2>
 
-Бывало же.
-Хочешь поддержать друга,
-а получается только: «Ты в порядке?»
+<p align="center">
+Бывало же.<br>
+Хочешь поддержать друга,<br>
+а получается только: <code>Ты в порядке?</code>
+</p>
 
-Ты и сам знаешь, что «переводчик»
+<br>
+
+<p align="center">
+Ты и сам знаешь, что «переводчик»<br>
 не способен передать то, что на сердце.
+</p>
 
+<br>
+
+<p align="center">
 Поэтому я создал такой, который может.
+</p>
+
+<br>
+
+## Why PuriPuly?
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/overall-dark.png" />
+  <img src="../images/performance/overall-light.png" alt="Средний штраф за ошибки на предложение, чем ниже, тем лучше. Модели, доступные в PuriPuly: GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72. Другие: Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q8 6.80, Google Translate 7.45. Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров, оценка Gemba MQM. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
+</picture>
+</p>
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/free-dark.png" />
+  <img src="../images/performance/free-light.png" alt="Средний штраф за ошибки на предложение для бесплатных вариантов, чем ниже, тем лучше. Кратность указана относительно Index-Translate в PuriPuly. PuriPuly: Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×). Другие: VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q8 6.80 (4.5×), Google Translate 7.45 (5.0×). Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров, оценка Gemba MQM. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
+</picture>
+</p>
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/natural-dark.png" />
+  <img src="../images/performance/natural-light.png" alt="Доля переводов с оценкой естественности 5 из 5, чем выше, тем лучше. Модели, доступные в PuriPuly: GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%. Другие: DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%. Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
+</picture>
+</p>
+
+<sub>[Методика и полные результаты](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)</sub>
+
+### [📥 Скачать](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 
 ## Что такое PuriPuly?
 
@@ -55,17 +94,17 @@ PuriPuly — двусторонний голосовой переводчик д
 За рамками сухого перевода — к настоящему общению между людьми.
 Работает во многих средах, включая VRChat и Discord.
 
-- **Перевод на основе LLM** — сленг, разговорная речь, твои и ваши — всё звучит естественно.
-- **Память контекста** — перевод помнит, о чём вы говорили раньше, и не теряет нить беседы.
-- **Голосовой перевод в обе стороны** — переводит и вашу речь, и речь собеседника. Есть субтитры в VR.
-- **Перевод фото** — мгновенно переводит фотографии, снятые в VR, бесплатно каждый день.
-- **Без настройки** — Не нужно самому делать сложные настройки: встроенный агент предоставит лучший опыт.
-- **Локальное распознавание и перевод** — запускайте распознавание Cohere и Qwen и перевод Gemma на своём компьютере.
+- **Перевод на основе LLM**: сленг, разговорная речь, твои и ваши — всё звучит естественно.
+- **Память контекста**: перевод помнит, о чём вы говорили раньше, и не теряет нить беседы.
+- **Голосовой перевод в обе стороны**: переводит и вашу речь, и речь собеседника. Есть субтитры в VR.
+- **Перевод фото**: мгновенно переводит фотографии, снятые в VR, бесплатно каждый день.
+- **Без настройки**: Не нужно самому делать сложные настройки: встроенный агент предоставит лучший опыт.
+- **Локальное распознавание и перевод**: запускайте распознавание Cohere и Qwen и перевод Gemma на своём компьютере.
 
 ## Вопросы и ответы
 
 - **Насколько хорошее качество перевода?**
-→ Можно без труда вести самые глубокие разговоры, на какие только способны люди. К тому же он с большим отрывом опережает традиционные коммерческие сервисы перевода. Подробности — в разделе «Сравнение перевода» ниже.
+→ Можно без труда вести самые глубокие разговоры, на какие только способны люди. К тому же он с большим отрывом опережает традиционные коммерческие сервисы перевода. Подробности — на графиках сравнения перевода выше.
 
 - **Сколько времени от фразы до перевода?**
 → В оптимальных условиях задержка составляет около 1 секунды с момента, когда собеседник закончил говорить.
@@ -80,20 +119,7 @@ PuriPuly — двусторонний голосовой переводчик д
 → **При переводе речи ваш голос и содержание разговоров не отправляются на серверы PuriPuly.** Весь исходный код открыт в этом репозитории, поэтому вы можете сами проверить сетевую активность приложения.  
   Если вы используете облачные модели, необходимые аудио или текст передаются напрямую провайдеру. [Переписка с Puri и отчёты, которые вы сами отправляете в поддержку](../../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports), проходят через серверы PuriPuly.
 
-### [📥 Скачать](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
-
 ---
-
-## Сравнение перевода
-
-![Средний штраф за предложение. С корейского на английский / японский / китайский (упрощённый), 216 многоходовых примеров, оценка Gemba MQM; чем ниже, тем лучше. Коралловые столбцы — модели, доступные в PuriPuly: GPT-6 Luna (0.189), DeepSeek V4.1 Flash (0.452), Gemma 4 26B A4B (0.639), Index-Translate 35B A3B (1.090), Gemma 4 E4B QAT Q4 (1.927). Серые столбцы — внешние решения для сравнения: Qwen 3.8 Live Translate (1.168), Papago (2.784), Gemini 3.5 Live Translate (2.969), Soniox Translate (3.501), DeepL (3.938), Google Translate (4.477). Для Qwen 3.8, Gemini 3.5 и Soniox отобраны только результаты с долей ошибочных символов (CER) не выше 5%. Модель-оценщик: GPT-6 Astra (high reasoning effort).](../images/performance/1.png)
-
-![Средний штраф за предложение для бесплатных вариантов. Перевод с корейского на английский, японский и упрощённый китайский. 216 многоходовых примеров, оценка Gemba MQM. Чем ниже, тем лучше. У каждого столбца указаны балл и кратность относительно PuriPuly. Index-Translate 35B A3B в PuriPuly: 1.103 (1.0×), VRCLS: 2.694 (2.4×), Gemini 3.5 Live Translate в KiKitan: 2.969 (2.7×), PLaMo 3 Translate 0.8B Q4 в VRCS: 3.932 (3.6×), DeepL в VRCT: 3.974 (3.6×), Google Translate в KiKitan и VRCT: 4.503 (4.1×), Hy-MT2 1.8B Q4 в OVR Overlay Translator: 5.048 (4.6×). Для Gemini 3.5 Live Translate выбраны только результаты с долей ошибочных символов (CER) не выше 5%. Модель-оценщик GPT-6 Astra с высоким уровнем рассуждения.](../images/performance/2.png)
-
-- Коралловые столбцы показывают конфигурации PuriPuly на момент тестирования.
-- Для эксперимента использован фреймворк Microsoft Gemba MQM.
-- Тесты шли в диалоговом формате — ближе к реальному разговору.
-- Полные результаты — [здесь](https://github.com/kapitalismho/korean-llm-context-translation-benchmark).
 
 ## Стоимость
 
@@ -228,22 +254,22 @@ PuriPuly работает лучше всего с облачным ASR.
 <summary><h3>OpenRouter</h3></summary>
 
 1. Откройте **Настройки > Перевод** и установите параметры, обведённые красным, как на скриншоте.
-   ![step0](../images/openrouter/0.png)
+   ![Настройки PuriPuly: для модели перевода Gemma 4 26B + 31B выбран OpenRouter](../images/openrouter/0.png)
 
 2. Прокрутите вниз до **API-ключи**, откройте **OpenRouter** и нажмите кнопку, обведённую красным.
-   ![step1](../images/openrouter/1.png)
+   ![Экран API-ключа OpenRouter в PuriPuly, обведена кнопка Authenticate with OpenRouter](../images/openrouter/1.png)
 
 3. Войдите в OpenRouter.
-   ![step2](../images/openrouter/2.png)
+   ![Форма регистрации в OpenRouter](../images/openrouter/2.png)
 
 4. Нажмите обведённую кнопку, чтобы выйти из экрана оплаты.
-   ![step3](../images/openrouter/3.png)
+   ![Выбор суммы пополнения OpenRouter, обведена ссылка Maybe later для пропуска оплаты](../images/openrouter/3.png)
 
 5. Нажмите **Authorize**.
-   ![step4](../images/openrouter/4.png)
+   ![Запрос авторизации OpenRouter, обведена кнопка Authorize](../images/openrouter/4.png)
 
 6. Пополните баланс на нужную сумму.
-   ![step5](../images/openrouter/5.png)
+   ![Страница Credits в OpenRouter, обведена кнопка Add Credits](../images/openrouter/5.png)
 
 <details>
 <summary><h3>Если кнопка Authorize не сработала</h3></summary>
@@ -253,13 +279,13 @@ PuriPuly работает лучше всего с облачным ASR.
 Ошибки сети, прокси, TLS-сертификата или сервиса не означают, что ключ недействителен. Приложение различает эти сбои и автоматически записывает безопасные диагностические данные без ключа и кода авторизации. Поддерживаются SOCKS5-прокси; нативная версия Windows сохраняет явно заданные настройки сертификатов CA. Проверка сертификатов остаётся включённой, а недоступный прокси не обходится автоматически.
 
 6. Нажмите на аккаунт в правом верхнем углу → вкладка API Keys → кнопка Create.
-   ![step6](../images/openrouter/6.png)
+   ![Страница API Keys в OpenRouter, обведены меню аккаунта, вкладка API Keys и кнопка Create](../images/openrouter/6.png)
 
 7. Нажмите Create.
-   ![step7](../images/openrouter/7.png)
+   ![Форма создания API-ключа OpenRouter, обведена кнопка Create](../images/openrouter/7.png)
 
 8. Скопируйте API-ключ и вставьте его в **Настройки > Перевод > API-ключи > OpenRouter**.
-   ![step8](../images/openrouter/8.png)
+   ![Новый API-ключ OpenRouter, обведена кнопка копирования](../images/openrouter/8.png)
 
 </details>
 
@@ -269,22 +295,22 @@ PuriPuly работает лучше всего с облачным ASR.
 <summary><h3>DeepSeek</h3></summary>
 
 1. Откройте **Настройки > Перевод** и установите параметры, обведённые красным, как на скриншоте.
-   ![step0](../images/deepseek/0.png)
+   ![Настройки PuriPuly: для модели перевода DeepSeek V4.1 Flash выбран DeepSeek API](../images/deepseek/0.png)
 
 2. Перейдите на [официальный сайт DeepSeek](https://www.deepseek.com/en/) и нажмите **Access API**.
-   ![step1](../images/deepseek/1.png)
+   ![Главная страница DeepSeek, обведена кнопка Access API](../images/deepseek/1.png)
 
 3. Войдите на сайт.
-   ![step2](../images/deepseek/2.png)
+   ![Страница входа в DeepSeek Platform](../images/deepseek/2.png)
 
 4. Перейдите на вкладку API Keys → **Create new API Keys**.
-   ![step3](../images/deepseek/3.png)
+   ![Страница API keys в DeepSeek, обведена кнопка Create new API key](../images/deepseek/3.png)
 
 5. Скопируйте API-ключ и вставьте его в **Настройки > Перевод > API-ключи > DeepSeek**.
-   ![step4](../images/deepseek/4.png)
+   ![Новый API-ключ DeepSeek, обведена кнопка Copy](../images/deepseek/4.png)
 
 6. Перейдите на вкладку Top Up и пополните баланс.
-   ![step5](../images/deepseek/5.png)
+   ![Страница Top up в DeepSeek: суммы пополнения и способы оплаты](../images/deepseek/5.png)
 
 </details>
 
@@ -292,10 +318,10 @@ PuriPuly работает лучше всего с облачным ASR.
 <summary><h3>Cloud Free Tier ASR (Gemini, Deepgram, ElevenLabs)</h3></summary>
 
 1. Откройте **Настройки > Перевод** и установите оба параметра ASR так, как показано на скриншоте.
-   ![step1](../images/ASR_freetier/1.png)
+   ![Настройки PuriPuly: распознавание своей речи и речи собеседника в режиме Auto Select (Cloud Free Tier)](../images/ASR_freetier/1.png)
 
 2. *(Необязательно)* Откройте **API-ключи**, нажмите вверху **Автовыбор (клауд фри тир)** и выберите провайдеров ASR, которых хотите использовать.
-   ![step2](../images/ASR_freetier/2.png)
+   ![Выбор распознавания речи Cloud Free Tier в PuriPuly: ElevenLabs Scribe, Gemini Transcribe Live 1 и Deepgram](../images/ASR_freetier/2.png)
 
 3. Получите API-ключи по инструкциям ниже и вставьте их в разделе **API-ключи**.
 
@@ -303,31 +329,31 @@ PuriPuly работает лучше всего с облачным ASR.
 <summary><h3>Gemini</h3></summary>
 
 1. Перейдите в [Google AI Studio](https://aistudio.google.com/apikey) → **Get API key**.
-   ![step1](../images/gemini/1.png)
+   ![Страница API Keys в Google AI Studio, обведена кнопка Create API key](../images/gemini/1.png)
 
 2. Создайте новый проект.
-   ![step2](../images/gemini/2.png)
+   ![Создание ключа в Google AI Studio, в списке проектов обведён пункт Create project](../images/gemini/2.png)
 
 3. Введите любое имя.
-   ![step3](../images/gemini/3.png)
+   ![Новый проект в Google AI Studio, обведены поле имени и кнопка Create project](../images/gemini/3.png)
 
 4. Выберите проект → **Create key**.
-   ![step4](../images/gemini/4.png)
+   ![Создание ключа в Google AI Studio с выбранным проектом, обведена кнопка Create key](../images/gemini/4.png)
 
 5. Нажмите на обведённую область.
-   ![step5](../images/gemini/5.png)
+   ![Список API-ключей в Google AI Studio, обведён новый ключ Gemini](../images/gemini/5.png)
 
 6. Скопируйте ключ.
-   ![step6](../images/gemini/6.png)
+   ![Сведения об API-ключе Gemini, обведена кнопка копирования](../images/gemini/6.png)
 
 <details>
 <summary><h3>Для платных подписчиков Gemini</h3></summary>
 
 7. Перейдите в [Google Developer Program](https://developers.google.com/program/my-benefits) и присоединитесь.
-   ![step8](../images/gemini/8.png)
+   ![Страница преимуществ Google Developer Program, обведена кнопка Join the program](../images/gemini/8.png)
 
 8. Выберите проект с платным тарифом.
-   ![step9](../images/gemini/9.png)
+   ![Преимущества Google Developer Program, обведён выбор платёжного аккаунта для ежемесячных кредитов Gen AI и Cloud](../images/gemini/9.png)
 
 </details>
 
@@ -337,22 +363,22 @@ PuriPuly работает лучше всего с облачным ASR.
 <summary><h3>Deepgram</h3></summary>
 
 1. Войдите в [Deepgram Console](https://console.deepgram.com/).
-   ![step1](../images/deepgram/1.png)
+   ![Главная страница Deepgram, обведена кнопка Sign Up Free](../images/deepgram/1.png)
 
 2. Если видите приветствие — нажмите **Skip**.
-   ![step2](../images/deepgram/2.png)
+   ![Приветственный опрос Deepgram, обведена кнопка Skip](../images/deepgram/2.png)
 
 3. Выберите **STT (Speech-to-Text)**.
-   ![step3](../images/deepgram/3.png)
+   ![Выбор сервиса в Deepgram, обведён пункт Speech to Text](../images/deepgram/3.png)
 
 4. В меню API Keys нажмите **Create a New API Key**.
-   ![step4](../images/deepgram/4.png)
+   ![Консоль Deepgram, обведена кнопка Free API Key](../images/deepgram/4.png)
 
 5. Введите имя ключа (например, `puripuly`) и создайте.
-   ![step5](../images/deepgram/5.png)
+   ![Форма создания API-ключа Deepgram, обведены поле имени и кнопка Create Key](../images/deepgram/5.png)
 
 6. Скопируйте ключ и вставьте в настройки PuriPuly.
-   ![step6](../images/deepgram/6.png)
+   ![Новый API-ключ Deepgram, обведена кнопка копирования](../images/deepgram/6.png)
 
 </details>
 
@@ -360,31 +386,31 @@ PuriPuly работает лучше всего с облачным ASR.
 <summary><h3>ElevenLabs</h3></summary>
 
 1. Перейдите на [ElevenLabs](https://elevenlabs.io) и нажмите **Sign up**.
-   ![step1](../images/elevenlabs/1.png)
+   ![Главная страница ElevenLabs, обведена кнопка Sign up](../images/elevenlabs/1.png)
 
 2. Нажмите **Continue**.
-   ![step2](../images/elevenlabs/2.png)
+   ![Выбор платформы ElevenLabs, обведена кнопка Continue](../images/elevenlabs/2.png)
 
 3. Введите имя, отметьте флажок и нажмите **Next**.
-   ![step3](../images/elevenlabs/3.png)
+   ![Анкета ElevenLabs, обведены флажок подтверждения возраста и кнопка Next](../images/elevenlabs/3.png)
 
 4. Нажимайте **Skip** на следующих экранах.
-   ![step4](../images/elevenlabs/4.png)
+   ![Вопрос при регистрации в ElevenLabs, обведена кнопка Skip](../images/elevenlabs/4.png)
 
 5. Если появится экран оплаты, нажмите **Skip**.
-   ![step5](../images/elevenlabs/5.png)
+   ![Выбор тарифа ElevenLabs, обведена кнопка Skip](../images/elevenlabs/5.png)
 
 6. Нажмите **Switch** в левом нижнем углу и переключитесь на **ElevenAPI**.
-   ![step6](../images/elevenlabs/6.png)
+   ![Меню ElevenLabs внизу слева, обведены Switch и ElevenAPI](../images/elevenlabs/6.png)
 
 7. Откройте **API keys** в левой панели и нажмите **Create Key** по центру.
-   ![step7](../images/elevenlabs/7.png)
+   ![Страница API Keys в ElevenLabs, обведена кнопка Create Key](../images/elevenlabs/7.png)
 
 8. Выдайте разрешение **Speech to Text** и нажмите **Create Key**.
-   ![step8](../images/elevenlabs/8.png)
+   ![Права API-ключа ElevenLabs, обведены доступ к Speech to Text и кнопка Create Key](../images/elevenlabs/8.png)
 
 9. Скопируйте API-ключ и вставьте его в PuriPuly.
-   ![step9](../images/elevenlabs/9.png)
+   ![Новый API-ключ ElevenLabs и кнопка Copy to Clipboard](../images/elevenlabs/9.png)
 
 </details>
 
@@ -398,22 +424,22 @@ PuriPuly работает лучше всего с облачным ASR.
    - [Остальной мир](https://bailian.console.alibabacloud.com)
 
 2. Войдите. Убедитесь, что выбран правильный регион (например, Пекин).
-   ![step2](../images/qwen/1.png)
+   ![Alibaba Cloud Model Studio, выделены регион China (Beijing) и кнопка Log In](../images/qwen/1.png)
 
 3. Нажмите **значок шестерёнки** в правом верхнем углу.
-   ![step3](../images/qwen/2.png)
+   ![Alibaba Cloud Model Studio, обведён значок шестерёнки справа вверху](../images/qwen/2.png)
 
 4. Создайте рабочее пространство → страница **API-KEY**.
-   ![step4](../images/qwen/3.png)
+   ![Страница Workspaces в Alibaba Cloud Model Studio, обведены Add Workspace и API Key](../images/qwen/3.png)
 
 5. **Create API Key**.
-   ![step5](../images/qwen/4.png)
+   ![Страница API Key в Alibaba Cloud Model Studio, обведена кнопка Create API Key](../images/qwen/4.png)
 
 6. Назначьте аккаунт и рабочее пространство → OK.
-   ![step6](../images/qwen/5.png)
+   ![Форма создания API-ключа Qwen, обведены аккаунт, рабочее пространство и кнопка OK](../images/qwen/5.png)
 
 7. Скопируйте ключ.
-   ![step7](../images/qwen/6.png)
+   ![Список API-ключей Qwen, обведена кнопка копирования](../images/qwen/6.png)
 
 </details>
 
@@ -421,22 +447,22 @@ PuriPuly работает лучше всего с облачным ASR.
 <summary><h3>Soniox</h3></summary>
 
 1. Войдите в [Soniox Console](https://console.soniox.com/).
-   ![step1](../images/soniox/1.png)
+   ![Главная страница Soniox, обведена кнопка Build with API](../images/soniox/1.png)
 
 2. Введите название организации.
-   ![step2](../images/soniox/2.png)
+   ![Окно ввода названия организации в Soniox](../images/soniox/2.png)
 
 3. Нажмите **Add Funds** для привязки оплаты.
-   ![step3](../images/soniox/3.png)
+   ![Панель консоли Soniox, обведена ссылка Add now для добавления способа оплаты](../images/soniox/3.png)
 
 4. Soniox требует предоплаты. После пополнения перейдите в **API Keys**.
-   ![step4](../images/soniox/4.png)
+   ![Страница способа оплаты Soniox, обведены Add payment method и меню API Keys](../images/soniox/4.png)
 
 5. Создайте новый API Key.
-   ![step5](../images/soniox/5.png)
+   ![Форма создания API-ключа Soniox](../images/soniox/5.png)
 
 6. Скопируйте ключ и вставьте в настройки PuriPuly.
-   ![step6](../images/soniox/6.png)
+   ![Список API-ключей Soniox, обведена кнопка копирования](../images/soniox/6.png)
 
 </details>
 

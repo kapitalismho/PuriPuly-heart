@@ -1,8 +1,8 @@
-<p align="center">
-  <img src="../../src/puripuly_heart/data/icons/icon.png" alt="PuriPuly — VRChat 实时双向语音翻译工具" width="128" />
-</p>
-
-<h1 align="center">PuriPuly<br>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../images/hero-dark.png" />
+    <img src="../images/hero-light.png" alt="PuriPuly" width="420" />
+  </picture><br>
   <sub>VRChat 实时双向语音翻译工具</sub>
 </h1>
 
@@ -37,16 +37,55 @@ https://github.com/user-attachments/assets/74e46802-95b4-41e6-bed0-4405fd01c8d6
 
 ---
 
-## Finally, talk like real friends.
+<h2 align="center">Finally, talk like real friends.</h2>
 
-想安慰对方，
-却只说得出一句"你还好吗？"
+<p align="center">
+想安慰对方，<br>
+却只说得出一句<code>你还好吗？</code><br>
 ——对吧。
+</p>
 
-想传达的心意，
+<br>
+
+<p align="center">
+想传达的心意，<br>
 靠"翻译器"是传不到的，你知道的。
+</p>
 
+<br>
+
+<p align="center">
 所以，我做了这个。
+</p>
+
+<br>
+
+## Why PuriPuly?
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/overall-dark.png" />
+  <img src="../images/performance/overall-light.png" alt="每句平均错误惩罚，越低越好。PuriPuly 中可用的模型：GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72。其他：Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q8 6.80, Google Translate 7.45。韩语译为英语、日语和简体中文，216 个多轮样本，Gemba MQM 评估。评估模型：Claude Opus 5.6 (high reasoning effort)。" />
+</picture>
+</p>
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/free-dark.png" />
+  <img src="../images/performance/free-light.png" alt="免费选项的每句平均错误惩罚，越低越好。倍数以 PuriPuly 的 Index-Translate 为基准。PuriPuly：Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×)。其他：VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q8 6.80 (4.5×), Google Translate 7.45 (5.0×)。韩语译为英语、日语和简体中文，216 个多轮样本，Gemba MQM 评估。评估模型：Claude Opus 5.6 (high reasoning effort)。" />
+</picture>
+</p>
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/natural-dark.png" />
+  <img src="../images/performance/natural-light.png" alt="自然度评分为 5 分（满分 5 分）的译文比例，越高越好。PuriPuly 中可用的模型：GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%。其他：DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%。韩语译为英语、日语和简体中文，216 个多轮样本。评估模型：Claude Opus 5.6 (high reasoning effort)。" />
+</picture>
+</p>
+
+<sub>[评估方法与完整结果](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)</sub>
+
+### [📥 下载](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 
 ## PuriPuly 是什么？
 
@@ -55,17 +94,17 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 超越生硬的翻译，让真正的人与人之间的交流成为可能。
 可用于 VRChat、Discord 等多种环境。
 
-- **基于大语言模型的本地化** — 俚语、口语，乃至敬语与平语，都能自然转换
-- **记忆上下文** — 结合语境，保持自然流畅的对话节奏
-- **双向语音翻译** — 同时翻译对方的语音，支持 VR 字幕浮层
-- **照片翻译** — 即时翻译在 VR 中拍摄的照片，每天免费提供
-- **无需设置即可使用** — 无需自己进行复杂设置，内置智能体就会提供最佳体验。
-- **本地语音识别与翻译** — 在自己的电脑上运行 Cohere、Qwen 语音识别和 Gemma 翻译。
+- **基于大语言模型的本地化**：俚语、口语，乃至敬语与平语，都能自然转换
+- **记忆上下文**：结合语境，保持自然流畅的对话节奏
+- **双向语音翻译**：同时翻译对方的语音，支持 VR 字幕浮层
+- **照片翻译**：即时翻译在 VR 中拍摄的照片，每天免费提供
+- **无需设置即可使用**：无需自己进行复杂设置，内置智能体就会提供最佳体验。
+- **本地语音识别与翻译**：在自己的电脑上运行 Cohere、Qwen 语音识别和 Gemma 翻译。
 
 ## 常见问题
 
 - **翻译质量如何？**
-→ 人与人之间最深入的交流也能轻松顺畅地进行。此外，它大幅超越了传统的商业翻译服务。详情请参阅下方“翻译比较”一节。
+→ 人与人之间最深入的交流也能轻松顺畅地进行。此外，它大幅超越了传统的商业翻译服务。详情请参阅上方的翻译比较图表。
 
 - **从说话到翻译完成需要多长时间？**
 → 在最佳环境下，延迟约为 1 秒左右。以对方说话结束的时刻为基准。
@@ -80,19 +119,7 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 → **语音翻译时，您的语音和对话内容不会发送到 PuriPuly 服务器。** 所有源代码均在本仓库公开，您可以自行验证网络行为。  
   使用云端模型时，所需的音频或文本会直接发送给相应的服务商。[您与 Puri 的聊天以及您主动提交的支持报告](../../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports)会经过 PuriPuly 服务器。
 
-### [📥 下载](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
-
 ---
-
-## 翻译比较
-![每句平均错误惩罚图表。韩语→英语/日语/中文（简体），216 个多轮样本，Gemba MQM 评估，越低越好。珊瑚色柱状图是 PuriPuly 中可用的模型：GPT-6 Luna (0.189)、DeepSeek V4.1 Flash (0.452)、Gemma 4 26B A4B (0.639)、Index-Translate 35B A3B (1.090)、Gemma 4 E4B QAT Q4 (1.927)。灰色柱状图是外部基线：Qwen 3.8 Live Translate (1.168)、Papago (2.784)、Gemini 3.5 Live Translate (2.969)、Soniox Translate (3.501)、DeepL (3.938)、Google Translate (4.477)。Qwen 3.8、Gemini 3.5 和 Soniox 仅选取字符错误率（CER）不超过 5% 的结果。评估模型：GPT-6 Astra (high reasoning effort)。](../images/performance/1.png)
-
-![免费选项的每句平均错误惩罚。韩语译为英语、日语和简体中文。使用 Gemba MQM 评估 216 个多轮样本，分数越低越好。每个柱状条显示分数及相对 PuriPuly 的倍数。PuriPuly 的 Index-Translate 35B A3B 1.103 (1.0×)、VRCLS 2.694 (2.4×)、KiKitan 的 Gemini 3.5 Live Translate 2.969 (2.7×)、VRCS 的 PLaMo 3 Translate 0.8B Q4 3.932 (3.6×)、VRCT 的 DeepL 3.974 (3.6×)、KiKitan 和 VRCT 的 Google Translate 4.503 (4.1×)、OVR Overlay Translator 的 Hy-MT2 1.8B Q4 5.048 (4.6×)。Gemini 3.5 Live Translate 仅选取字符错误率（CER）不超过 5% 的结果。评估模型为 GPT-6 Astra，采用高推理强度。](../images/performance/2.png)
-
-- 珊瑚色柱状图代表基准测试时的 PuriPuly 配置。
-- 我们使用微软的 Gemba MQM 框架进行实验。
-- 为贴近真实对话环境，采用了多轮对话设置。
-- 完整实验结果请参阅[此处](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)。
 
 ## 费用
 
@@ -228,22 +255,22 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <summary><h3>OpenRouter</h3></summary>
 
 1. 打开**设置 > 翻译**，按下方截图所示设置红色圆圈内的选项。
-   ![step0](../images/openrouter/0.png)
+   ![PuriPuly 设置界面，翻译模型 Gemma 4 26B + 31B 的连接方式为 OpenRouter](../images/openrouter/0.png)
 
 2. 向下滚动，在**API密钥**中打开 **OpenRouter**，然后点击红色圆圈内的按钮。
-   ![step1](../images/openrouter/1.png)
+   ![PuriPuly 的 OpenRouter API 密钥界面，圈出 Authenticate with OpenRouter 按钮](../images/openrouter/1.png)
 
 3. 在 OpenRouter 中登录。
-   ![step2](../images/openrouter/2.png)
+   ![OpenRouter 账号注册界面](../images/openrouter/2.png)
 
 4. 点击红色圆圈内的按钮以退出付款窗口。
-   ![step3](../images/openrouter/3.png)
+   ![OpenRouter 充值金额界面，圈出跳过付款的 Maybe later 链接](../images/openrouter/3.png)
 
 5. 点击 **Authorize** 按钮。
-   ![step4](../images/openrouter/4.png)
+   ![OpenRouter 授权请求界面，圈出 Authorize 按钮](../images/openrouter/4.png)
 
 6. 按需充值预付金。
-   ![step5](../images/openrouter/5.png)
+   ![OpenRouter 余额页面，圈出 Add Credits 按钮](../images/openrouter/5.png)
 
 <details>
 <summary><h3>点击 Authorize 后仍未完成认证</h3></summary>
@@ -253,13 +280,13 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 网络、代理、TLS 证书或服务错误并不代表密钥无效。应用会区分故障类型，并自动记录不含密钥或授权码的安全诊断信息。支持 SOCKS5 代理，Windows 原生版会保留显式配置的 CA 证书设置。应用不会关闭证书验证，也不会在代理不可用时自动绕过代理。
 
 6. 点击右上角账户后，进入左侧的 API Keys 标签，再点击中央的 Create 按钮。
-   ![step6](../images/openrouter/6.png)
+   ![OpenRouter API Keys 页面，圈出账号菜单、API Keys 标签和 Create 按钮](../images/openrouter/6.png)
 
 7. 点击 Create 按钮。
-   ![step7](../images/openrouter/7.png)
+   ![OpenRouter API 密钥创建窗口，圈出 Create 按钮](../images/openrouter/7.png)
 
 8. 点击按钮复制 API 密钥，然后粘贴到**设置 > 翻译 > API密钥 > OpenRouter**。
-   ![step8](../images/openrouter/8.png)
+   ![新建的 OpenRouter API 密钥，圈出复制按钮](../images/openrouter/8.png)
 
 </details>
 
@@ -269,22 +296,22 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <summary><h3>DeepSeek</h3></summary>
 
 1. 打开**设置 > 翻译**，按下方截图所示设置红色圆圈内的选项。
-   ![step0](../images/deepseek/0.png)
+   ![PuriPuly 设置界面，翻译模型 DeepSeek V4.1 Flash 的连接方式为 DeepSeek API](../images/deepseek/0.png)
 
 2. 访问 [DeepSeek 官网](https://www.deepseek.com/en/) 并点击 **Access API** 按钮。
-   ![step1](../images/deepseek/1.png)
+   ![DeepSeek 官网，圈出 Access API 按钮](../images/deepseek/1.png)
 
 3. 在主页登录。
-   ![step2](../images/deepseek/2.png)
+   ![DeepSeek Platform 登录界面](../images/deepseek/2.png)
 
 4. 切换到 API Keys 标签后，点击 **Create new API Keys**。
-   ![step3](../images/deepseek/3.png)
+   ![DeepSeek API keys 页面，圈出 Create new API key 按钮](../images/deepseek/3.png)
 
 5. 点击按钮复制 API 密钥后，粘贴到**设置 > 翻译 > API密钥 > DeepSeek**。
-   ![step4](../images/deepseek/4.png)
+   ![新建的 DeepSeek API 密钥，圈出 Copy 按钮](../images/deepseek/4.png)
 
 6. 切换到 Top Up 标签，按需充值预付金。
-   ![step5](../images/deepseek/5.png)
+   ![DeepSeek Top up 页面，显示充值金额和付款方式](../images/deepseek/5.png)
 
 </details>
 
@@ -292,10 +319,10 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <summary><h3>Cloud Free Tier ASR (Gemini, Deepgram, ElevenLabs)</h3></summary>
 
 1. 打开**设置 > 翻译**，按下方截图所示设置两项 ASR 选项。
-   ![step1](../images/ASR_freetier/1.png)
+   ![PuriPuly 设置界面，自己和对方的语音识别均设为 Auto Select（Cloud Free Tier）](../images/ASR_freetier/1.png)
 
 2. （可选）打开**API密钥**，点击上方的**自动选择（云免费档）**，选择您希望使用的 ASR 提供商。
-   ![step2](../images/ASR_freetier/2.png)
+   ![PuriPuly 的 Cloud Free Tier 语音识别选择界面：ElevenLabs Scribe、Gemini Transcribe Live 1、Deepgram](../images/ASR_freetier/2.png)
 
 3. 参考下方指南申请 API 密钥后，粘贴到**API密钥**中。
 
@@ -303,31 +330,31 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <summary><h3>Gemini</h3></summary>
 
 1. 访问 [Google AI Studio](https://aistudio.google.com/apikey) 并点击 **Get API key** 按钮。
-   ![step1](../images/gemini/1.png)
+   ![Google AI Studio API Keys 页面，圈出 Create API key 按钮](../images/gemini/1.png)
 
 2. 创建一个新项目。
-   ![step2](../images/gemini/2.png)
+   ![Google AI Studio 密钥创建窗口，圈出项目列表中的 Create project](../images/gemini/2.png)
 
 3. 随意起一个名字。
-   ![step3](../images/gemini/3.png)
+   ![Google AI Studio 新建项目窗口，圈出名称输入框和 Create project 按钮](../images/gemini/3.png)
 
 4. 选择创建好的项目并点击 **Create key**。
-   ![step4](../images/gemini/4.png)
+   ![已选择项目的 Google AI Studio 密钥创建窗口，圈出 Create key 按钮](../images/gemini/4.png)
 
 5. 点击圆圈标记的地方。
-   ![step5](../images/gemini/5.png)
+   ![Google AI Studio API 密钥列表，圈出新建的 Gemini API 密钥](../images/gemini/5.png)
 
 6. 点击圆圈标记的地方并复制密钥。
-   ![step6](../images/gemini/6.png)
+   ![Gemini API 密钥详情窗口，圈出复制按钮](../images/gemini/6.png)
 
 <details>
 <summary><h3>Gemini 付费订阅用户</h3></summary>
 
 7. 前往 [Google Developer Program](https://developers.google.com/program/my-benefits) 并加入该计划。
-   ![step8](../images/gemini/8.png)
+   ![Google Developer Program 权益页面，圈出 Join the program 按钮](../images/gemini/8.png)
 
 8. 选择付费方案项目。
-   ![step9](../images/gemini/9.png)
+   ![Google Developer Program 权益列表，圈出每月 Gen AI & Cloud 赠金的结算账号选项](../images/gemini/9.png)
 
 </details>
 
@@ -337,22 +364,22 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <summary><h3>Deepgram</h3></summary>
 
 1. 访问并登录 [Deepgram Console](https://console.deepgram.com/)。
-   ![step1](../images/deepgram/1.png)
+   ![Deepgram 官网，圈出 Sign Up Free 按钮](../images/deepgram/1.png)
 
 2. 当出现欢迎信息或调查问卷时，请点击 **Skip** 跳过。
-   ![step2](../images/deepgram/2.png)
+   ![Deepgram 注册问卷界面，圈出 Skip 按钮](../images/deepgram/2.png)
 
 3. 在服务选择界面中，选择 **STT (Speech-to-Text)**。
-   ![step3](../images/deepgram/3.png)
+   ![Deepgram 服务选择界面，圈出 Speech to Text](../images/deepgram/3.png)
 
 4. 在 API Keys 菜单中，点击 **Create a New API Key**。
-   ![step4](../images/deepgram/4.png)
+   ![Deepgram 控制台，圈出 Free API Key 按钮](../images/deepgram/4.png)
 
 5. 输入密钥名称（例如：`puripuly`）并生成。
-   ![step5](../images/deepgram/5.png)
+   ![Deepgram API 密钥创建窗口，圈出名称输入框和 Create Key 按钮](../images/deepgram/5.png)
 
 6. 复制生成的密钥并粘贴到 PuriPuly 设置中。
-   ![step6](../images/deepgram/6.png)
+   ![新建的 Deepgram API 密钥，圈出复制按钮](../images/deepgram/6.png)
 
 </details>
 
@@ -360,31 +387,31 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <summary><h3>ElevenLabs</h3></summary>
 
 1. 访问 [ElevenLabs](https://elevenlabs.io) 并点击 **Sign up** 按钮。
-   ![step1](../images/elevenlabs/1.png)
+   ![ElevenLabs 官网，圈出 Sign up 按钮](../images/elevenlabs/1.png)
 
 2. 点击 **Continue** 按钮。
-   ![step2](../images/elevenlabs/2.png)
+   ![ElevenLabs 平台选择界面，圈出 Continue 按钮](../images/elevenlabs/2.png)
 
 3. 填写姓名并勾选复选框，然后点击 **Next** 按钮。
-   ![step3](../images/elevenlabs/3.png)
+   ![ElevenLabs 注册信息界面，圈出年龄确认复选框和 Next 按钮](../images/elevenlabs/3.png)
 
 4. 连续点击 **Skip** 按钮跳过。
-   ![step4](../images/elevenlabs/4.png)
+   ![ElevenLabs 注册提问界面，圈出 Skip 按钮](../images/elevenlabs/4.png)
 
 5. 如果出现付款页面，点击 **Skip** 按钮。
-   ![step5](../images/elevenlabs/5.png)
+   ![ElevenLabs 套餐选择界面，圈出 Skip 按钮](../images/elevenlabs/5.png)
 
 6. 点击左下角的 **Switch** 按钮，切换为 **ElevenAPI**。
-   ![step6](../images/elevenlabs/6.png)
+   ![ElevenLabs 左下角菜单，圈出 Switch 按钮和 ElevenAPI](../images/elevenlabs/6.png)
 
 7. 在左侧标签中点击 **API keys**，再点击中央的 **Create Key**。
-   ![step7](../images/elevenlabs/7.png)
+   ![ElevenLabs API Keys 页面，圈出 Create Key 按钮](../images/elevenlabs/7.png)
 
 8. 勾选 **Speech to Text** 权限后，点击 **Create Key** 按钮。
-   ![step8](../images/elevenlabs/8.png)
+   ![ElevenLabs API 密钥权限设置，圈出 Speech to Text 权限和 Create Key 按钮](../images/elevenlabs/8.png)
 
 9. 复制 API 密钥并粘贴到 PuriPuly 中。
-   ![step9](../images/elevenlabs/9.png)
+   ![新建的 ElevenLabs API 密钥和 Copy to Clipboard 按钮](../images/elevenlabs/9.png)
 
 </details>
 
@@ -398,22 +425,22 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
    - [中国大陆以外的地区](https://bailian.console.alibabacloud.com)
 
 2. 在访问的地址中登录。请准确选择您希望申请 API 密钥的区域（Region）。（例如：Beijing）
-   ![step2](../images/qwen/1.png)
+   ![阿里云百炼（Model Studio）首页，标出 China (Beijing) 地域和 Log In 按钮](../images/qwen/1.png)
 
 3. 点击右上角的 **齿轮图标**。
-   ![step3](../images/qwen/2.png)
+   ![阿里云百炼（Model Studio），圈出右上角的齿轮图标](../images/qwen/2.png)
 
 4. 创建一个工作空间（Workspace），然后进入 **API-KEY** 页面。
-   ![step4](../images/qwen/3.png)
+   ![阿里云百炼（Model Studio）业务空间页面，圈出 Add Workspace 按钮和 API Key 菜单](../images/qwen/3.png)
 
 5. 点击 **Create API Key**。
-   ![step5](../images/qwen/4.png)
+   ![阿里云百炼（Model Studio）API Key 页面，圈出 Create API Key 按钮](../images/qwen/4.png)
 
 6. 分配账号和工作空间，然后点击 OK 按钮。
-   ![step6](../images/qwen/5.png)
+   ![Qwen API 密钥创建窗口，圈出账号、业务空间和 OK 按钮](../images/qwen/5.png)
 
 7. 点击圆圈标记的地方以复制密钥。
-   ![step7](../images/qwen/6.png)
+   ![Qwen API 密钥列表，圈出复制按钮](../images/qwen/6.png)
 
 </details>
 
@@ -421,22 +448,22 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <summary><h3>Soniox</h3></summary>
 
 1. 登录 [Soniox Console](https://console.soniox.com/)。
-   ![step1](../images/soniox/1.png)
+   ![Soniox 官网，圈出 Build with API 按钮](../images/soniox/1.png)
 
 2. 随意填写一个组织名称。
-   ![step2](../images/soniox/2.png)
+   ![Soniox 组织名称输入窗口](../images/soniox/2.png)
 
 3. 点击 **Add Funds** 按钮以绑定支付方式。
-   ![step3](../images/soniox/3.png)
+   ![Soniox 控制台概览，圈出添加付款方式的 Add now 链接](../images/soniox/3.png)
 
 4. Soniox 需要预先充值余额。充值完成后，请前往 **API Keys** 菜单。
-   ![step4](../images/soniox/4.png)
+   ![Soniox 付款方式页面，圈出 Add payment method 按钮和 API Keys 菜单](../images/soniox/4.png)
 
 5. 创建一个新的 API Key。
-   ![step5](../images/soniox/5.png)
+   ![Soniox API 密钥创建窗口](../images/soniox/5.png)
 
 6. 复制生成的密钥并粘贴到 PuriPuly 设置中。
-   ![step6](../images/soniox/6.png)
+   ![Soniox API 密钥列表，圈出复制按钮](../images/soniox/6.png)
 
 </details>
 

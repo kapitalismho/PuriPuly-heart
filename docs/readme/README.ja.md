@@ -1,8 +1,8 @@
-<p align="center">
-  <img src="../../src/puripuly_heart/data/icons/icon.png" alt="PuriPuly — VRChat向けリアルタイム双方向音声翻訳ツール" width="128" />
-</p>
-
-<h1 align="center">PuriPuly<br>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../images/hero-dark.png" />
+    <img src="../images/hero-light.png" alt="PuriPuly" width="420" />
+  </picture><br>
   <sub>VRChat向けリアルタイム双方向音声翻訳ツール</sub>
 </h1>
 
@@ -37,15 +37,54 @@ PuriPulyを通じて他の外国人の友達と実際に交流している様子
 
 ---
 
-## Finally, talk like real friends.
+<h2 align="center">Finally, talk like real friends.</h2>
 
-慰めたかったのに、  
-「大丈夫？」としか声がかけられなかったこと、ありますよね。
+<p align="center">
+慰めたかったのに、<br>
+<code>大丈夫？</code>としか声がかけられなかったこと、ありますよね。
+</p>
 
-伝えたい気持ちが、  
+<br>
+
+<p align="center">
+伝えたい気持ちが、<br>
 ただの「翻訳機」じゃ届かないこと、わかってますよね。
+</p>
 
+<br>
+
+<p align="center">
 だから、作ったんです。
+</p>
+
+<br>
+
+## Why PuriPuly?
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/overall-dark.png" />
+  <img src="../images/performance/overall-light.png" alt="文あたりの平均エラーペナルティ。低いほど良い。PuriPulyで使用できるモデル：GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72。その他：Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q8 6.80, Google Translate 7.45。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル、Gemba MQM評価。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
+</picture>
+</p>
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/free-dark.png" />
+  <img src="../images/performance/free-light.png" alt="無料オプションの文あたりの平均エラーペナルティ。低いほど良い。倍率はPuriPulyのIndex-Translateが基準。PuriPuly：Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×)。その他：VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q8 6.80 (4.5×), Google Translate 7.45 (5.0×)。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル、Gemba MQM評価。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
+</picture>
+</p>
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/performance/natural-dark.png" />
+  <img src="../images/performance/natural-light.png" alt="自然さが5点満点中5点と評価された翻訳の割合。高いほど良い。PuriPulyで使用できるモデル：GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%。その他：DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
+</picture>
+</p>
+
+<sub>[評価方法と全結果](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)</sub>
+
+### [📥 ダウンロード](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 
 ## PuriPulyとは？
 
@@ -54,17 +93,17 @@ LLMによる自然な翻訳を追求しています。
 硬い翻訳を超えて、本当の人と人とのコミュニケーションができるように。
 VRChatやDiscordを含む、さまざまな環境で使えます。
 
-- **LLMベースのローカライズ** — スラング、口語、タメ口/敬語まで自然に
-- **文脈の記憶** — 前後の流れを踏まえた自然な会話を維持
-- **双方向の音声翻訳** — 相手の音声も一緒に翻訳、VR字幕オーバーレイ対応
-- **写真翻訳** — VR内で撮った写真をすぐ翻訳、毎日無料で利用可能
-- **設定なしですぐ使える** — 自分で複雑に設定しなくても、内蔵エージェントが最適な体験を提供します。
-- **ローカル音声認識と翻訳** — Cohere・Qwenの音声認識とGemmaの翻訳を自分のPCで実行できます。
+- **LLMベースのローカライズ**：スラング、口語、タメ口/敬語まで自然に
+- **文脈の記憶**：前後の流れを踏まえた自然な会話を維持
+- **双方向の音声翻訳**：相手の音声も一緒に翻訳、VR字幕オーバーレイ対応
+- **写真翻訳**：VR内で撮った写真をすぐ翻訳、毎日無料で利用可能
+- **設定なしですぐ使える**：自分で複雑に設定しなくても、内蔵エージェントが最適な体験を提供します。
+- **ローカル音声認識と翻訳**：Cohere・Qwenの音声認識とGemmaの翻訳を自分のPCで実行できます。
 
 ## よくある質問
 
 - **翻訳の品質はどのくらいですか？**
-→ 人と人が交わす最も深い会話まで、無理なく自然に話せます。また、従来の商用翻訳サービスを大きく上回っています。詳しくは下の「翻訳比較」をご覧ください。
+→ 人と人が交わす最も深い会話まで、無理なく自然に話せます。また、従来の商用翻訳サービスを大きく上回っています。詳しくは上の翻訳比較グラフをご覧ください。
 
 - **話してから翻訳されるまでどのくらいかかりますか？**
 → 最適な環境であれば、遅延は約1秒ほどです。相手の話が終わった時点が基準です。
@@ -79,19 +118,7 @@ VRChatやDiscordを含む、さまざまな環境で使えます。
 → **音声翻訳の際、PuriPulyのサーバーに音声や会話の内容が送信されることはありません。** すべてのソースコードをこのリポジトリで公開しているので、通信の仕組みをご自身で確認できます。  
   クラウドモデルを使う場合、必要な音声やテキストは提供元に直接送信されます。[Puriとのチャットや、ご自身で送信するサポートレポート](../../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports)はPuriPulyのサーバーを経由します。
 
-### [📥 ダウンロード](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
-
 ---
-
-## 翻訳比較
-![文あたり平均エラーペナルティチャート。韓国語→英語/日本語/中国語（簡体）、216マルチターンサンプル、Gemba MQM評価、低いほど良い。コーラルの棒はPuriPulyで使用できるモデル：GPT-6 Luna (0.189)、DeepSeek V4.1 Flash (0.452)、Gemma 4 26B A4B (0.639)、Index-Translate 35B A3B (1.090)、Gemma 4 E4B QAT Q4 (1.927)。グレーの棒は外部の比較対象：Qwen 3.8 Live Translate (1.168)、Papago (2.784)、Gemini 3.5 Live Translate (2.969)、Soniox Translate (3.501)、DeepL (3.938)、Google Translate (4.477)。Qwen 3.8、Gemini 3.5、Sonioxは文字誤り率（CER）が5%以下の結果のみを選別。評価モデル：GPT-6 Astra (high reasoning effort)。](../images/performance/1.png)
-
-![無料オプションの文あたり平均エラーペナルティ。韓国語から英語、日本語、中国語（簡体字）への翻訳。216件のマルチターンサンプルをGemba MQMで評価。低いほど良い。各棒にスコアとPuriPuly比の倍率を表示。PuriPulyのIndex-Translate 35B A3B 1.103 (1.0×)、VRCLS 2.694 (2.4×)、KiKitanのGemini 3.5 Live Translate 2.969 (2.7×)、VRCSのPLaMo 3 Translate 0.8B Q4 3.932 (3.6×)、VRCTのDeepL 3.974 (3.6×)、KiKitanとVRCTのGoogle Translate 4.503 (4.1×)、OVR Overlay TranslatorのHy-MT2 1.8B Q4 5.048 (4.6×)。Gemini 3.5 Live Translateは文字誤り率（CER）5%以下の結果のみ選択。評価モデルはGPT-6 Astra（high reasoning effort）。](../images/performance/2.png)
-
-- コーラルの棒はベンチマーク時のPuriPuly構成です。
-- マイクロソフトのGemba MQMフレームワークを使って実験しました。
-- 実際の会話に近づけるため、マルチターン環境で構成しました。
-- 全体の実験結果は[こちら](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)を参照してください。
 
 ## コスト
 
@@ -227,22 +254,22 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <summary><h3>OpenRouter</h3></summary>
 
 1. **設定 > 翻訳**を開き、赤い丸の中のオプションをスクリーンショットのとおりに設定してください。
-   ![step0](../images/openrouter/0.png)
+   ![翻訳モデルGemma 4 26B + 31Bの接続先をOpenRouterにしたPuriPulyの設定画面](../images/openrouter/0.png)
 
 2. 下にスクロールして**APIキー**から**OpenRouter**を開き、赤い丸の中のボタンを押します。
-   ![step1](../images/openrouter/1.png)
+   ![PuriPulyのOpenRouter APIキー画面、Authenticate with OpenRouterボタンの位置](../images/openrouter/1.png)
 
 3. OpenRouterでログインします。
-   ![step2](../images/openrouter/2.png)
+   ![OpenRouterのアカウント作成画面](../images/openrouter/2.png)
 
 4. 赤い丸の中のボタンを押して決済画面を抜けます。
-   ![step3](../images/openrouter/3.png)
+   ![OpenRouterのクレジット金額選択画面、支払いをスキップするMaybe laterリンクの位置](../images/openrouter/3.png)
 
 5. **Authorize** ボタンを押します。
-   ![step4](../images/openrouter/4.png)
+   ![OpenRouterの認証リクエスト画面、Authorizeボタンの位置](../images/openrouter/4.png)
 
 6. 使う分だけ前払いでチャージします。
-   ![step5](../images/openrouter/5.png)
+   ![OpenRouterのクレジットページ、Add Creditsボタンの位置](../images/openrouter/5.png)
 
 <details>
 <summary><h3>Authorizeボタンを押しても認証されない場合</h3></summary>
@@ -252,13 +279,13 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 ネットワーク、プロキシ、TLS証明書、サービスのエラーは、キーが無効であることを意味しません。アプリは失敗の種類を区別し、キーや認証コードを含まない安全な診断情報を自動記録します。SOCKS5プロキシに対応し、Windowsネイティブ版は明示的なCA証明書設定を維持します。証明書検証を無効にしたり、接続できないプロキシを自動的に迂回したりしません。
 
 6. 右上のアカウントをクリックし、左のAPI Keysタブを開いて、中央のCreateボタンを押します。
-   ![step6](../images/openrouter/6.png)
+   ![OpenRouterのAPI Keysページ、アカウントメニュー、API Keysタブ、Createボタンの位置](../images/openrouter/6.png)
 
 7. Createボタンを押します。
-   ![step7](../images/openrouter/7.png)
+   ![OpenRouterのAPIキー作成画面、Createボタンの位置](../images/openrouter/7.png)
 
 8. ボタンを押してAPIキーをコピーし、**設定 > 翻訳 > APIキー > OpenRouter**に貼り付けます。
-   ![step8](../images/openrouter/8.png)
+   ![新しく作成したOpenRouter APIキー、コピーボタンの位置](../images/openrouter/8.png)
 
 </details>
 
@@ -268,22 +295,22 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <summary><h3>DeepSeek</h3></summary>
 
 1. **設定 > 翻訳**を開き、赤い丸の中のオプションをスクリーンショットのとおりに設定してください。
-   ![step0](../images/deepseek/0.png)
+   ![翻訳モデルDeepSeek V4.1 Flashの接続先をDeepSeek APIにしたPuriPulyの設定画面](../images/deepseek/0.png)
 
 2. [DeepSeek公式サイト](https://www.deepseek.com/en/)にアクセスし、**Access API** ボタンをクリックします。
-   ![step1](../images/deepseek/1.png)
+   ![DeepSeek公式サイト、Access APIボタンの位置](../images/deepseek/1.png)
 
 3. サイトでログインします。
-   ![step2](../images/deepseek/2.png)
+   ![DeepSeek Platformのログイン画面](../images/deepseek/2.png)
 
 4. API Keysタブに移動して **Create new API Keys** を押します。
-   ![step3](../images/deepseek/3.png)
+   ![DeepSeekのAPI keysページ、Create new API keyボタンの位置](../images/deepseek/3.png)
 
 5. ボタンを押してAPIキーをコピーし、**設定 > 翻訳 > APIキー > DeepSeek**に貼り付けます。
-   ![step4](../images/deepseek/4.png)
+   ![新しく作成したDeepSeek APIキー、Copyボタンの位置](../images/deepseek/4.png)
 
 6. Top Upタブに移動し、使う分だけ前払いでチャージします。
-   ![step5](../images/deepseek/5.png)
+   ![DeepSeekのTop upページ、チャージ金額と支払い方法](../images/deepseek/5.png)
 
 </details>
 
@@ -291,10 +318,10 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <summary><h3>Cloud Free Tier ASR (Gemini, Deepgram, ElevenLabs)</h3></summary>
 
 1. **設定 > 翻訳**を開き、2つのASRオプションをスクリーンショットのとおりに設定してください。
-   ![step1](../images/ASR_freetier/1.png)
+   ![自分と相手の音声認識を両方Auto Select（Cloud Free Tier）にしたPuriPulyの設定画面](../images/ASR_freetier/1.png)
 
 2. （任意）**APIキー**を開き、上の**自動選択（クラウドフリーティア）**を押して、利用したいASRプロバイダーを選択してください。
-   ![step2](../images/ASR_freetier/2.png)
+   ![PuriPulyのCloud Free Tier音声認識の選択画面：ElevenLabs Scribe、Gemini Transcribe Live 1、Deepgram](../images/ASR_freetier/2.png)
 
 3. 下のガイドを参考にAPIキーを発行し、**APIキー**に貼り付けてください。
 
@@ -302,31 +329,31 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <summary><h3>Gemini</h3></summary>
 
 1. [Google AI Studio](https://aistudio.google.com/apikey)にアクセスし、**Get API key** ボタンをクリックします。
-   ![step1](../images/gemini/1.png)
+   ![Google AI StudioのAPI Keysページ、Create API keyボタンの位置](../images/gemini/1.png)
 
 2. 新しいプロジェクトを作成します。
-   ![step2](../images/gemini/2.png)
+   ![Google AI Studioのキー作成画面、プロジェクト一覧のCreate projectの位置](../images/gemini/2.png)
 
 3. 任意の名前を付けます。
-   ![step3](../images/gemini/3.png)
+   ![Google AI Studioの新規プロジェクト画面、名前の入力欄とCreate projectボタンの位置](../images/gemini/3.png)
 
 4. 作成したプロジェクトを選択し、**Create key** を押します。
-   ![step4](../images/gemini/4.png)
+   ![プロジェクトを選択したGoogle AI Studioのキー作成画面、Create keyボタンの位置](../images/gemini/4.png)
 
 5. 丸で囲まれた部分を押します。
-   ![step5](../images/gemini/5.png)
+   ![Google AI StudioのAPIキー一覧、新しく作成したGemini APIキーの位置](../images/gemini/5.png)
 
 6. 丸で囲まれた部分を押してキーをコピーします。
-   ![step6](../images/gemini/6.png)
+   ![Gemini APIキーの詳細画面、コピーボタンの位置](../images/gemini/6.png)
 
 <details>
 <summary><h3>Geminiの有料サブスクリプションをお持ちの方</h3></summary>
 
 7. [Google Developer Program](https://developers.google.com/program/my-benefits) にアクセスし、プログラムに参加してください。
-   ![step8](../images/gemini/8.png)
+   ![Google Developer Programの特典ページ、Join the programボタンの位置](../images/gemini/8.png)
 
 8. 有料プランのプロジェクトを選択してください。
-   ![step9](../images/gemini/9.png)
+   ![Google Developer Programの特典一覧、毎月のGen AI & Cloudクレジットの請求先アカウント選択欄の位置](../images/gemini/9.png)
 
 </details>
 
@@ -336,22 +363,22 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <summary><h3>Deepgram</h3></summary>
 
 1. [Deepgram Console](https://console.deepgram.com/)にアクセスしてログインします。
-   ![step1](../images/deepgram/1.png)
+   ![Deepgram公式サイト、Sign Up Freeボタンの位置](../images/deepgram/1.png)
 
 2. 歓迎メッセージとアンケートが表示されたら、**Skip** を押してスキップします。
-   ![step2](../images/deepgram/2.png)
+   ![Deepgramの登録アンケート画面、Skipボタンの位置](../images/deepgram/2.png)
 
 3. サービス選択画面で **STT (Speech-to-Text)** を選択します。
-   ![step3](../images/deepgram/3.png)
+   ![Deepgramのサービス選択画面、Speech to Textの位置](../images/deepgram/3.png)
 
 4. API Keysメニューで **Create a New API Key** をクリックします。
-   ![step4](../images/deepgram/4.png)
+   ![Deepgramコンソール、Free API Keyボタンの位置](../images/deepgram/4.png)
 
 5. キーの名前を入力し（例：`puripuly`）、作成します。
-   ![step5](../images/deepgram/5.png)
+   ![DeepgramのAPIキー作成画面、キー名の入力欄とCreate Keyボタンの位置](../images/deepgram/5.png)
 
 6. 作成されたキーをコピーして、PuriPulyの設定に貼り付けます。
-   ![step6](../images/deepgram/6.png)
+   ![新しく作成したDeepgram APIキー、コピーボタンの位置](../images/deepgram/6.png)
 
 </details>
 
@@ -359,31 +386,31 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <summary><h3>ElevenLabs</h3></summary>
 
 1. [ElevenLabs](https://elevenlabs.io)にアクセスし、**Sign up** ボタンを押します。
-   ![step1](../images/elevenlabs/1.png)
+   ![ElevenLabs公式サイト、Sign upボタンの位置](../images/elevenlabs/1.png)
 
 2. **Continue** ボタンを押します。
-   ![step2](../images/elevenlabs/2.png)
+   ![ElevenLabsのプラットフォーム選択画面、Continueボタンの位置](../images/elevenlabs/2.png)
 
 3. 名前を入力してチェックボックスにチェックを入れ、**Next** ボタンを押します。
-   ![step3](../images/elevenlabs/3.png)
+   ![ElevenLabsの登録情報入力画面、年齢確認のチェックボックスとNextボタンの位置](../images/elevenlabs/3.png)
 
 4. そのまま **Skip** ボタンを押し続けます。
-   ![step4](../images/elevenlabs/4.png)
+   ![ElevenLabsの登録時の質問画面、Skipボタンの位置](../images/elevenlabs/4.png)
 
 5. 決済画面が表示されたら **Skip** ボタンを押します。
-   ![step5](../images/elevenlabs/5.png)
+   ![ElevenLabsの料金プラン選択画面、Skipボタンの位置](../images/elevenlabs/5.png)
 
 6. 左下の **Switch** ボタンを押して **ElevenAPI** に切り替えます。
-   ![step6](../images/elevenlabs/6.png)
+   ![ElevenLabsの左下メニュー、SwitchボタンとElevenAPIの位置](../images/elevenlabs/6.png)
 
 7. 左のタブから **API keys** を開き、中央の **Create Key** を押します。
-   ![step7](../images/elevenlabs/7.png)
+   ![ElevenLabsのAPI Keysページ、Create Keyボタンの位置](../images/elevenlabs/7.png)
 
 8. **Speech to Text** の権限を付与してから **Create Key** ボタンを押します。
-   ![step8](../images/elevenlabs/8.png)
+   ![ElevenLabsのAPIキー権限設定、Speech to Textの権限とCreate Keyボタンの位置](../images/elevenlabs/8.png)
 
 9. APIキーをコピーして、PuriPulyに貼り付けます。
-   ![step9](../images/elevenlabs/9.png)
+   ![新しく作成したElevenLabs APIキーとCopy to Clipboardボタン](../images/elevenlabs/9.png)
 
 </details>
 
@@ -397,22 +424,22 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
    - [中国本土以外の地域](https://bailian.console.alibabacloud.com)
 
 2. アクセスしたアドレスからログインします。APIキーを発行したいリージョン（Region）を正確に選択してください（例：Beijing）。
-   ![step2](../images/qwen/1.png)
+   ![Alibaba Cloud Model Studioのトップ画面、China (Beijing)リージョンとLog Inボタンの位置](../images/qwen/1.png)
 
 3. 右上の **歯車アイコン** をクリックします。
-   ![step3](../images/qwen/2.png)
+   ![Alibaba Cloud Model Studio、右上の歯車アイコンの位置](../images/qwen/2.png)
 
 4. ワークスペースを作成し、**API-KEY** ページに移動します。
-   ![step4](../images/qwen/3.png)
+   ![Alibaba Cloud Model Studioのワークスペースページ、Add WorkspaceボタンとAPI Keyメニューの位置](../images/qwen/3.png)
 
 5. **Create API Key** をクリックします。
-   ![step5](../images/qwen/4.png)
+   ![Alibaba Cloud Model StudioのAPI Keyページ、Create API Keyボタンの位置](../images/qwen/4.png)
 
 6. アカウントとワークスペースを割り当てて、OKボタンを押します。
-   ![step6](../images/qwen/5.png)
+   ![Qwen APIキーの作成画面、アカウント、ワークスペース、OKボタンの位置](../images/qwen/5.png)
 
 7. 丸で囲まれた部分を押してキーをコピーします。
-   ![step7](../images/qwen/6.png)
+   ![Qwen APIキーの一覧、コピーボタンの位置](../images/qwen/6.png)
 
 </details>
 
@@ -420,22 +447,22 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <summary><h3>Soniox</h3></summary>
 
 1. [Soniox Console](https://console.soniox.com/)にログインします。
-   ![step1](../images/soniox/1.png)
+   ![Soniox公式サイト、Build with APIボタンの位置](../images/soniox/1.png)
 
 2. 組織の名前を任意で入力します。
-   ![step2](../images/soniox/2.png)
+   ![Sonioxの組織名入力画面](../images/soniox/2.png)
 
 3. **Add Funds** ボタンを押し、支払い方法を登録します。
-   ![step3](../images/soniox/3.png)
+   ![Sonioxコンソールのダッシュボード、支払い方法を追加するAdd nowリンクの位置](../images/soniox/3.png)
 
 4. Sonioxはプリペイド方式のチャージが必要です。チャージ完了後、**API Keys** メニューへ移動します。
-   ![step4](../images/soniox/4.png)
+   ![Sonioxの支払い方法ページ、Add payment methodボタンとAPI Keysメニューの位置](../images/soniox/4.png)
 
 5. 新しいAPI Keyを作成します。
-   ![step5](../images/soniox/5.png)
+   ![SonioxのAPIキー作成画面](../images/soniox/5.png)
 
 6. 作成されたキーをコピーして、PuriPulyの設定に貼り付けます。
-   ![step6](../images/soniox/6.png)
+   ![SonioxのAPIキー一覧、コピーボタンの位置](../images/soniox/6.png)
 
 </details>
 
