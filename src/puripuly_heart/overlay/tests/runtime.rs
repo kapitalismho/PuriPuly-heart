@@ -1,12 +1,15 @@
+use futures_util::FutureExt;
 use serde_json::json;
 use std::collections::VecDeque;
+use std::future::Future;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    Arc, Mutex,
+    mpsc, Arc, Mutex,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 use puripuly_heart_overlay::logging::OverlayLogger;
 use puripuly_heart_overlay::quiet_tail::{resolve_handoff_experiment, HandoffExperiment};
@@ -339,6 +342,31 @@ async fn wait_for_test_progress(what: &str, mut observed: impl FnMut() -> bool) 
     .await;
     assert!(settled.is_ok(), "submit progress timeout what={what}");
 }
+
+async fn wait_on_paused_clock(what: &str, mut observed: impl FnMut() -> bool) {
+    let settled = tokio::time::timeout(Duration::from_secs(5), async {
+        while !observed() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    assert!(settled.is_ok(), "virtual progress timeout what={what}");
+}
+
+async fn run_through_window(
+    window: Duration,
+    run: impl Future<Output = Result<(), RuntimeFailure>>,
+) {
+    let started = Instant::now();
+    run.await.unwrap();
+    let ran = started.elapsed();
+    assert!(ran >= window, "owner stopped after {ran:?} of {window:?}");
+}
+
+fn advance_paused_clock_within_call(duration: Duration) {
+    assert!(tokio::time::advance(duration).now_or_never().is_none());
+}
+
 #[derive(Default)]
 struct RecordingSubmitter {
     calls: usize,
@@ -454,7 +482,9 @@ struct OwnedSubmitterProbe {
 
 impl OverlayFrameSubmitter for OwnedSubmitterProbe {
     fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
-        std::thread::sleep(self.submit_delay);
+        if !self.submit_delay.is_zero() {
+            advance_paused_clock_within_call(self.submit_delay);
+        }
         let mut operations = self.state.operations.lock().unwrap();
         let submission = operations
             .iter()
@@ -498,14 +528,14 @@ impl OverlayFrameSubmitter for OwnedSubmitterProbe {
 
 struct PoseRecoverySubmitter {
     state: Arc<OwnedSubmitterState>,
-    pose_available_at: std::time::Instant,
+    pose_available_at: Instant,
     visible: bool,
 }
 
 impl OverlayFrameSubmitter for PoseRecoverySubmitter {
     fn reanchor_spatial_locked(&mut self) -> Result<SpatialReanchorOutcome, OpenVrError> {
         self.state.operations.lock().unwrap().push("reanchor");
-        Ok(if std::time::Instant::now() >= self.pose_available_at {
+        Ok(if Instant::now() >= self.pose_available_at {
             SpatialReanchorOutcome::Applied
         } else {
             SpatialReanchorOutcome::PoseUnavailable
@@ -766,7 +796,7 @@ impl OverlayFrameSubmitter for DelayedSecondSubmitter {
     fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
         self.submissions += 1;
         if self.submissions == 2 {
-            std::thread::sleep(Duration::from_millis(150));
+            advance_paused_clock_within_call(Duration::from_millis(150));
         }
         self.state
             .operations
@@ -792,6 +822,35 @@ impl OverlayFrameSubmitter for DelayedSecondSubmitter {
 
 fn test_logger() -> OverlayLogger {
     OverlayLogger::from_streams(Box::new(std::io::sink()), Box::new(std::io::sink()))
+}
+
+struct WriterStream {
+    _open: mpsc::Sender<()>,
+}
+
+impl Write for WriterStream {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        Ok(line.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn observed_logger() -> (OverlayLogger, mpsc::Receiver<()>) {
+    let (_open, ended) = mpsc::channel();
+    let logger =
+        OverlayLogger::from_streams(Box::new(WriterStream { _open }), Box::new(std::io::sink()));
+    (logger, ended)
+}
+
+fn assert_writer_ends(logger: OverlayLogger, ended: mpsc::Receiver<()>) {
+    drop(logger);
+    assert_eq!(
+        ended.recv_timeout(Duration::from_secs(5)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
 }
 
 #[tokio::test]
@@ -2389,7 +2448,7 @@ async fn runtime_records_failed_show_visibility_without_false_observation() {
     assert!(!runtime.ready_sent());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn runtime_records_failed_hide_visibility_without_false_observation() {
     let renderer = CaptionRenderer::new_for_test().unwrap();
     let logger = test_logger();
@@ -2529,8 +2588,9 @@ async fn native_owner_retries_unchanged_caption_with_new_generation() {
     assert!(!runtime.redraw_requested());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
+    let window = Duration::from_millis(1500);
     let (mut pipe, mut parent) = connection();
     let core = tokio::spawn(async move {
         let captions = vec![
@@ -2540,7 +2600,7 @@ async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
         let first = refreshed(scene(1, captions), Some(refresh(1)), Some(refresh(2)));
         parent.show(first).await;
         parent.ready().await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(window).await;
     });
     let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let state = Arc::new(OwnedSubmitterState::default());
@@ -2561,10 +2621,7 @@ async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
         1,
     );
 
-    owner
-        .run(&mut pipe, &test_logger())
-        .await
-        .unwrap();
+    run_through_window(window, owner.run(&mut pipe, &test_logger())).await;
 
     assert!(owner.resources_released());
     assert_eq!(state.drops.load(Ordering::SeqCst), 1);
@@ -2604,8 +2661,9 @@ async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn diagnostic_profiles_execute_exact_delayed_physical_and_logical_attempts() {
+    let window = Duration::from_millis(450);
     for (profile, expected_retry_attempts) in [
         (QuietTailProfile::OneRetry, 1usize),
         (QuietTailProfile::NoRetry, 0usize),
@@ -2618,8 +2676,7 @@ async fn diagnostic_profiles_execute_exact_delayed_physical_and_logical_attempts
             parent.ready().await;
             let second = refreshed(scene(2, vec![block("self:diagnostic","self","two","",true)]), Some(episode(1, "self:diagnostic", NativeQuietTailPhase::Final, 1)), None);
             parent.show(second).await;
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(450);
-            tokio::time::sleep_until(deadline).await;
+            tokio::time::sleep(window).await;
         });
         let snapshot = pipe.first_scene().await.unwrap().unwrap();
         let mut owner = NativePresentationOwner::new_with_profile(
@@ -2631,10 +2688,7 @@ async fn diagnostic_profiles_execute_exact_delayed_physical_and_logical_attempts
             },
             profile,
         );
-        owner
-            .run(&mut pipe, &test_logger())
-            .await
-            .unwrap();
+        run_through_window(window, owner.run(&mut pipe, &test_logger())).await;
         let retry_attempts = owner
             .successful_attempt_audit_for_test()
             .iter()
@@ -2669,8 +2723,9 @@ async fn diagnostic_profiles_execute_exact_delayed_physical_and_logical_attempts
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_runs_independent_self_and_peer_fresh_schedules_to_exact_max() {
+    let window = Duration::from_millis(500);
     let (mut pipe, mut parent) = connection();
     let core = tokio::spawn(async move {
         let first = refreshed(scene(1, vec![
@@ -2679,7 +2734,7 @@ async fn production_owner_runs_independent_self_and_peer_fresh_schedules_to_exac
             ]), Some(refresh(u64::MAX)), Some(refresh(0)));
         parent.show(first).await;
         parent.ready().await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(window).await;
     });
     let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let state = Arc::new(OwnedSubmitterState::default());
@@ -2698,10 +2753,7 @@ async fn production_owner_runs_independent_self_and_peer_fresh_schedules_to_exac
         2,
     );
 
-    owner
-        .run(&mut pipe, &test_logger())
-        .await
-        .unwrap();
+    run_through_window(window, owner.run(&mut pipe, &test_logger())).await;
 
     let submits = state
         .operations
@@ -2754,7 +2806,7 @@ async fn production_owner_runs_independent_self_and_peer_fresh_schedules_to_exac
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
     let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
@@ -2765,7 +2817,7 @@ async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
         parent.ready().await;
         let second = refreshed(scene(2, vec![block("self:stale", "self", "one", "", true)]), Some(refresh(2)), None);
         parent.show(second).await;
-        wait_for_test_progress("stale-scene-first-submit", || {
+        wait_on_paused_clock("stale-scene-first-submit", || {
             core_state
                 .operations
                 .lock()
@@ -2786,7 +2838,7 @@ async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
                 .count(),
             1
         );
-        wait_for_test_progress("stale-scene-second-submit", || {
+        wait_on_paused_clock("stale-scene-second-submit", || {
             core_state
                 .operations
                 .lock()
@@ -2870,7 +2922,7 @@ async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_self_cancellation_leaves_peer_schedule_completing() {
     let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
@@ -2884,7 +2936,7 @@ async fn production_owner_self_cancellation_leaves_peer_schedule_completing() {
         parent.ready().await;
         let second = refreshed(scene(2, vec![block("peer:continue", "peer", "peer", "", true)]), Some(refresh(1)), Some(refresh(2)));
         parent.show(second).await;
-        wait_for_test_progress("independent-cancel-peer-completes", || {
+        wait_on_paused_clock("independent-cancel-peer-completes", || {
             core_state
                 .operations
                 .lock()
@@ -2955,7 +3007,7 @@ async fn production_owner_self_cancellation_leaves_peer_schedule_completing() {
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_coalesced_two_channel_submission_failure_bounds_both() {
     let (mut pipe, mut parent) = connection();
     let core = tokio::spawn(async move {
@@ -3144,7 +3196,7 @@ async fn production_owner_replaces_channel_token_and_empty_snapshot_cancels_sche
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_preemption_preserves_due_and_completes_on_pending_snapshot() {
     let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
@@ -3158,7 +3210,7 @@ async fn production_owner_preemption_preserves_due_and_completes_on_pending_snap
         core_readiness_started.notified().await;
         let second = refreshed(scene(2, vec![block("self:preempt", "self", "two", "", true)]), Some(episode(8, "self:preempt", NativeQuietTailPhase::Final, 1)), None);
         parent.show(second).await;
-        wait_for_test_progress("preemption-due-submit", || {
+        wait_on_paused_clock("preemption-due-submit", || {
             core_state
                 .operations
                 .lock()
@@ -3236,7 +3288,7 @@ async fn production_owner_preemption_preserves_due_and_completes_on_pending_snap
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_active_schedule_readiness_failure_is_terminal() {
     let (mut pipe, mut parent) = connection();
     let core = tokio::spawn(async move {
@@ -3395,7 +3447,7 @@ async fn production_owner_overlay_hidden_reasserts_show_when_desired_visible() {
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_event_pump_preserves_idle_hide_tail() {
     let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
@@ -3407,22 +3459,14 @@ async fn production_owner_event_pump_preserves_idle_hide_tail() {
 
         let first_empty = scene(2, vec![]);
         parent.show(first_empty).await;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if core_state
-                    .operations
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(|operation| *operation == "submit:empty")
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
+        wait_on_paused_clock("first transparent snapshot", || {
+            core_state
+                .operations
+                .lock()
+                .unwrap()
+                .contains(&"submit:empty")
         })
-        .await
-        .expect("first transparent snapshot was not submitted");
+        .await;
         tokio::time::sleep(Duration::from_millis(150)).await;
         let during_grace = core_state.operations.lock().unwrap().clone();
         assert!(
@@ -3432,22 +3476,17 @@ async fn production_owner_event_pump_preserves_idle_hide_tail() {
 
         let replacement = scene(3, vec![block("self:tail-next", "self", "next", "", true)]);
         parent.show(replacement).await;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let operations = core_state.operations.lock().unwrap().clone();
-                if operations
-                    .iter()
-                    .filter(|operation| **operation == "submit:text")
-                    .count()
-                    >= 2
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
+        wait_on_paused_clock("replacement content during grace", || {
+            core_state
+                .operations
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|operation| **operation == "submit:text")
+                .count()
+                >= 2
         })
-        .await
-        .expect("replacement content was not submitted during grace");
+        .await;
         let after_replacement = core_state.operations.lock().unwrap().clone();
         assert!(
             !after_replacement
@@ -3463,37 +3502,23 @@ async fn production_owner_event_pump_preserves_idle_hide_tail() {
 
         let second_empty = scene(4, vec![]);
         parent.show(second_empty).await;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let operations = core_state.operations.lock().unwrap().clone();
-                if operations
-                    .iter()
-                    .filter(|operation| **operation == "submit:empty")
-                    .count()
-                    >= 2
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
+        wait_on_paused_clock("second transparent snapshot", || {
+            core_state
+                .operations
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|operation| **operation == "submit:empty")
+                .count()
+                >= 2
         })
-        .await
-        .expect("second transparent snapshot was not submitted");
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if core_state.operations.lock().unwrap().contains(&"hide") {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
+        .await;
+        let second_empty_seen = Instant::now();
+        wait_on_paused_clock("transparent-frame grace expiry", || {
+            core_state.operations.lock().unwrap().contains(&"hide")
         })
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "transparent-frame grace did not expire: {:?}",
-                core_state.operations.lock().unwrap()
-            )
-        });
+        .await;
+        assert!(second_empty_seen.elapsed() < Duration::from_secs(2));
     });
     let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
@@ -3516,7 +3541,7 @@ async fn production_owner_event_pump_preserves_idle_hide_tail() {
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_process_quit_preserves_empty_handoff_hide_grace_and_shutdown() {
     let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
@@ -3525,7 +3550,7 @@ async fn production_owner_process_quit_preserves_empty_handoff_hide_grace_and_sh
         parent.show(scene(1, vec![block("self:process-quit", "self", "visible", "", true)])).await;
         parent.ready().await;
         parent.show(scene(2, vec![])).await;
-        wait_for_test_progress("successful empty submission", || {
+        wait_on_paused_clock("successful empty submission", || {
             core_state.empty_submitted_at.lock().unwrap().is_some()
         })
         .await;
@@ -3550,12 +3575,12 @@ async fn production_owner_process_quit_preserves_empty_handoff_hide_grace_and_sh
                 forced: index % 2 == 0,
                 connection_lost: index % 3 == 0,
             }));
-        wait_for_test_progress("foreign ProcessQuit delivery", || {
+        wait_on_paused_clock("foreign ProcessQuit delivery", || {
             core_state.runtime_events.lock().unwrap().is_empty()
         })
         .await;
         assert!(!core_state.operations.lock().unwrap().contains(&"hide"));
-        wait_for_test_progress("empty Hide grace completion", || {
+        wait_on_paused_clock("empty Hide grace completion", || {
             core_state.hide_requested_at.lock().unwrap().is_some()
         })
         .await;
@@ -3569,7 +3594,7 @@ async fn production_owner_process_quit_preserves_empty_handoff_hide_grace_and_sh
             observed: None,
         },
     );
-    let logger = test_logger();
+    let (logger, writer_ended) = observed_logger();
     tokio::time::timeout(Duration::from_secs(10), owner.run(&mut pipe, &logger))
         .await
         .expect("owner failed to finish graceful shutdown")
@@ -3615,7 +3640,7 @@ async fn production_owner_process_quit_preserves_empty_handoff_hide_grace_and_sh
             OpenVrRuntimeEvent::ProcessQuit { pid, .. } if *pid != std::process::id()
         )));
     }
-    logger.shutdown().unwrap();
+    assert_writer_ends(logger, writer_ended);
 }
 
 #[tokio::test]
@@ -3662,7 +3687,7 @@ async fn production_owner_own_process_quit_events_remain_fatal() {
                 observed: None,
             },
         );
-        let logger = test_logger();
+        let (logger, writer_ended) = observed_logger();
         let failure = tokio::time::timeout(Duration::from_secs(5), owner.run(&mut pipe, &logger))
             .await
             .expect("genuine quit event did not stop the owner")
@@ -3682,12 +3707,13 @@ async fn production_owner_own_process_quit_events_remain_fatal() {
         assert_eq!(batches[0].1, 8);
         assert_eq!(batches[0].2, vec![event]);
         core.await.unwrap();
-        logger.shutdown().unwrap();
+        assert_writer_ends(logger, writer_ended);
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_empty_scene_stays_settled_during_silent_input() {
+    let window = Duration::from_secs(5);
     let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
     let core = tokio::spawn(async move {
@@ -3697,8 +3723,7 @@ async fn production_owner_empty_scene_stays_settled_during_silent_input() {
 
         let empty = scene(2, vec![]);
         parent.show(empty).await;
-        let idle_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        tokio::time::sleep_until(idle_deadline).await;
+        tokio::time::sleep(window).await;
 
         assert_eq!(
             parent.said(),
@@ -3721,10 +3746,8 @@ async fn production_owner_empty_scene_stays_settled_during_silent_input() {
         2,
     );
 
-    owner
-        .run(&mut pipe, &test_logger())
-        .await
-        .unwrap();
+    run_through_window(window, owner.run(&mut pipe, &test_logger())).await;
+    core.await.unwrap();
     let operations = state.operations.lock().unwrap().clone();
     assert_eq!(
         operations
@@ -3745,11 +3768,11 @@ async fn production_owner_empty_scene_stays_settled_during_silent_input() {
     assert_eq!(owner.successful_attempt_audit_for_test().len(), 2);
     assert_eq!(owner.readiness_timeout_count_for_test(), 0);
     assert!(owner.resources_released());
-    core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_submits_new_text_after_idle_without_periodic_redraw() {
+    let window = Duration::from_millis(3200);
     let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
     let core_state = state.clone();
@@ -3757,13 +3780,13 @@ async fn production_owner_submits_new_text_after_idle_without_periodic_redraw() 
         let snapshot = refreshed(scene(1, vec![block("self:stable", "self", "stable", "", true)]), Some(refresh(1)), None);
         parent.show(snapshot).await;
         parent.ready().await;
-        tokio::time::sleep(Duration::from_millis(3200)).await;
+        tokio::time::sleep(window).await;
         assert_eq!(
             core_state.operations.lock().unwrap().as_slice(),
             ["submit:text", "show"]
         );
         parent.show(refreshed(scene(2, vec![block("self:stable", "self", "new after idle", "", true)]), Some(refresh(2)), None)).await;
-        wait_for_test_progress("new caption after idle", || {
+        wait_on_paused_clock("new caption after idle", || {
             core_state.operations.lock().unwrap().len() == 3
         })
         .await;
@@ -3779,10 +3802,8 @@ async fn production_owner_submits_new_text_after_idle_without_periodic_redraw() 
     );
     owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(100));
 
-    owner
-        .run(&mut pipe, &test_logger())
-        .await
-        .unwrap();
+    run_through_window(window, owner.run(&mut pipe, &test_logger())).await;
+    core.await.unwrap();
     assert_eq!(owner.readiness_timeout_count_for_test(), 0);
     assert!(owner.fresh_retry_audit_for_test().is_empty());
     assert_eq!(
@@ -3793,7 +3814,6 @@ async fn production_owner_submits_new_text_after_idle_without_periodic_redraw() 
         state.operations.lock().unwrap().as_slice(),
         ["submit:text", "show", "submit:text", "hide"]
     );
-    core.await.unwrap();
 }
 #[tokio::test]
 async fn cached_frame_rehandoff_reuses_completed_texture_without_fresh_progress_credit() {
@@ -3894,8 +3914,9 @@ async fn cached_frame_rehandoff_reuses_completed_texture_without_fresh_progress_
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_surviving_peer_transition_never_hides_with_delayed_observation() {
+    let window = Duration::from_millis(600);
     let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
     let core_state = state.clone();
@@ -3909,7 +3930,7 @@ async fn production_owner_surviving_peer_transition_never_hides_with_delayed_obs
 
         let second = scene(2, vec![block("peer:survives", "peer", "peer", "", true)]);
         parent.show(second).await;
-        wait_for_test_progress("surviving-peer-submit", || {
+        wait_on_paused_clock("surviving-peer-submit", || {
             core_state
                 .operations
                 .lock()
@@ -3920,7 +3941,7 @@ async fn production_owner_surviving_peer_transition_never_hides_with_delayed_obs
                 == 2
         })
         .await;
-        tokio::time::sleep(Duration::from_millis(75)).await;
+        tokio::time::sleep(window).await;
     });
     let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new(
@@ -3934,10 +3955,7 @@ async fn production_owner_surviving_peer_transition_never_hides_with_delayed_obs
         },
     );
 
-    owner
-        .run(&mut pipe, &test_logger())
-        .await
-        .unwrap();
+    run_through_window(window, owner.run(&mut pipe, &test_logger())).await;
     assert_eq!(
         state.operations.lock().unwrap().as_slice(),
         ["submit:text", "show", "submit:text", "hide"]
@@ -3955,7 +3973,6 @@ enum TrackingReceipt {
 struct TrackingProbe {
     outcomes: VecDeque<SpatialReanchorOutcome>,
     receipts: tokio::sync::mpsc::UnboundedSender<TrackingReceipt>,
-    clock_paused: bool,
 }
 
 impl OverlayFrameSubmitter for TrackingProbe {
@@ -3967,10 +3984,6 @@ impl OverlayFrameSubmitter for TrackingProbe {
 
     fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
         let shift = frame.sampled_shift();
-        if shift != 0. && !self.clock_paused {
-            tokio::time::pause();
-            self.clock_paused = true;
-        }
         let ids = frame.layout().visible_blocks.iter().map(|b| b.id.clone()).collect();
         self.receipts.send(TrackingReceipt::Submit(ids, shift, tokio::time::Instant::now())).unwrap();
         Ok(())
@@ -4035,7 +4048,6 @@ async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
             saw_intermediate |= sampled > 0. && sampled < shift;
         }
         assert!(saw_intermediate);
-        tokio::time::resume();
     });
     let initial = pipe.first_scene().await.unwrap().unwrap();
     let mut outcomes = VecDeque::from([Applied, PoseUnavailable]);
@@ -4043,7 +4055,7 @@ async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
     outcomes.extend([Applied, Applied]);
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         initial, CaptionRenderer::new_for_test().unwrap(),
-        TrackingProbe { outcomes, receipts: tx, clock_paused: false },
+        TrackingProbe { outcomes, receipts: tx },
         Duration::from_millis(80), Duration::from_millis(500), 1,
     );
     owner.set_caption_motion_for_test(90.);
@@ -4060,40 +4072,29 @@ async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_spatial_scroll_snapshot_loss_recovers_current_scene_without_replay() {
     exercise_spatial_scroll_recovery(false).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_spatial_scroll_scheduled_loss_recovers_current_scene_without_replay() {
     exercise_spatial_scroll_recovery(true).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_same_occupant() {
     let (mut pipe, parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
     let core_state = state.clone();
-    let pose_available_at = std::time::Instant::now() + Duration::from_millis(800);
+    let pose_available_at = Instant::now() + Duration::from_millis(800);
     let core = tokio::spawn(async move {
         let snapshot = presentation_snapshot(1, spatial_calibration(), vec![block("self:pose-wait", "self", "tracked", "", true)]);
         parent.show(snapshot).await;
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if core_state
-                    .operations
-                    .lock()
-                    .unwrap()
-                    .contains(&"reanchor")
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
+        wait_on_paused_clock("initial pose-unavailable reanchor", || {
+            core_state.operations.lock().unwrap().contains(&"reanchor")
         })
-        .await
-        .expect("initial pose-unavailable reanchor was not attempted");
+        .await;
         tokio::time::sleep(Duration::from_millis(350)).await;
         assert!(
             !core_state
@@ -4136,6 +4137,7 @@ async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_sa
         result.is_ok(),
         "pose recovery owner failed: {result:?}; operations={observed_operations:?}"
     );
+    core.await.unwrap();
     let operations = state.operations.lock().unwrap().clone();
     assert_eq!(
         operations
@@ -4152,7 +4154,6 @@ async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_sa
             > 1
     );
     assert!(owner.resources_released());
-    core.await.unwrap();
 }
 
 #[tokio::test]
@@ -4228,12 +4229,12 @@ async fn production_owner_promotes_hide_cleanup_failure_after_successful_shutdow
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_readiness_no_progress_escalates_under_snapshot_churn_without_submit() {
     exercise_readiness_no_progress_churn(false).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_scene_milestones_do_not_reset_no_progress_or_release_gpu_owner() {
     exercise_readiness_no_progress_churn(true).await;
 }
@@ -4250,7 +4251,9 @@ async fn exercise_readiness_no_progress_churn(self_scene: bool) {
             refreshed(scene(1, vec![block("peer:timeouts", "peer", "text", "", true)]), None, Some(refresh(4)))
         };
         parent.show(first).await;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        for _ in 0..150 {
+            tokio::time::advance(Duration::from_millis(10)).await;
+        }
         let churn_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         let mut revision = 2_u64;
         while tokio::time::Instant::now() < churn_deadline {
@@ -4266,7 +4269,7 @@ async fn exercise_readiness_no_progress_churn(self_scene: bool) {
             }
             core_churn_sent.fetch_add(1, Ordering::SeqCst);
             revision += 1;
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            tokio::time::advance(Duration::from_millis(1)).await;
         }
     });
     let snapshot = pipe.first_scene().await.unwrap().unwrap();
@@ -4292,9 +4295,15 @@ async fn exercise_readiness_no_progress_churn(self_scene: bool) {
             2,
         )
     };
+    let no_progress_timeout = if self_scene {
+        NATIVE_READINESS_NO_PROGRESS_TIMEOUT
+    } else {
+        Duration::from_millis(2200)
+    };
     if !self_scene {
-        owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(2200));
+        owner.set_readiness_no_progress_timeout_for_test(no_progress_timeout);
     }
+    let started = Instant::now();
 
     let failure = tokio::time::timeout(
         Duration::from_millis(4000),
@@ -4303,11 +4312,17 @@ async fn exercise_readiness_no_progress_churn(self_scene: bool) {
     .await
     .expect("readiness no-progress deadline was starved by snapshot churn")
     .unwrap_err();
+    let stalled_after = started.elapsed();
 
     assert_eq!(failure, RuntimeFailure::ReadinessStalled);
     assert_eq!(failure.failure_reason(), "gpu_stalled");
+    assert!(
+        stalled_after >= no_progress_timeout
+            && stalled_after < no_progress_timeout + Duration::from_millis(10),
+        "no-progress deadline moved: stalled after {stalled_after:?}"
+    );
     assert!(owner.readiness_timeout_count_for_test() > 5);
-    assert!(churn_sent.load(Ordering::SeqCst) > 10);
+    assert!(churn_sent.load(Ordering::SeqCst) > 100);
     assert_eq!(
         state
             .operations
@@ -4318,7 +4333,7 @@ async fn exercise_readiness_no_progress_churn(self_scene: bool) {
             .count(),
         0
     );
-    assert!(owner.runtime().state().snapshot().revision > 10);
+    assert!(owner.runtime().state().snapshot().revision > 100);
     assert!(owner.resources_released());
     drop(pipe);
     core.await.unwrap();
@@ -4375,14 +4390,15 @@ async fn production_owner_shutdown_records_active_schedule_teardown() {
     core.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn production_owner_slow_submission_has_no_catch_up_and_expires_cleanly() {
+    let window = Duration::from_millis(800);
     let (mut pipe, mut parent) = connection();
     let core = tokio::spawn(async move {
         let first = refreshed(scene(1, vec![block("self:slow", "self", "text", "", true)]), Some(refresh(12)), None);
         parent.show(first).await;
         parent.ready().await;
-        tokio::time::sleep(Duration::from_millis(800)).await;
+        tokio::time::sleep(window).await;
     });
     let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let state = Arc::new(OwnedSubmitterState::default());
@@ -4400,10 +4416,7 @@ async fn production_owner_slow_submission_has_no_catch_up_and_expires_cleanly() 
         2,
     );
 
-    owner
-        .run(&mut pipe, &test_logger())
-        .await
-        .unwrap();
+    run_through_window(window, owner.run(&mut pipe, &test_logger())).await;
 
     let audit = owner.fresh_retry_audit_for_test();
     let completions = audit
@@ -4456,7 +4469,7 @@ async fn production_owner_releases_resources_on_terminal_submission_failure() {
     assert_eq!(state.operations.lock().unwrap().last(), Some(&"hide"));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn runtime_cancels_pending_idle_hide_when_new_text_arrives() {
     let (mut pipe, mut parent) = connection();
     let core = tokio::spawn(async move {
@@ -4495,7 +4508,7 @@ async fn runtime_cancels_pending_idle_hide_when_new_text_arrives() {
     assert!(!submitter.visibility_changes.contains(&false));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn runtime_submits_text_frame_before_revealing_overlay_after_idle_hide() {
     let (mut pipe, mut parent) = connection();
     let submit_progress = Arc::new(SharedSubmitProgress::default());
@@ -4512,7 +4525,7 @@ async fn runtime_submits_text_frame_before_revealing_overlay_after_idle_hide() {
         let third = scene(3, vec![block("self:2", "self", "visible again", "", true)]);
         parent.show(third).await;
 
-        wait_for_test_progress("reveal-order-text-submit", || {
+        wait_on_paused_clock("reveal-order-text-submit", || {
             core_progress.text_submits.load(Ordering::SeqCst) >= 2
         })
         .await;
@@ -4603,7 +4616,7 @@ fn cli_without_arguments_is_spoken_to_over_standard_input_and_output() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn submission_return_after_native_wall_is_expired_not_credited() {
     let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
@@ -4616,7 +4629,7 @@ async fn submission_return_after_native_wall_is_expired_not_credited() {
                 parent.ready().await;
             }
         }
-        wait_for_test_progress("late-return-current-submit", || {
+        wait_on_paused_clock("late-return-current-submit", || {
             core_state
                 .operations
                 .lock()
