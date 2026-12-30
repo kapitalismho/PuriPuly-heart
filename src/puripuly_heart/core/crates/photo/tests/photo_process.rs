@@ -262,9 +262,10 @@ impl World {
 
     fn shown_after_restart(&self) -> Option<Photo> {
         let shown = fs::read_to_string(self.folder.path().join("headset/shown")).ok()?;
-        let (_, again) = shown.rsplit_once("started\n")?;
-        let first = again.lines().next().filter(|_| self.starts() == 2)?;
-        serde_json::from_str(first).ok()?
+        let [_, _, again] = shown.split("started\n").collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        serde_json::from_str(again.lines().next()?).ok()?
     }
 
     fn uploads(&self) -> usize {
