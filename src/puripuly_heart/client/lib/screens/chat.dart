@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -17,6 +18,7 @@ import '../ui/fonts.dart';
 import '../ui/glide.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/list_bar.dart';
 import '../ui/press.dart';
 import '../ui/rise.dart';
 import '../ui/slab.dart';
@@ -49,6 +51,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final _entry = FocusNode(debugLabel: 'chat entry');
   late Talk _talk = _app.nav.talk;
   late bool _covered;
+  ScrollController? _list;
 
   bool get _carded => _app.core.chat.value?.cards.isNotEmpty ?? false;
 
@@ -74,7 +77,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _entry
       ..removeListener(_focused)
       ..dispose();
-    _app.typing('');
+    _app
+      ..chatGripped = false
+      ..typing('');
     super.dispose();
   }
 
@@ -101,6 +106,24 @@ class _ChatScreenState extends State<ChatScreen> {
       _app.focusEntry();
     }
     _covered = _carded;
+  }
+
+  bool get _scrolls {
+    final list = _list;
+    if (list == null || !list.hasClients) {
+      return false;
+    }
+    final position = list.position;
+    return position.maxScrollExtent - position.minScrollExtent > 1;
+  }
+
+  void _wheel(PointerSignalEvent event) {
+    if (event is PointerScrollEvent && event.scrollDelta.dy != 0 && _scrolls) {
+      GestureBinding.instance.pointerSignalResolver.register(
+        event,
+        (_) => _list!.position.pointerScroll(-event.scrollDelta.dy),
+      );
+    }
   }
 
   void _reset() {
@@ -197,45 +220,53 @@ class _ChatScreenState extends State<ChatScreen> {
               box: const Rect.fromLTWH(503, 0, 601, 689),
               color: tones.surface,
               clip: true,
-              child: Stack(
-                children: [
-                  Positioned(
-                    left: 24,
-                    right: 24,
-                    top: 24,
-                    bottom: 108,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      child: history ? const _History() : const _Puri(),
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerSignal: _wheel,
+                onPointerPanZoomStart: (_) => _app.chatGripped = _scrolls,
+                onPointerPanZoomEnd: (_) => _app.chatGripped = false,
+                child: Stack(
+                  children: [
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 24,
+                      bottom: 108,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        child: history
+                            ? _History(onList: (list) => _list = list)
+                            : _Puri(onList: (list) => _list = list),
+                      ),
                     ),
-                  ),
-                  Positioned(
-                    left: 24,
-                    right: 24,
-                    bottom: 24,
-                    child: AnimatedOpacity(
-                      duration: Time.hover,
-                      opacity: open ? 1 : .45,
-                      child: IgnorePointer(
-                        ignoring: !open,
-                        child: Well(
-                          height: 66,
-                          child: Entry(
-                            controller: history
-                                ? app.historyText
-                                : app.chatText,
-                            focusNode: _entry,
-                            hint: app.text(_hints[_hint]),
-                            hintSize: 24,
-                            readOnly: !open,
-                            onChanged: history ? app.typing : null,
-                            onSubmitted: history ? app.submit : app.ask,
+                    Positioned(
+                      left: 24,
+                      right: 24,
+                      bottom: 24,
+                      child: AnimatedOpacity(
+                        duration: Time.hover,
+                        opacity: open ? 1 : .45,
+                        child: IgnorePointer(
+                          ignoring: !open,
+                          child: Well(
+                            height: 66,
+                            child: Entry(
+                              controller: history
+                                  ? app.historyText
+                                  : app.chatText,
+                              focusNode: _entry,
+                              hint: app.text(_hints[_hint]),
+                              hintSize: 24,
+                              readOnly: !open,
+                              onChanged: history ? app.typing : null,
+                              onSubmitted: history ? app.submit : app.ask,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -297,7 +328,9 @@ final class _Line {
 enum _LineKind { me, puri, status, system }
 
 class _Puri extends StatefulWidget {
-  const _Puri();
+  const _Puri({required this.onList});
+
+  final ValueChanged<ScrollController> onList;
 
   @override
   State<_Puri> createState() => _PuriState();
@@ -324,6 +357,7 @@ class _PuriState extends State<_Puri> {
   @override
   void initState() {
     super.initState();
+    widget.onList(_controller);
     _app
       ..chatNewest = true
       ..chatOldest = true;
@@ -521,33 +555,37 @@ class _PuriState extends State<_Puri> {
     _old
       ..clear()
       ..addAll(lines.map((line) => line.id));
-    return Align(
-      alignment: Alignment.topLeft,
-      child: PickableText(
-        onPicked: _app.pick,
-        child: ScrollConfiguration(
-          behavior: const PlainScroll(),
-          child: SingleChildScrollView(
-            controller: _controller,
-            reverse: true,
-            child: RepaintBoundary(
-              child: Column(
-                key: _thread,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final (index, line) in lines.indexed)
-                    Rise(
-                      key: ValueKey(line.id),
-                      animate: !first && fresh.contains(line.id),
-                      by: 7,
-                      duration: const Duration(milliseconds: 260),
-                      curve: Curve$.cubic,
-                      child: Padding(
-                        padding: EdgeInsets.only(top: index == 0 ? 0 : 10),
-                        child: _Said(line),
+    return ListBar(
+      controller: _controller,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: PickableText(
+          onPicked: _app.pick,
+          child: ScrollConfiguration(
+            behavior: const PlainScroll(),
+            child: SingleChildScrollView(
+              controller: _controller,
+              reverse: true,
+              padding: const EdgeInsets.symmetric(horizontal: ListBar.width),
+              child: RepaintBoundary(
+                child: Column(
+                  key: _thread,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (index, line) in lines.indexed)
+                      Rise(
+                        key: ValueKey(line.id),
+                        animate: !first && fresh.contains(line.id),
+                        by: 7,
+                        duration: const Duration(milliseconds: 260),
+                        curve: Curve$.cubic,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: index == 0 ? 0 : 10),
+                          child: _Said(line),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -1145,7 +1183,9 @@ class _Pair extends StatelessWidget {
 }
 
 class _History extends StatefulWidget {
-  const _History();
+  const _History({required this.onList});
+
+  final ValueChanged<ScrollController> onList;
 
   @override
   State<_History> createState() => _HistoryState();
@@ -1155,11 +1195,19 @@ class _HistoryState extends State<_History> {
   late final AppModel _app = context.app;
   late final _known = _app.core.conversation.ids.toSet();
   final _fresh = <String>{};
+  final _controller = GlideController();
 
   @override
   void initState() {
     super.initState();
+    widget.onList(_controller);
     _reached(newest: true, oldest: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   void _reached({required bool newest, required bool oldest}) => _app
@@ -1174,23 +1222,31 @@ class _HistoryState extends State<_History> {
   }
 
   @override
-  Widget build(BuildContext context) => PickableText(
-    onPicked: _app.pick,
-    child: ListenableBuilder(
-      listenable: Listenable.merge([_app.core.conversation, _app.core.catalog]),
-      builder: (context, _) {
-        final records = _app.core.conversation;
-        _meet(records.ids);
-        return AnchoredList(
-          ids: records.ids,
-          gap: 14,
-          onReached: _reached,
-          builder: (context, id) => Rise(
-            animate: _fresh.contains(id),
-            child: _Record(records.find(id)!),
-          ),
-        );
-      },
+  Widget build(BuildContext context) => ListBar(
+    controller: _controller,
+    child: PickableText(
+      onPicked: _app.pick,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([
+          _app.core.conversation,
+          _app.core.catalog,
+        ]),
+        builder: (context, _) {
+          final records = _app.core.conversation;
+          _meet(records.ids);
+          return AnchoredList(
+            controller: _controller,
+            ids: records.ids,
+            gap: 14,
+            padding: const EdgeInsets.symmetric(horizontal: ListBar.width),
+            onReached: _reached,
+            builder: (context, id) => Rise(
+              animate: _fresh.contains(id),
+              child: _Record(records.find(id)!),
+            ),
+          );
+        },
+      ),
     ),
   );
 }

@@ -67,7 +67,10 @@ class GlidePosition extends ScrollPositionWithSingleContext {
 
   @override
   void pointerScroll(double delta) {
-    final aim = (heading + delta).clamp(minScrollExtent, maxScrollExtent);
+    final aim = (heading + delta * context.devicePixelRatio).clamp(
+      minScrollExtent,
+      maxScrollExtent,
+    );
     if (aim == pixels && !_driven) {
       return;
     }

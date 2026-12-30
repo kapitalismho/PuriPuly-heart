@@ -8,6 +8,7 @@ import 'glide.dart';
 class AnchoredList extends StatefulWidget {
   const AnchoredList({
     super.key,
+    required this.controller,
     required this.ids,
     required this.builder,
     this.onReached,
@@ -15,6 +16,7 @@ class AnchoredList extends StatefulWidget {
     this.padding = EdgeInsets.zero,
   });
 
+  final GlideController controller;
   final List<String> ids;
   final Widget Function(BuildContext context, String id) builder;
   final void Function({required bool newest, required bool oldest})? onReached;
@@ -30,13 +32,12 @@ class _AnchoredListState extends State<AnchoredList> {
 
   final _older = GlobalKey();
   final _newer = GlobalKey();
-  final _controller = GlideController();
   String? _anchor;
   int _split = 0;
   bool _moved = false;
   Timer? _quiet;
 
-  GlidePosition get _position => _controller.position as GlidePosition;
+  GlidePosition get _position => widget.controller.position as GlidePosition;
 
   bool get _resting => _position.pixels <= _position.minScrollExtent + 1;
 
@@ -69,7 +70,6 @@ class _AnchoredListState extends State<AnchoredList> {
   @override
   void dispose() {
     _quiet?.cancel();
-    _controller.dispose();
     super.dispose();
   }
 
@@ -117,10 +117,7 @@ class _AnchoredListState extends State<AnchoredList> {
       }
       (anchor, line) = (null, position.minScrollExtent);
     } else {
-      (anchor, line) = _lowest(ids, position.pixels);
-    }
-    if (line.isInfinite) {
-      return false;
+      (anchor, line) = _lowest(ids, position);
     }
     _moved = false;
     if (anchor == _anchor) {
@@ -131,9 +128,11 @@ class _AnchoredListState extends State<AnchoredList> {
     return true;
   }
 
-  (String?, double) _lowest(List<String> ids, double edge) {
+  (String?, double) _lowest(List<String> ids, GlidePosition position) {
+    final edge = position.pixels;
+    final end = position.maxScrollExtent;
     String? id;
-    var line = double.infinity;
+    var line = position.minScrollExtent;
     void look(
       GlobalKey key,
       (String, double) Function(int index, double near, double far) at,
@@ -144,7 +143,8 @@ class _AnchoredListState extends State<AnchoredList> {
       for (var row = list.firstChild; row != null; row = list.childAfter(row)) {
         final near = list.childScrollOffset(row)!;
         final (name, top) = at(list.indexOf(row), near, near + row.size.height);
-        if (top > edge && top < line) {
+        if (top <= end &&
+            (line > edge ? top > edge && top < line : top > line)) {
           (id, line) = (name, top);
         }
       }
@@ -192,7 +192,7 @@ class _AnchoredListState extends State<AnchoredList> {
         child: ScrollConfiguration(
           behavior: const PlainScroll(),
           child: CustomScrollView(
-            controller: _controller,
+            controller: widget.controller,
             reverse: true,
             center: _older,
             slivers: [

@@ -140,6 +140,7 @@ final class AppModel {
   late final Preview? preview;
   bool chatNewest = true;
   bool chatOldest = true;
+  bool chatGripped = false;
   int _navigated = 0;
   bool _letterShown = false;
   bool _leaving = false;

@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:puripuly_client/ui/anchored_list.dart';
+import 'package:puripuly_client/ui/glide.dart';
 
 class _Row extends StatefulWidget {
   const _Row(this.id, this.height, this.made);
@@ -28,6 +29,7 @@ class _RowState extends State<_Row> {
 class _Scene {
   _Scene(this.tester);
   final WidgetTester tester;
+  final controller = GlideController();
   final made = <String>[];
   final heights = <String, double>{};
   List<String> ids = [for (var i = 0; i < 60; i++) 'r$i'];
@@ -40,6 +42,7 @@ class _Scene {
           width: 300,
           height: 400,
           child: AnchoredList(
+            controller: controller,
             ids: ids,
             builder: (context, id) => _Row(id, heights[id] ?? 60, made),
           ),
@@ -58,7 +61,7 @@ class _Scene {
   void wheel(double by) => tester.binding.handlePointerEvent(
     PointerScrollEvent(
       position: tester.getCenter(find.byType(AnchoredList)),
-      scrollDelta: Offset(0, by),
+      scrollDelta: Offset(0, by) / tester.view.devicePixelRatio,
     ),
   );
 
@@ -145,6 +148,26 @@ void main() {
     await scene.add('new');
     expect(row.mounted, isTrue);
     await press.up();
+  });
+
+  testWidgets('nothing scrolls past the oldest row', (tester) async {
+    final scene = _Scene(tester);
+    scene.ids = [for (var i = 0; i < 20; i++) 'r$i'];
+    scene.heights['r12'] = 95;
+    await scene.show();
+    final top = tester.getTopLeft(find.byType(AnchoredList)).dy;
+    for (var i = 0; i < 20; i++) {
+      scene.wheel(-100);
+      await scene.glide();
+      await scene.rest();
+    }
+    expect(scene.top('r0'), closeTo(top, .01));
+    await scene.add('new');
+    expect(scene.top('r0'), closeTo(top, .01));
+    scene.wheel(-100);
+    await scene.glide();
+    expect(scene.top('r0'), closeTo(top, .01));
+    await scene.rest();
   });
 
   testWidgets('back at the end, the list follows new messages', (tester) async {

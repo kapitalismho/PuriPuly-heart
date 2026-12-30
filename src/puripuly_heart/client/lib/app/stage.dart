@@ -316,6 +316,9 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
   }
 
   void glide(PointerPanZoomUpdateEvent event) {
+    if (context.app.chatGripped) {
+      return;
+    }
     final delta = -event.panDelta.dy;
     final list = _gripped;
     if (list != null) {
