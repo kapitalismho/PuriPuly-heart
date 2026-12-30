@@ -47,6 +47,7 @@ class AppWindow {
   void Retire();
   void SetClickThrough(bool enabled);
   bool Raise();
+  HWND Neighbor() const;
   void WatchOrder(bool enabled);
   void CheckOrder();
   std::vector<HWND> TopmostAhead() const;

@@ -123,6 +123,20 @@ bool Cloaked(HWND window) {
          cloaked != 0;
 }
 
+bool Pictured(HWND window) {
+  constexpr LONG_PTR picture =
+      WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+  return (::GetWindowLongPtrW(window, GWL_EXSTYLE) & picture) == picture;
+}
+
+bool Overlaps(HWND window, const RECT &area) {
+  RECT other;
+  RECT shared;
+  return ::IsWindowVisible(window) && !::IsIconic(window) &&
+         ::GetWindowRect(window, &other) &&
+         ::IntersectRect(&shared, &area, &other) && !Cloaked(window);
+}
+
 bool PlayingVr() {
   const HANDLE processes = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (processes == INVALID_HANDLE_VALUE) {
@@ -473,8 +487,27 @@ void AppWindow::SetClickThrough(bool enabled) {
                       enabled ? style | through : style & ~through);
 }
 
+HWND AppWindow::Neighbor() const {
+  HWND above = HWND_TOPMOST;
+  RECT mine;
+  if (!::GetWindowRect(window_, &mine)) {
+    return above;
+  }
+  for (HWND other = ::GetTopWindow(nullptr); other != nullptr;
+       other = ::GetWindow(other, GW_HWNDNEXT)) {
+    if (other == window_ || !Overlaps(other, mine)) {
+      continue;
+    }
+    if (!Pictured(other)) {
+      break;
+    }
+    above = other;
+  }
+  return above;
+}
+
 bool AppWindow::Raise() {
-  return ::SetWindowPos(window_, HWND_TOPMOST, 0, 0, 0, 0,
+  return ::SetWindowPos(window_, Neighbor(), 0, 0, 0, 0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
                             SWP_ASYNCWINDOWPOS) != 0;
 }
@@ -522,12 +555,8 @@ std::vector<HWND> AppWindow::TopmostAhead() const {
   for (HWND other = ::GetWindow(window_, GW_HWNDPREV);
        other != nullptr && ahead.size() < 256;
        other = ::GetWindow(other, GW_HWNDPREV)) {
-    RECT area;
-    RECT shared;
-    if (::IsWindowVisible(other) && !::IsIconic(other) &&
-        (::GetWindowLongPtrW(other, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0 &&
-        ::GetWindowRect(other, &area) &&
-        ::IntersectRect(&shared, &mine, &area)) {
+    if ((::GetWindowLongPtrW(other, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0 &&
+        !Pictured(other) && Overlaps(other, mine)) {
       ahead.push_back(other);
     }
   }
@@ -657,6 +686,9 @@ void AppWindow::HandleCall(
     Retire();
   } else if (name == "show") {
     ::ShowWindow(window_, SW_SHOWNOACTIVATE);
+    if (kind_ == WindowKind::kCaptions) {
+      Raise();
+    }
   } else if (name == "title" && text != nullptr) {
     ::SetWindowTextW(window_, Utf16FromUtf8(*text).c_str());
   } else if (name == "destroy") {
