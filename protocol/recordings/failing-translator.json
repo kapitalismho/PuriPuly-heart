@@ -133,7 +133,10 @@
           "message": {
             "id": "provider.failure",
             "values": {
-              "category": "service_unavailable",
+              "category": {
+                "id": "error.category.service_unavailable",
+                "values": {}
+              },
               "operation": "translate",
               "provider": "local_llm"
             }
