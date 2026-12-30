@@ -404,6 +404,34 @@ fn slot_one_is_filled_once_and_only_while_all_are_empty() {
 }
 
 #[test]
+fn an_old_default_prompt_is_dropped_once_and_kept_when_chosen_later() {
+    let old = text("2.14.0.edited.json");
+    let prompt = |document: &str| {
+        let document: Value = serde_json::from_str(document).unwrap();
+        document["intent"]["prompts"]["system_prompt_override"].clone()
+    };
+    let default = prompt(&old);
+    assert!(default.is_string());
+    let updated = convert(old.as_bytes()).saved;
+    assert_eq!(prompt(&updated), Value::Null);
+
+    let kept = |document: &str, chosen: &Value| {
+        let mut document: Value = serde_json::from_str(document).unwrap();
+        document["intent"]["prompts"]["system_prompt_override"] = chosen.clone();
+        let settings = convert(document.to_string().as_bytes())
+            .result
+            .unwrap()
+            .settings;
+        assert_eq!(
+            &json!(settings.intent.prompts.system_prompt_override),
+            chosen
+        );
+    };
+    kept(&updated, &default);
+    kept(&old, &prompt(&text("2.6.0.edited.json")));
+}
+
+#[test]
 fn a_file_without_usable_text_is_refused_and_kept() {
     let old = br#"{"settings_version": 12, "ui": {"scale": NaN, "name": "NaN \" -Infinity"}}"#;
     assert!(convert(old).result.unwrap().migrated);
