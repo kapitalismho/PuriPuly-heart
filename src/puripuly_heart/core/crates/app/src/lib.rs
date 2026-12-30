@@ -59,6 +59,8 @@ enum Command {
         ready_file: Option<PathBuf>,
         #[arg(long, hide = true)]
         attended: bool,
+        #[arg(long, hide = true, requires = "attended")]
+        attach_only: bool,
     },
     #[command(about = "Turn WAV files into segments and text")]
     Recognize(Box<puripuly_recognize::Arguments>),
@@ -102,7 +104,9 @@ pub fn core() -> ExitCode {
             config,
             ready_file,
             attended,
+            attach_only,
         }) => core::run(HostConfig {
+            attach_only,
             settings: config.or(arguments.config),
             attended,
             ready_file,

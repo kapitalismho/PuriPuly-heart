@@ -183,6 +183,7 @@ async fn core() -> u8 {
     let config = HostConfig {
         settings: value("--config").map(PathBuf::from),
         attended: arguments.iter().any(|argument| argument == "--attended"),
+        attach_only: arguments.iter().any(|argument| argument == "--attach-only"),
         ready_file: value("--ready-file").map(PathBuf::from),
         retained_failures: None,
     };
@@ -479,6 +480,31 @@ fn the_window_talks_over_standard_io_and_ends_the_core_by_leaving() {
     );
     until("end of the helper", || gone(&helper(&state)));
     assert!(folder.log().contains("trial_stop reason=WindowLost"));
+}
+
+fn the_dashboard_never_starts_or_outlives_an_attended_session() {
+    let folder = Folder::new();
+    let args = ["--attended", "--attach-only"];
+    let mut missing = folder.start(&args);
+    assert_eq!(missing.read()["state"], "failed");
+    assert_ne!(missing.ends_within(SOON), 0);
+
+    let mut desktop = folder.attended();
+    let (welcome, _) = desktop.hello();
+    let mut panel = folder.start(&args);
+    assert_eq!(panel.read()["state"], "running");
+    panel.say(&hello(false));
+    assert_eq!(panel.read()["instance_id"], welcome["instance_id"]);
+    assert_eq!(panel.read()["type"], "state");
+    let mut lease = folder.start(&args);
+    assert_eq!(lease.read()["state"], "running");
+    assert_eq!(lease.hello().0["instance_id"], welcome["instance_id"]);
+    drop(desktop.input.take());
+    panel.say(&json!({"type": "sync"}));
+    assert_eq!(panel.read()["type"], "state");
+    lease.say(&json!({"type": "bye"}));
+    assert_eq!(desktop.ends_within(SOON), 0);
+    assert_eq!(panel.ends_within(SOON), 0);
 }
 
 fn a_small_change_of_choices_sends_only_the_part() {
@@ -792,7 +818,11 @@ fn main() -> ExitCode {
     let wanted = std::env::args()
         .skip(1)
         .find(|argument| !argument.starts_with('-'));
-    let tests: [(&str, fn()); 9] = [
+    let tests: [(&str, fn()); 10] = [
+        (
+            "dashboard",
+            the_dashboard_never_starts_or_outlives_an_attended_session,
+        ),
         (
             "standard_io",
             the_window_talks_over_standard_io_and_ends_the_core_by_leaving,

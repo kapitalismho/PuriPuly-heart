@@ -71,6 +71,7 @@ class _SignInSheetState extends State<_SignInSheet> {
   final _credential = TextEditingController();
   final _secret = FocusNode();
   Provider? _running;
+  bool _startedHere = false;
   bool _quiet = false;
   SignIn? _sign;
   Message? _problem;
@@ -91,7 +92,7 @@ class _SignInSheetState extends State<_SignInSheet> {
 
   @override
   void dispose() {
-    if (_running != null || _sign != null) {
+    if (_startedHere && (_running != null || _sign != null)) {
       unawaited(_app.core.run(const AccountsCancelSignInCommand()));
     }
     _app.core.accounts.removeListener(_followed);
@@ -137,6 +138,12 @@ class _SignInSheetState extends State<_SignInSheet> {
       return;
     }
     final qq = provider == Provider.qq;
+    if (_app.panel) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _app.say(qq ? 'steamvr.typing' : 'steamvr.browser');
+      });
+      if (qq) return;
+    }
     final identity = _identity.text.trim();
     final credential = _credential.text.trim();
     if (qq && !_acceptable(identity, credential)) {
@@ -155,6 +162,7 @@ class _SignInSheetState extends State<_SignInSheet> {
       _quiet = chatgpt && _connected(provider);
       _problem = null;
     });
+    _startedHere = true;
     final reply = await _app.core.run(
       AccountsSignInCommand(
         provider: provider,
@@ -205,8 +213,10 @@ class _SignInSheetState extends State<_SignInSheet> {
     }
   }
 
-  void _reopen(Provider provider) =>
-      unawaited(_app.core.run(AccountsSignInCommand(provider: provider)));
+  void _reopen(Provider provider) {
+    if (_app.panel) _app.say('steamvr.browser');
+    unawaited(_app.core.run(AccountsSignInCommand(provider: provider)));
+  }
 
   Widget? _waiting() {
     final running =

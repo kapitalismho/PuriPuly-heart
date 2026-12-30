@@ -14,6 +14,10 @@ configure_file(Runner.rc.in "${CMAKE_CURRENT_BINARY_DIR}/Runner.rc" @ONLY)
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
   "app_window.cpp"
+  "panel.cpp"
+  "panel_surface.cpp"
+  "steam.cpp"
+  "window_lease.cpp"
   "folder_dialog.cpp"
   "frame_pacing.cpp"
   "main.cpp"
@@ -26,6 +30,7 @@ add_executable(${BINARY_NAME} WIN32
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
+target_compile_features(${BINARY_NAME} PRIVATE cxx_std_20)
 
 # Add preprocessor definitions for the build version.
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
@@ -41,6 +46,9 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE comctl32 dwmapi shell32 ole32 shlwapi)
+get_filename_component(OPENVR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../third_party/openvr" ABSOLUTE)
+target_include_directories(${BINARY_NAME} SYSTEM PRIVATE "${OPENVR}")
+target_link_libraries(${BINARY_NAME} PRIVATE d3d11 dxgi windowsapp bcrypt)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

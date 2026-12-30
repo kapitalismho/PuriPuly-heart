@@ -36,6 +36,7 @@ const LOOK_AGAIN: Duration = Duration::from_millis(10);
 pub struct HostConfig {
     pub settings: Option<PathBuf>,
     pub attended: bool,
+    pub attach_only: bool,
     pub ready_file: Option<PathBuf>,
     pub retained_failures: Option<mpsc::UnboundedSender<Map>>,
 }
@@ -202,7 +203,11 @@ impl Host {
         }))?;
         let clock = Clock::default();
         let launching = Launching::new(config.attended, clock.now());
-        let mut next = Next::Create;
+        let mut next = if config.attach_only {
+            Next::Ask
+        } else {
+            Next::Create
+        };
         let mut owner = None;
         let mut created = None;
         loop {
@@ -254,6 +259,9 @@ impl Host {
                 }
             };
             next = launching.on_event(clock.now(), found);
+            if config.attach_only && next == Next::Create {
+                next = Next::Refuse(Refusal::Busy);
+            }
         }
         let Some(pipe) = created else {
             return Err(io::ErrorKind::NotFound.into());

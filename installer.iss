@@ -185,7 +185,15 @@ Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppGroupName}"
 #endif
 
 [Run]
+#ifndef InstallerSmokeAppDataRoot
+Filename: "{app}\{#MyAppExeName}"; Parameters: "register-steamvr"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated runasoriginaluser
+#endif
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[UninstallRun]
+#ifndef InstallerSmokeAppDataRoot
+Filename: "{app}\{#MyAppExeName}"; Parameters: "unregister-steamvr"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "UnregisterSteamVr"
+#endif
 
 [UninstallDelete]
 Type: files; Name: "{app}\native-artifact-manifest.json"

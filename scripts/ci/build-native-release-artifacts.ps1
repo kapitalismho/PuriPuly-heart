@@ -572,7 +572,6 @@ function Build-Installation {
         "--bin", "PuriPulyHeartOverlay", "--target-dir", $overlayTarget
     )
     Copy-Item -LiteralPath (Join-Path $overlayTarget "release\$($layout.overlay_executable)") -Destination $OutputDir
-    Copy-Item -LiteralPath (Join-Path $repoRoot "third_party\openvr\win64\openvr_api.dll") -Destination $OutputDir
     & (Join-Path $PSScriptRoot "build-voice-input-release.ps1") -TargetDir $overlayTarget -OutputDir $OutputDir
     & (Join-Path $PSScriptRoot "build-asr-worker-release.ps1") -TargetDir (Join-Path $BuildRoot "asr") -OutputDir $OutputDir
     & (Join-Path $PSScriptRoot "build-transducer-asr-worker-release.ps1") `

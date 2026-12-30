@@ -122,7 +122,21 @@ class _AppWindowState extends State<AppWindow>
                                     autofocus: true,
                                     child: KeyedSubtree(
                                       key: _root,
-                                      child: const _Window(),
+                                      child: model.panel
+                                          ? ValueListenableBuilder(
+                                              valueListenable: model.setupOnPc,
+                                              builder: (context, setup, _) =>
+                                                  setup
+                                                  ? Center(
+                                                      child: Text(
+                                                        model.text(
+                                                          'steamvr.setup',
+                                                        ),
+                                                      ),
+                                                    )
+                                                  : const _Window(),
+                                            )
+                                          : const _Window(),
                                     ),
                                   ),
                                 ),
@@ -480,19 +494,21 @@ class TitleKeys extends StatelessWidget {
           ),
           onTap: app.toggleTheme,
         ),
-        TitleKey(
-          Icons$.minimize,
-          ink: ink,
-          label: app.text('window.minimize'),
-          onTap: app.window.minimize,
-        ),
-        TitleKey(
-          Icons$.close,
-          ink: ink ?? tones.primary,
-          label: app.text('window.close'),
-          onTap: app.leave,
-          leave: true,
-        ),
+        if (!app.panel)
+          TitleKey(
+            Icons$.minimize,
+            ink: ink,
+            label: app.text('window.minimize'),
+            onTap: app.window.minimize,
+          ),
+        if (!app.panel)
+          TitleKey(
+            Icons$.close,
+            ink: ink ?? tones.primary,
+            label: app.text('window.close'),
+            onTap: app.leave,
+            leave: true,
+          ),
       ],
     );
   }

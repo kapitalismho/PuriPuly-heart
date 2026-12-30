@@ -64,14 +64,16 @@ final class AppModel {
   AppModel({required List<String> arguments})
     : this._(
         settingsFile(arguments),
+        panel: arguments.firstOrNull == 'run-dashboard',
         previews: arguments.contains('--debug-ui-preview'),
       );
 
-  AppModel._(File settings, {required bool previews})
+  AppModel._(File settings, {required bool previews, required this.panel})
     : _themeFile = File('${settings.path}.theme'),
       _newcomer = File('${settings.path}.first-run'),
       _introduced = File('${settings.path}.intro') {
-    newcomer = _newcomer.existsSync() || _untouched(settings);
+    newcomer = !panel && (_newcomer.existsSync() || _untouched(settings));
+    setupOnPc.value = panel && _newcomer.existsSync();
     if (newcomer) {
       intro.value = Intro.newcomer;
       _newcomer
@@ -79,6 +81,7 @@ final class AppModel {
         ..writeAsStringSync('');
     }
     core = CoreState(
+      panel: panel,
       command: coreCommand(),
       settingsFile: settings,
       onStopped: () => unawaited(leave()),
@@ -86,8 +89,11 @@ final class AppModel {
     core.settings.holds = () => _choosing && !_leaving;
     dark = ValueNotifier(_readTheme());
     core.alerts.addListener(_alerts);
-    core.launch.addListener(_launch);
-    core.navigation.addListener(_navigate);
+    if (!panel) {
+      core.launch.addListener(_launch);
+      core.navigation.addListener(_navigate);
+      window.onIdle = _idle;
+    }
     core.phase.addListener(_phase);
     core.live.addListener(_spoken);
     nav.addListener(_moved);
@@ -113,6 +119,102 @@ final class AppModel {
         ? told
         : '$told (${failure!.diagnosticId})';
   }
+
+  final bool panel;
+  final setupOnPc = ValueNotifier(false);
+  final autoStart = ValueNotifier<bool?>(null);
+  StreamSubscription<FileSystemEvent>? _changes;
+  bool _settingStart = false;
+
+  bool get canPark =>
+      !_leaving &&
+      !_settingStart &&
+      !shut &&
+      core.phase.value == LinkPhase.ready &&
+      nav.covers.isEmpty &&
+      !core.settings.holding &&
+      !core.link.saving &&
+      chatText.text.isEmpty &&
+      historyText.text.isEmpty &&
+      !(nav.place == Place.chat &&
+          (core.chat.value?.cards.isNotEmpty ?? false));
+
+  void _idle() {
+    if (!canPark) return;
+    unawaited(
+      window.park({
+        'config': core.link.settings.path,
+        'core': core.link.command.first,
+        'instance': core.app.value!.instanceId,
+        'hello': jsonEncode(
+          const Hello(
+            protocol: protocolVersion,
+            client: ClientInfo(name: 'window', version: '1'),
+            attend: true,
+            feeds: [],
+          ).toJson(),
+        ),
+      }),
+    );
+  }
+
+  Future<void> steamStart([bool? value]) async {
+    if (_settingStart || core.rehearsing) return;
+    _settingStart = true;
+    try {
+      if (value == null) {
+        final choice = File(_startupPath);
+        autoStart.value =
+            await choice.exists() &&
+            (await choice.readAsString()).toLowerCase() ==
+                '${File(Platform.resolvedExecutable).parent.path}\\PuriPulyHeart.vrmanifest'
+                    .toLowerCase();
+        return;
+      }
+      final action = value ? 'enable-steamvr' : 'disable-steamvr';
+      final child = await Process.start(Platform.resolvedExecutable, [action]);
+      unawaited(child.stdout.drain<void>());
+      unawaited(child.stderr.drain<void>());
+      final code = await child.exitCode.timeout(
+        const Duration(seconds: 8),
+        onTimeout: () {
+          child.kill();
+          return 2;
+        },
+      );
+      if (code == 0 || !value) autoStart.value = value;
+      if (code != 0) say('steamvr.unavailable');
+    } on IOException {
+      if (value == null) {
+        autoStart.value = false;
+      } else {
+        say('steamvr.unavailable');
+      }
+    } finally {
+      _settingStart = false;
+    }
+  }
+
+  void _watch() {
+    _changes ??= _themeFile.parent.watch().listen((event) {
+      if (event.path == _themeFile.path) {
+        try {
+          if (_themeFile.lengthSync() > 0) dark.value = _readTheme();
+        } on FileSystemException {
+          dark.value = false;
+        }
+      } else if (event.path == _newcomer.path && panel) {
+        setupOnPc.value = _newcomer.existsSync();
+      } else if (autoStart.value != null &&
+          (event.path == _startupPath ||
+              event is FileSystemMoveEvent &&
+                  event.destination == _startupPath)) {
+        unawaited(steamStart());
+      }
+    }, onError: (Object error) => core.journal.write('$error'));
+  }
+
+  static final _startupPath = '${settingsFile(const []).path}.steamvr';
 
   final File _themeFile;
   final File _newcomer;
@@ -172,7 +274,10 @@ final class AppModel {
   }
 
   Future<void> greet() async {
-    if (!newcomer && !_introduced.existsSync() && !await window.playing()) {
+    if (!panel &&
+        !newcomer &&
+        !_introduced.existsSync() &&
+        !await window.playing()) {
       intro.value = Intro.returning;
     }
   }
@@ -201,6 +306,7 @@ final class AppModel {
       return;
     }
     _leaving = true;
+    await _changes?.cancel();
     await window.retire();
     FocusManager.instance.primaryFocus?.unfocus();
     nav.go(nav.place);
@@ -737,6 +843,10 @@ final class AppModel {
   void copyPick() {
     final picked = _picked;
     if (picked != null) {
+      if (panel && _secret) {
+        say('steamvr.desktop');
+        return;
+      }
       unawaited(
         _secret
             ? window.copySecret(picked)
@@ -770,7 +880,7 @@ final class AppModel {
   }
 
   void focusEntry() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (nav.covers.isEmpty) {
+    if (!panel && nav.covers.isEmpty) {
       entryFocus?.requestFocus();
     }
   });
@@ -859,11 +969,18 @@ final class AppModel {
 
   void open(String address) {
     if (Uri.tryParse(address)?.scheme == 'https') {
+      if (panel) say('steamvr.browser');
       unawaited(window.open(address));
     }
   }
 
-  void openFolder(String path) => unawaited(window.openFolder(path));
+  void openFolder(String path) {
+    if (panel) {
+      say('steamvr.desktop');
+    } else {
+      unawaited(window.openFolder(path));
+    }
+  }
 
   void _alerts() {
     for (final alert in core.alerts.value) {
@@ -920,6 +1037,7 @@ final class AppModel {
   }
 
   void _openLetter() {
+    if (panel) return;
     if ((core.launch.value?.founderLetter ?? false) && !_letterShown && !shut) {
       _letterShown = true;
       nav.open(LetterCover());
@@ -969,6 +1087,7 @@ final class AppModel {
   }
 
   void _navigate() {
+    if (panel) return;
     final wanted = core.navigation.value;
     if (wanted == null || waiting.value || wanted.sequence == _navigated) {
       return;
@@ -999,6 +1118,10 @@ final class AppModel {
 
   void _phase() {
     _wait();
+    if (core.phase.value == LinkPhase.ready && !core.rehearsing) {
+      _watch();
+      if (!panel) unawaited(window.ready());
+    }
     final starting = core.phase.value == LinkPhase.starting;
     if (core.app.value == null ||
         !starting && core.phase.value != LinkPhase.failed) {

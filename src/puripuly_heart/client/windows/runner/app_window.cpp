@@ -14,6 +14,7 @@
 #include <string>
 #include <utility>
 
+#include "dashboard.h"
 #include "folder_dialog.h"
 #include "resource.h"
 #include "utils.h"
@@ -29,6 +30,9 @@ constexpr UINT kCheckOrder = WM_APP + 1;
 constexpr UINT kLeave = WM_APP + 2;
 constexpr UINT_PTR kForceExitTimer = 1;
 constexpr UINT_PTR kCoveredTimer = 2;
+constexpr UINT_PTR kSupervisor = 3;
+constexpr UINT kPark = WM_APP + 3;
+constexpr ULONGLONG kKeepHidden = 10 * 60 * 1000;
 constexpr UINT kCoverMs = 1000;
 constexpr UINT kUncoverMs = 100;
 constexpr UINT kForceExitMs = 30000;
@@ -220,6 +224,7 @@ AppWindow::AppWindow(const flutter::DartProject &project, WindowKind kind,
       activate_message_(activate_message) {}
 
 AppWindow::~AppWindow() {
+  if (dashboard_) ::CloseHandle(dashboard_);
   Retire();
   WatchOrder(false);
   if (window_ != nullptr) {
@@ -312,6 +317,11 @@ bool AppWindow::Create() {
     return false;
   }
   MakeTransparent(window_);
+  return OpenView(true);
+}
+
+bool AppWindow::OpenView(bool first) {
+  const bool captions = kind_ == WindowKind::kCaptions;
 
   RECT area;
   ::GetClientRect(window_, &area);
@@ -333,15 +343,49 @@ bool AppWindow::Create() {
     ::KillTimer(view_, kTouchpadTimer);
   }
   if (!captions) {
-    ::SetFocus(view_);
-    controller_->engine()->SetNextFrameCallback([this]() {
-      ::ShowWindow(window_, SW_SHOWNORMAL);
-      Activate();
-    });
+    if (first) {
+      ::SetFocus(view_);
+      controller_->engine()->SetNextFrameCallback([this]() {
+        ::ShowWindow(window_, SW_SHOWNORMAL);
+        Activate();
+      });
+    } else if (::GetForegroundWindow() == window_) {
+      ::SetFocus(view_);
+    }
     controller_->ForceRedraw();
     ::SetTimer(window_, kCoveredTimer, kCoverMs, nullptr);
   }
   return true;
+}
+
+void AppWindow::Supervise() {
+  if (closing_ || !supervising_) return;
+  const auto now = ::GetTickCount64();
+  if (parked_ && !lease_.Alive()) {
+    ::PostMessageW(window_, kLeave, 0, 0);
+    return;
+  }
+  if (dashboard_ && ::WaitForSingleObject(dashboard_, 0) == WAIT_OBJECT_0) {
+    ::CloseHandle(dashboard_);
+    dashboard_ = nullptr;
+  }
+  if (!dashboard_ && now >= retry_after_) {
+    dashboard_ = LaunchDashboard(GetCommandLineArguments());
+    retry_after_ = now + (dashboard_ ? 5000 : 2000);
+  }
+  if (!::IsIconic(window_) && ::IsWindowVisible(window_)) {
+    hidden_since_ = 0;
+    if (parked_) {
+      parked_ = false;
+      if (!OpenView(false)) ::PostMessageW(window_, kLeave, 0, 0);
+    }
+  } else if (!parked_) {
+    if (!hidden_since_) hidden_since_ = now;
+    if (now >= hidden_since_ + kKeepHidden) {
+      Tell("idle");
+      hidden_since_ = now - kKeepHidden + 15000;
+    }
+  }
 }
 
 LRESULT CALLBACK AppWindow::WndProc(HWND window, UINT message, WPARAM wparam,
@@ -373,7 +417,24 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
     }
   }
   switch (message) {
+    case kPark:
+      if (lease_.Alive() && !closing_ && !parked_ &&
+          (::IsIconic(window_) || !::IsWindowVisible(window_))) {
+        parked_ = true;
+        ::KillTimer(window_, kCoveredTimer);
+        covered_ = false;
+        view_ = nullptr;
+        channel_.reset();
+        controller_.reset();
+      } else {
+        lease_.Release();
+      }
+      return 0;
     case WM_CLOSE:
+      if (parked_) {
+        ::DestroyWindow(window_);
+        return 0;
+      }
       Tell("close");
       if (!closing_) {
         closing_ = true;
@@ -387,6 +448,7 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
       if (wparam == kForceExitTimer) {
         ::TerminateProcess(::GetCurrentProcess(), 1);
       }
+      if (wparam == kSupervisor) Supervise();
       if (wparam == kCoveredTimer) {
         CheckCovered();
       }
@@ -417,6 +479,10 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
       }
       break;
     case WM_SIZE:
+      if (wparam != SIZE_MINIMIZED) {
+        hidden_since_ = 0;
+        if (parked_) Supervise();
+      }
       if (view_ != nullptr) {
         ::MoveWindow(view_, 0, 0, LOWORD(lparam), HIWORD(lparam), TRUE);
       }
@@ -445,7 +511,7 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
     case WM_ERASEBKGND:
       return 1;
     case WM_FONTCHANGE:
-      controller_->engine()->ReloadSystemFonts();
+      if (controller_) controller_->engine()->ReloadSystemFonts();
       break;
     case kCheckOrder:
       CheckOrder();
@@ -680,7 +746,21 @@ void AppWindow::HandleCall(
     ::SendMessageW(window_, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0);
     return;
   }
-  if (name == "minimize") {
+  if (name == "ready" && kind_ == WindowKind::kApp) {
+    lease_.Release();
+    supervising_ = true;
+    ::SetTimer(window_, kSupervisor, 1000, nullptr);
+    Supervise();
+  } else if (name == "park" && values && !closing_ && !parked_ &&
+             (::IsIconic(window_) || !::IsWindowVisible(window_))) {
+    const auto field = [values](const char* key) {
+      return std::get<std::string>(values->at(Value(key)));
+    };
+    if (lease_.Acquire(Utf16FromUtf8(field("core")), Utf16FromUtf8(field("config")),
+                       field("hello"), field("instance"))) {
+      ::PostMessageW(window_, kPark, 0, 0);
+    }
+  } else if (name == "minimize") {
     ::ShowWindow(window_, SW_MINIMIZE);
   } else if (name == "retire") {
     Retire();

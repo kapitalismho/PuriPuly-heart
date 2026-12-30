@@ -107,6 +107,7 @@ final class _Child {
 final class CoreLink {
   CoreLink({
     required this.command,
+    this.panel = false,
     required this.settings,
     required this.onState,
     required this.onLevels,
@@ -116,6 +117,7 @@ final class CoreLink {
   });
 
   final List<String> command;
+  final bool panel;
   final File settings;
   final void Function(Map<String, Object?> update) onState;
   final void Function(Levels levels) onLevels;
@@ -203,6 +205,7 @@ final class CoreLink {
           settings.path,
           'run-headless',
           '--attended',
+          if (panel) '--attach-only',
         ],
         environment: {'PURIPULY_HEART_WINDOW': Platform.resolvedExecutable},
       );
@@ -287,7 +290,7 @@ final class CoreLink {
       Hello(
         protocol: protocolVersion,
         client: const ClientInfo(name: 'app', version: '1'),
-        attend: true,
+        attend: !panel,
         feeds: _feeds.toList(),
       ),
     );
