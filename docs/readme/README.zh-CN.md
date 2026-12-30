@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-3.0.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-3.1.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/Rust-1.99.1-000000" alt="Rust 1.99.1" />
   <img src="https://img.shields.io/badge/Flutter-3.50.4-02569B" alt="Flutter 3.50.4" />
@@ -103,16 +103,17 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 | LLM \ ASR | 本地 ASR | 云免费档 | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Index-Translate 35B A3B** | 无限制 | 无限制 | 5,000 次 | 7,260 次 |
-| **Gemma 4 26B A4B + 31B** | 13,940 次 | 13,940 次 | 3,680 次 | 4,770 次 |
-| **DeepSeek V4.1 Flash** | 16,800 次 | 16,800 次 | 3,860 次 | 5,070 次 |
-| **GPT-6 Luna** | 8,680 次 | 8,680 次 | 3,170 次 | 3,950 次 |
+| **Gemma 4 26B A4B + 31B** | 44,230 次 | 44,230 次 | 4,490 次 | 6,240 次 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | 35,010 次 | 35,010 次 | 4,380 次 | 6,010 次 |
+| **DeepSeek V4.1 Flash (官方 API)** | 22,050 次 | 22,050 次 | 4,080 次 | 5,460 次 |
+| **GPT-6 Luna** | 15,730 次 | 15,730 次 | 3,790 次 | 4,970 次 |
 
 #### 其他模型
 
 | LLM \ ASR | 本地 ASR | 云免费档 | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Gemma 4 E4B & 26B (本地)** | 无限制 | 无限制 | 5,000 次 | 7,260 次 |
-| **Qwen 3.8 Flash** | 7,460 次 | 7,460 次 | 2,990 次 | 3,680 次 |
+| **Qwen 3.8 Flash** | 16,740 次 | 16,740 次 | 3,850 次 | 5,060 次 |
 
 ### 每次发言成本
 
@@ -121,24 +122,25 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 | LLM \ ASR | 本地 ASR | 云免费档 | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Index-Translate 35B A3B** | 0 元 | 0 元 | ~0.001 元 | ~0.001 元 |
-| **Gemma 4 26B A4B + 31B** | ~0.0005 元 | ~0.0005 元 | ~0.002 元 | ~0.0015 元 |
-| **DeepSeek V4.1 Flash** | ~0.0004 元 | ~0.0004 元 | ~0.002 元 | ~0.0014 元 |
-| **GPT-6 Luna** | ~0.0008 元 | ~0.0008 元 | ~0.002 元 | ~0.0018 元 |
+| **Gemma 4 26B A4B + 31B** | ~0.0002 元 | ~0.0002 元 | ~0.002 元 | ~0.0012 元 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | ~0.0002 元 | ~0.0002 元 | ~0.002 元 | ~0.0012 元 |
+| **DeepSeek V4.1 Flash (官方 API)** | ~0.0003 元 | ~0.0003 元 | ~0.002 元 | ~0.0013 元 |
+| **GPT-6 Luna** | ~0.0005 元 | ~0.0005 元 | ~0.002 元 | ~0.0014 元 |
 
 #### 其他模型
 
 | LLM \ ASR | 本地 ASR | 云免费档 | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Gemma 4 E4B & 26B (本地)** | 0 元 | 0 元 | ~0.001 元 | ~0.001 元 |
-| **Qwen 3.8 Flash** | ~0.001 元 | ~0.001 元 | ~0.002 元 | ~0.002 元 |
+| **Qwen 3.8 Flash** | ~0.0004 元 | ~0.0004 元 | ~0.002 元 | ~0.0014 元 |
 
-*   *(假设输入 900 token + 输出 12 token) × 每次发言平均 LLM 调用次数 1.2 次*
+*   *(假设输入 400 token + 输出 12 token) × 每次发言平均 LLM 调用次数 1.2 次；GPT-6 Luna 使用专用提示词，假设输入 1,270 token*
 *   *每 1 美元可用次数以「每次发言成本」表中四舍五入前的计算值为准*
 *   *所有费用与可用次数均为近似计算*
-*   *DeepSeek V4.1 Flash 假设缓存命中率为 70%*
-*   *GPT-6 Luna 按 OpenAI API 价格计算，假设无缓存折扣；通过 ChatGPT 连接时不产生 API 费用，而是使用 Codex 额度*
-*   *Qwen API 计费以北京区域为准*
-*   *资费标准截至：2026 年 10 月 17 日*
+*   *缓存命中率（输入 token 中命中缓存的比例）假设为：DeepSeek V4.1 Flash 在 OpenRouter 上 65%、官方 API 50%，Gemma 4 为 50%，GPT-6 Luna 为 70%*
+*   *GPT-6 Luna 按 OpenAI API 价格计算；通过 ChatGPT 连接时不产生 API 费用，而是使用 Codex 额度*
+*   *Qwen API 计费以北京区域为准，假设无缓存折扣*
+*   *资费标准截至：2026 年 12 月 30 日*
 *   *1 美元 ≈ 7.2 元人民币*
 
 ### 免费额度

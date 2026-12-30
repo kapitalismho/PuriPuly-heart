@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-3.0.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-3.1.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/Rust-1.99.1-000000" alt="Rust 1.99.1" />
   <img src="https://img.shields.io/badge/Flutter-3.50.4-02569B" alt="Flutter 3.50.4" />
@@ -102,16 +102,17 @@ VRChatやDiscordを含む、さまざまな環境で使えます。
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Index-Translate 35B A3B** | 無制限 | 無制限 | 5,000回 | 7,260回 |
-| **Gemma 4 26B A4B + 31B** | 13,940回 | 13,940回 | 3,680回 | 4,770回 |
-| **DeepSeek V4.1 Flash** | 16,800回 | 16,800回 | 3,860回 | 5,070回 |
-| **GPT-6 Luna** | 8,680回 | 8,680回 | 3,170回 | 3,950回 |
+| **Gemma 4 26B A4B + 31B** | 44,230回 | 44,230回 | 4,490回 | 6,240回 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | 35,010回 | 35,010回 | 4,380回 | 6,010回 |
+| **DeepSeek V4.1 Flash (公式API)** | 22,050回 | 22,050回 | 4,080回 | 5,460回 |
+| **GPT-6 Luna** | 15,730回 | 15,730回 | 3,790回 | 4,970回 |
 
 #### その他のモデル
 
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Gemma 4 E4B & 26B (Local)** | 無制限 | 無制限 | 5,000回 | 7,260回 |
-| **Qwen 3.8 Flash** | 7,460回 | 7,460回 | 2,990回 | 3,680回 |
+| **Qwen 3.8 Flash** | 16,740回 | 16,740回 | 3,850回 | 5,060回 |
 
 ### 発話あたりのコスト
 
@@ -120,24 +121,25 @@ VRChatやDiscordを含む、さまざまな環境で使えます。
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Index-Translate 35B A3B** | 0円 | 0円 | ~0.03円 | ~0.02円 |
-| **Gemma 4 26B A4B + 31B** | ~0.01円 | ~0.01円 | ~0.04円 | ~0.03円 |
-| **DeepSeek V4.1 Flash** | ~0.01円 | ~0.01円 | ~0.04円 | ~0.03円 |
-| **GPT-6 Luna** | ~0.02円 | ~0.02円 | ~0.05円 | ~0.04円 |
+| **Gemma 4 26B A4B + 31B** | ~0.003円 | ~0.003円 | ~0.03円 | ~0.02円 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | ~0.004円 | ~0.004円 | ~0.03円 | ~0.02円 |
+| **DeepSeek V4.1 Flash (公式API)** | ~0.007円 | ~0.007円 | ~0.04円 | ~0.03円 |
+| **GPT-6 Luna** | ~0.01円 | ~0.01円 | ~0.04円 | ~0.03円 |
 
 #### その他のモデル
 
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
 | **Gemma 4 E4B & 26B (Local)** | 0円 | 0円 | ~0.03円 | ~0.02円 |
-| **Qwen 3.8 Flash** | ~0.02円 | ~0.02円 | ~0.05円 | ~0.04円 |
+| **Qwen 3.8 Flash** | ~0.009円 | ~0.009円 | ~0.04円 | ~0.03円 |
 
-*   *（入力 900トークン + 出力 12トークン）× 発話1回あたりの平均LLM呼び出し回数 1.2回と仮定*
+*   *（入力 400トークン + 出力 12トークン）× 発話1回あたりの平均LLM呼び出し回数 1.2回と仮定。GPT-6 Lunaは専用プロンプトを使うため入力 1,270トークンと仮定*
 *   *1ドルあたりの使用可能回数は、発話あたりのコスト表の四捨五入前の値を基準に算出*
 *   *すべてのコストと使用可能回数は概算*
-*   *DeepSeek V4.1 Flashはキャッシュヒット率70%を仮定しています*
-*   *GPT-6 LunaはOpenAI APIの料金を基準とし、キャッシュ割引なしを仮定しています。ChatGPTで接続した場合はAPI料金の代わりにCodexの利用上限を使います*
-*   *Qwen APIコストは北京リージョン基準*
-*   *料金表基準: 2026年10月17日*
+*   *キャッシュヒット率（入力トークンのうちキャッシュされた割合）は、DeepSeek V4.1 FlashのOpenRouterで65%、公式APIで50%、Gemma 4で50%、GPT-6 Lunaで70%と仮定*
+*   *GPT-6 LunaはOpenAI APIの料金を基準としています。ChatGPTで接続した場合はAPI料金の代わりにCodexの利用上限を使います*
+*   *Qwen APIコストは北京リージョン基準、キャッシュ割引なしを仮定*
+*   *料金表基準: 2026年12月30日*
 *   *1ドル = 150円*
 
 ### 無料クレジット
