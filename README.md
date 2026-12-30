@@ -134,7 +134,7 @@ It works in many environments, including VRChat and Discord.
 | **Gemma 4 E4B & 26B (Local)** | $0 | $0 | ~$0.0002 | ~$0.00014 |
 | **Qwen 3.8 Flash** | ~$0.00006 | ~$0.00006 | ~$0.0003 | ~$0.00020 |
 
-*   *Based on (Input 400 tokens + Output 12 tokens) × 1.2 avg LLM calls per utterance. GPT-6 Luna uses its own prompt and assumes 1,270 input tokens.*
+*   *Based on (Input 400 tokens + Output 12 tokens) × 1.2 avg LLM calls per utterance.*
 *   *Uses per Dollar is derived from the un-rounded values in the Cost per Utterance table.*
 *   *All costs and usage counts are approximate.*
 *   *Assumed cache hit rates (share of input tokens served from cache): DeepSeek V4.1 Flash 65% on OpenRouter and 50% on the official API, Gemma 4 50%, GPT-6 Luna 70%.*
