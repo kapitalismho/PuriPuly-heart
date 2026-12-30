@@ -116,8 +116,7 @@ It works in many environments, including VRChat and Discord.
 → When using local ASR, processing times can be slow if compute resources are limited. In this case, we recommend switching to a cloud STT service.
 
 - **How is personal data handled?**
-→ **Voice translation never sends your audio or conversation to PuriPuly servers.** All source code is public in this repository, so you can verify the network behavior yourself.  
-  If you use cloud models, the audio or text they need goes directly to the provider. [Puri chat and support reports you choose to send](PRIVACY.md#6-puri-assistant-and-voluntary-support-reports) go through PuriPuly servers.
+→ **Voice translation never sends your audio or conversation to PuriPuly servers.** All source code is public in this repository, so you can verify the network behavior yourself.
 
 ---
 
