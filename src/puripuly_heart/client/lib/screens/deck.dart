@@ -92,6 +92,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
   bool _dragging = false;
   Offset _pull = Offset.zero;
   int? _visiting;
+  int _under = 2;
   Timer? _return;
   Roll _roll = const Roll(0, Offset.zero);
   List<List<String>>? _shown;
@@ -99,8 +100,8 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
 
   late final AppModel _app = context.app;
   PresetsState? get _presets => _app.core.presets.value;
-  int get _at =>
-      _visiting ?? _app.nextPreset.value ?? _presets?.activeSlot ?? 1;
+  int get _home => _presets?.activeSlot ?? 1;
+  int get _at => _visiting ?? _app.nextPreset.value ?? _home;
 
   @override
   void initState() {
@@ -155,6 +156,11 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
     final to = (_at - 1 + step) % 3 + 1;
     final slot = _app.slot(to);
     if (slot == null) {
+      return;
+    }
+    if (to == _home && _app.nextPreset.value == null) {
+      _turn(direction);
+      setState(() => _visiting = null);
       return;
     }
     if (slot.state == PresetSlotState.unavailable) {
@@ -235,7 +241,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
 
   Pairs _pairsAt(int number) {
     final slot = _app.slot(number);
-    return number == (_presets?.activeSlot ?? number) || slot?.values == null
+    return number == _home || slot?.values == null
         ? Pairs.of((key) => _app.core.settings[key])
         : Pairs.of((key) => slot!.values![key]);
   }
@@ -274,8 +280,10 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
     final step = _pull.dx.abs() / 52 >= _pull.dy.abs() / 44
         ? _pull.dx
         : _pull.dy;
-    final under = (at - 1 + (step < 0 ? 1 : 2)) % 3 + 1;
-    final underSlot = app.slot(under);
+    if (_dragging) {
+      _under = (at - 1 + (step < 0 ? 1 : 2)) % 3 + 1;
+    }
+    final underSlot = app.slot(_under);
     final far = math.min(
       1.0,
       math.max(_pull.dx.abs() / 52, _pull.dy.abs() / 44),
@@ -310,7 +318,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
                   padding: const EdgeInsets.symmetric(horizontal: 24),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
-                    children: underSlot?.values == null
+                    children: _under != _home && underSlot?.values == null
                         ? [
                             FitText(
                               '+',
@@ -320,20 +328,22 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
                             ),
                           ]
                         : [
-                            for (final line in _pairsAt(under).lines(text))
+                            for (final line in _pairsAt(_under).lines(text))
                               FitText(
                                 line,
                                 size: 34,
                                 height: 1.35,
                                 color: tones.onContainer,
                               ),
-                            const SizedBox(height: 8),
-                            FitText(
-                              presetName(text, underSlot!),
-                              size: 18,
-                              color: tones.onContainer,
-                              opacity: .8,
-                            ),
+                            if (underSlot?.values != null) ...[
+                              const SizedBox(height: 8),
+                              FitText(
+                                presetName(text, underSlot!),
+                                size: 18,
+                                color: tones.onContainer,
+                                opacity: .8,
+                              ),
+                            ],
                           ],
                   ),
                 ),
@@ -508,7 +518,15 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
 }
 
 class _DeckDrag extends PanGestureRecognizer {
-  _DeckDrag({super.debugOwner});
+  _DeckDrag({super.debugOwner})
+    : super(
+        supportedDevices: const {
+          PointerDeviceKind.mouse,
+          PointerDeviceKind.touch,
+          PointerDeviceKind.stylus,
+          PointerDeviceKind.invertedStylus,
+        },
+      );
 
   @override
   bool hasSufficientGlobalDistanceToAccept(
