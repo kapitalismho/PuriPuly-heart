@@ -1,18 +1,19 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use puripuly_base::speech::{Block, Outcome, Position, SegmentId, Transcript};
+use puripuly_base::speech::{Block, LanguageRun, Outcome, Position, SegmentId, Transcript};
 use puripuly_base::{Channel, Failure, FailureCategory, Time};
 use puripuly_network::{Frame, SocketError, TransportError};
 use puripuly_recognition::{Manners, News, Order, Refusal, Speech};
 use serde_json::{Value, json};
 
 use crate::failure;
+use crate::language;
 use crate::pcm::pcm16;
 use crate::qwen::PROVIDER;
 use crate::wire::WireEvent;
 
-pub(crate) const MODEL: &str = "qwen-audio-3.1-asr-flash-streaming";
+pub(crate) const MODEL: &str = "qwen-audio-4-asr-streaming";
 pub(crate) const START_MS: u64 = 5_000;
 pub(crate) const REUSE_MS: u64 = 55_000;
 pub(crate) const CONNECTIONS: usize = 2;
@@ -42,6 +43,7 @@ pub(crate) enum Effect {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Wishes {
     pub(crate) channel: Channel,
+    pub(crate) detects: bool,
     pub(crate) hints: Vec<String>,
     pub(crate) hotwords: Vec<String>,
 }
@@ -79,6 +81,7 @@ struct Task {
     idle_ms: Option<u64>,
     stage: Stage,
     text: String,
+    languages: Vec<LanguageRun>,
     sentences: BTreeSet<i64>,
 }
 
@@ -91,9 +94,26 @@ impl Task {
     }
 
     fn transcript(&self) -> Transcript {
+        self.saying(self.text.as_str())
+    }
+
+    fn saying(&self, text: &str) -> Transcript {
         Transcript {
-            text: self.text.as_str().into(),
+            text: text.into(),
+            languages: self.languages.as_slice().into(),
             ..Transcript::default()
+        }
+    }
+
+    fn spoken_in(&mut self, from: usize, language: &str) {
+        let to = self.text.len();
+        match self.languages.last_mut() {
+            Some(run) if run.text.end == from && *run.language == *language => run.text.end = to,
+            _ if from < to => self.languages.push(LanguageRun {
+                text: from..to,
+                language: language.into(),
+            }),
+            _ => {}
         }
     }
 }
@@ -213,6 +233,7 @@ impl Machine {
                         ended: false,
                     },
                     text: String::new(),
+                    languages: Vec::new(),
                     sentences: BTreeSet::new(),
                 });
             }
@@ -368,7 +389,7 @@ impl Machine {
             }
             (Some("result-generated"), Stage::Running | Stage::Finishing) => {
                 let sentence = &message["payload"]["output"]["sentence"];
-                match read_sentence(task, sentence, self.wishes.channel) {
+                match read_sentence(task, sentence, &self.wishes) {
                     Ok(guess) => effects.extend(guess.map(Effect::News)),
                     Err(Disordered) => self.break_off(at, "qwen_socket_failed", effects),
                 }
@@ -569,6 +590,7 @@ pub(crate) fn run_task(wishes: &Wishes, task: &str) -> Frame {
         "max_sentence_silence": silence,
         "multi_threshold_mode_enabled": false,
         "heartbeat": true,
+        "intermediate_result_enabled": wishes.channel == Channel::Peer,
     });
     if !wishes.hints.is_empty() {
         parameters["language_hints"] = json!(wishes.hints);
@@ -601,27 +623,46 @@ fn finish_task(task: &str) -> Frame {
 
 struct Disordered;
 
+fn marks_before_spaces(live: &str) -> String {
+    let mut text = String::with_capacity(live.len());
+    let mut characters = live.chars();
+    while let Some(character) = characters.next() {
+        let mut ahead = characters.clone();
+        let mark = match (character, ahead.next(), ahead.next()) {
+            (' ', Some(','), Some(next)) if next.is_lowercase() || next.is_uppercase() => ',',
+            (' ', Some('.'), Some(next)) if next.is_uppercase() => '.',
+            _ => {
+                text.push(character);
+                continue;
+            }
+        };
+        text.extend([mark, ' ']);
+        characters.next();
+    }
+    text
+}
+
 fn read_sentence(
     task: &mut Task,
     sentence: &Value,
-    channel: Channel,
+    wishes: &Wishes,
 ) -> Result<Option<News>, Disordered> {
     if !sentence.is_object() || sentence["heartbeat"].as_bool() == Some(true) {
         return Ok(None);
     }
-    let guess = |text: String, settled: usize| News::Guess {
+    let guess = |task: &Task, text: &str, settled: usize| News::Guess {
         speech: Speech::Segment(task.segment),
-        transcript: Transcript {
-            text: text.into(),
-            ..Transcript::default()
-        },
+        transcript: task.saying(text),
         settled,
         early: false,
     };
     let text = sentence["text"].as_str();
     if sentence["sentence_end"].as_bool() != Some(true) {
-        let heard = text.filter(|text| channel == Channel::Peer && !text.trim().is_empty());
-        return Ok(heard.map(|text| guess(joined(&task.text, text), task.text.len())));
+        let heard = text.filter(|text| wishes.channel == Channel::Peer && !text.trim().is_empty());
+        return Ok(heard.map(|text| {
+            let text = joined(&task.text, &marks_before_spaces(text));
+            guess(task, &text, task.text.len())
+        }));
     }
     let number = match &sentence["sentence_id"] {
         Value::Number(number) => number.as_i64(),
@@ -636,11 +677,17 @@ fn read_sentence(
     if number < task.sentences.last().copied().unwrap_or(0) {
         return Err(Disordered);
     }
-    let whole = joined(&task.text, text);
-    let news = (!text.is_empty()).then(|| guess(whole.clone(), whole.len()));
+    let from = task.text.len();
     task.sentences.insert(number);
-    task.text = whole;
-    Ok(news)
+    task.text = joined(&task.text, text);
+    if let Some(language) = sentence["language"]
+        .as_str()
+        .filter(|_| wishes.detects)
+        .and_then(language::heard)
+    {
+        task.spoken_in(from, &language);
+    }
+    Ok((!text.is_empty()).then(|| guess(task, &task.text, task.text.len())))
 }
 
 fn joined(left: &str, right: &str) -> String {

@@ -76,6 +76,11 @@ pub(crate) fn qwen_audio(code: &str) -> Option<String> {
     QWEN_AUDIO.contains(&base.as_str()).then_some(base)
 }
 
+pub(crate) fn heard(code: &str) -> Option<String> {
+    let code = code.trim().to_lowercase();
+    (code == "zh" || language_info(&code).is_some()).then_some(code)
+}
+
 pub(crate) fn gemini(code: &str) -> Option<String> {
     let base = base(code);
     let (_, locale) = GEMINI.iter().find(|(language, _)| *language == base)?;

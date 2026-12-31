@@ -25,5 +25,5 @@
 ["max_tokens", false],
 ["headers", false]
 ],
-"languages": {"ko": "Korean", "ko-KR": "Korean", "zh-CN": "Chinese (Simplified)", "zh-TW": "Chinese (Traditional)", "zh-HK": "English", "pt-BR": "Portuguese", "EN-us": "English", "xx": "English", "": "English"}
+"languages": {"ko": "Korean", "ko-KR": "Korean", "zh": "Chinese", "zh-CN": "Chinese (Simplified)", "zh-TW": "Chinese (Traditional)", "zh-HK": "English", "pt-BR": "Portuguese", "EN-us": "English", "xx": "English", "": "English"}
 }

@@ -116,18 +116,18 @@ It works in many environments, including VRChat and Discord.
 
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
-| **Index-Translate 35B A3B** | Unlimited | Unlimited | 5,000 | 7,260 |
-| **Gemma 4 26B A4B + 31B** | 44,230 | 44,230 | 4,490 | 6,240 |
-| **DeepSeek V4.1 Flash (OpenRouter)** | 35,010 | 35,010 | 4,380 | 6,010 |
-| **DeepSeek V4.1 Flash (Official API)** | 22,050 | 22,050 | 4,080 | 5,460 |
-| **GPT-6 Luna** | 15,730 | 15,730 | 3,790 | 4,970 |
+| **Index-Translate 35B A3B** | Unlimited | Unlimited | 5,000 | 4,830 |
+| **Gemma 4 26B A4B + 31B** | 44,230 | 44,230 | 4,490 | 4,350 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | 35,010 | 35,010 | 4,380 | 4,240 |
+| **DeepSeek V4.1 Flash (Official API)** | 22,050 | 22,050 | 4,080 | 3,960 |
+| **GPT-6 Luna** | 15,730 | 15,730 | 3,790 | 3,690 |
 
 #### Other Models
 
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
-| **Gemma 4 E4B & 26B (Local)** | Unlimited | Unlimited | 5,000 | 7,260 |
-| **Qwen 3.8 Flash** | 16,740 | 16,740 | 3,850 | 5,060 |
+| **Gemma 4 E4B & 26B (Local)** | Unlimited | Unlimited | 5,000 | 4,830 |
+| **Qwen 3.8 Flash** | 16,740 | 16,740 | 3,850 | 3,750 |
 
 ### Cost per Utterance
 
@@ -135,18 +135,18 @@ It works in many environments, including VRChat and Discord.
 
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
-| **Index-Translate 35B A3B** | $0 | $0 | ~$0.0002 | ~$0.00014 |
-| **Gemma 4 26B A4B + 31B** | ~$0.00002 | ~$0.00002 | ~$0.0002 | ~$0.00016 |
-| **DeepSeek V4.1 Flash (OpenRouter)** | ~$0.00003 | ~$0.00003 | ~$0.0002 | ~$0.00017 |
-| **DeepSeek V4.1 Flash (Official API)** | ~$0.00005 | ~$0.00005 | ~$0.0002 | ~$0.00018 |
-| **GPT-6 Luna** | ~$0.00006 | ~$0.00006 | ~$0.0003 | ~$0.00020 |
+| **Index-Translate 35B A3B** | $0 | $0 | ~$0.0002 | ~$0.00021 |
+| **Gemma 4 26B A4B + 31B** | ~$0.00002 | ~$0.00002 | ~$0.0002 | ~$0.00023 |
+| **DeepSeek V4.1 Flash (OpenRouter)** | ~$0.00003 | ~$0.00003 | ~$0.0002 | ~$0.00024 |
+| **DeepSeek V4.1 Flash (Official API)** | ~$0.00005 | ~$0.00005 | ~$0.0002 | ~$0.00025 |
+| **GPT-6 Luna** | ~$0.00006 | ~$0.00006 | ~$0.0003 | ~$0.00027 |
 
 #### Other Models
 
 | LLM \ ASR | Local ASR | Cloud Free Tier ASR | Soniox | Qwen Audio |
 |---|---|---|---|---|
-| **Gemma 4 E4B & 26B (Local)** | $0 | $0 | ~$0.0002 | ~$0.00014 |
-| **Qwen 3.8 Flash** | ~$0.00006 | ~$0.00006 | ~$0.0003 | ~$0.00020 |
+| **Gemma 4 E4B & 26B (Local)** | $0 | $0 | ~$0.0002 | ~$0.00021 |
+| **Qwen 3.8 Flash** | ~$0.00006 | ~$0.00006 | ~$0.0003 | ~$0.00027 |
 
 *   *Based on (Input 400 tokens + Output 12 tokens) × 1.2 avg LLM calls per utterance.*
 *   *Uses per Dollar is derived from the un-rounded values in the Cost per Utterance table.*
@@ -154,7 +154,7 @@ It works in many environments, including VRChat and Discord.
 *   *Assumed cache hit rates (share of input tokens served from cache): DeepSeek V4.1 Flash 65% on OpenRouter and 50% on the official API, Gemma 4 50%, GPT-6 Luna 70%.*
 *   *GPT-6 Luna uses OpenAI API pricing; when connected through ChatGPT, it uses your Codex limits instead of API charges.*
 *   *Qwen API costs are based on the Beijing region with no cache discount assumed.*
-*   *Pricing as of December 30, 2026.*
+*   *Pricing as of December 31, 2026.*
 
 ### Free Credits
 
@@ -163,7 +163,7 @@ It works in many environments, including VRChat and Discord.
 | **Deepgram** | $200 | None | No card required |
 | **ElevenLabs** | 10,000 credits | Monthly reset | No card required |
 | **Gemini Transcribe Live 1** | Free tier | None | Practically unlimited on the free tier |
-| **Alibaba Cloud** | 1M tokens per model | 90 days | Singapore region |
+| **Alibaba Cloud** | 1M tokens per model, 10 hours for Qwen Audio | 90 days | Singapore region |
 | **Alibaba Cloud** | ¥300 | 1 year | Students in China |
 
 ---

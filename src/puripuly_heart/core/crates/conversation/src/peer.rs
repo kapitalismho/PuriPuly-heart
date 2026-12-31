@@ -1541,6 +1541,9 @@ impl Passage {
         }
         self.text.push_str(between);
         self.text.push_str(&next.text);
+        if self.language != next.language {
+            self.language = None;
+        }
         if self.mark != Mark::Undivided {
             if self.mark.speaker().is_none() {
                 self.voice = next.voice;
