@@ -60,15 +60,15 @@ https://github.com/user-attachments/assets/74e46802-95b4-41e6-bed0-4405fd01c8d6
 ## Why PuriPuly?
 
 <p>
-<img src="../images/performance/overall.png" alt="Средний штраф за ошибки на предложение, чем ниже, тем лучше. Модели, доступные в PuriPuly: GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72. Другие: Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q8 6.80, Google Translate 7.45. Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров, оценка Gemba MQM. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
+<img src="../images/performance/overall.png" alt="Средний штраф за ошибки на предложение, чем ниже, тем лучше. Модели, доступные в PuriPuly: GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72. Другие: Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q4 6.65, Google Translate 7.45. Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров, оценка Gemba MQM. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
 </p>
 
 <p>
-<img src="../images/performance/free.png" alt="Средний штраф за ошибки на предложение для бесплатных вариантов, чем ниже, тем лучше. Кратность указана относительно Index-Translate в PuriPuly. PuriPuly: Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×). Другие: VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q8 6.80 (4.5×), Google Translate 7.45 (5.0×). Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров, оценка Gemba MQM. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
+<img src="../images/performance/free.png" alt="Средний штраф за ошибки на предложение для бесплатных вариантов, чем ниже, тем лучше. Кратность указана относительно Index-Translate в PuriPuly. PuriPuly: Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×). Другие: VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q4 6.65 (4.5×), Google Translate 7.45 (5.0×). Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров, оценка Gemba MQM. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
 </p>
 
 <p>
-<img src="../images/performance/natural.png" alt="Доля переводов с оценкой естественности 5 из 5, чем выше, тем лучше. Модели, доступные в PuriPuly: GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%. Другие: DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%. Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
+<img src="../images/performance/natural.png" alt="Доля переводов с оценкой естественности 5 из 5, чем выше, тем лучше. Модели, доступные в PuriPuly: GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%. Другие: DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q4 3%. Перевод с корейского на английский, японский и упрощённый китайский, 216 многоходовых примеров. Модель-оценщик: Claude Opus 5.6 (high reasoning effort)." />
 </p>
 
 Полные результаты — [здесь](https://github.com/kapitalismho/korean-llm-context-translation-benchmark).

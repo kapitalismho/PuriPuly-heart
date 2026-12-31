@@ -59,15 +59,15 @@ PuriPulyを通じて他の外国人の友達と実際に交流している様子
 ## Why PuriPuly?
 
 <p>
-<img src="../images/performance/overall.png" alt="文あたりの平均エラーペナルティ。低いほど良い。PuriPulyで使用できるモデル：GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72。その他：Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q8 6.80, Google Translate 7.45。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル、Gemba MQM評価。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
+<img src="../images/performance/overall.png" alt="文あたりの平均エラーペナルティ。低いほど良い。PuriPulyで使用できるモデル：GPT-6 Luna 0.19, DeepSeek V4.1 Flash 0.65, Gemma 4 26B A4B 0.76, Index-Translate 35B A3B 1.49, Gemma 4 E4B QAT Q4 2.24, Gemini 4 Live Translate 3.72。その他：Papago 4.56, DeepL 5.85, PLaMo 3 Translate 0.8B Q4 6.54, Hy-MT3 1.8B Q4 6.65, Google Translate 7.45。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル、Gemba MQM評価。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
 </p>
 
 <p>
-<img src="../images/performance/free.png" alt="無料オプションの文あたりの平均エラーペナルティ。低いほど良い。倍率はPuriPulyのIndex-Translateが基準。PuriPuly：Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×)。その他：VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q8 6.80 (4.5×), Google Translate 7.45 (5.0×)。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル、Gemba MQM評価。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
+<img src="../images/performance/free.png" alt="無料オプションの文あたりの平均エラーペナルティ。低いほど良い。倍率はPuriPulyのIndex-Translateが基準。PuriPuly：Index-Translate 35B A3B 1.49 (1.0×), Gemma 4 E4B QAT Q4 2.24 (1.5×), Gemini 4 Live Translate 3.72 (2.5×)。その他：VRCLS 4.63 (3.1×), DeepL 5.85 (3.9×), PLaMo 3 Translate 0.8B Q4 6.54 (4.4×), Hy-MT3 1.8B Q4 6.65 (4.5×), Google Translate 7.45 (5.0×)。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル、Gemba MQM評価。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
 </p>
 
 <p>
-<img src="../images/performance/natural.png" alt="自然さが5点満点中5点と評価された翻訳の割合。高いほど良い。PuriPulyで使用できるモデル：GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%。その他：DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q8 2%。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
+<img src="../images/performance/natural.png" alt="自然さが5点満点中5点と評価された翻訳の割合。高いほど良い。PuriPulyで使用できるモデル：GPT-6 Luna 59%, Gemma 4 26B A4B 58%, Index-Translate 35B A3B 36%, DeepSeek V4.1 Flash 28%, Gemma 4 E4B QAT Q4 24%, Gemini 4 Live Translate 8%。その他：DeepL 11%, PLaMo 3 Translate 0.8B Q4 8%, Google Translate 4%, Papago 3%, Hy-MT3 1.8B Q4 3%。韓国語から英語、日本語、中国語（簡体字）への翻訳、216件のマルチターンサンプル。評価モデル：Claude Opus 5.6 (high reasoning effort)。" />
 </p>
 
 全体の実験結果は[こちら](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)を参照してください。
