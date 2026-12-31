@@ -154,7 +154,7 @@ pub fn settings_choices(base: Base<'_>, settings: &Settings, offered: Offered<'_
                 "deepgram": ["nova-3"],
                 "gemini_transcribe": [GEMINI_TRANSCRIBE_MODEL],
                 "elevenlabs_scribe": [ELEVENLABS_SCRIBE_MODEL],
-                "qwen_audio": ["qwen-audio-3.1-asr-flash-streaming"],
+                "qwen_audio": ["qwen-audio-4-asr-streaming"],
                 "soniox": ["stt-rt-v6"],
             },
         },

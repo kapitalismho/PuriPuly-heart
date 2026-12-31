@@ -63,6 +63,7 @@ impl Qwen {
     fn wishes(&self, channel: Channel, words: &[String], source: &SourceLanguage) -> Wishes {
         Wishes {
             channel,
+            detects: matches!(source, SourceLanguage::Detected { .. }),
             hints: language::hints(source, MOST_HINTS, language::qwen_audio),
             hotwords: words.to_vec(),
         }

@@ -16,7 +16,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -24,6 +24,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "ar"
      ]
@@ -49,7 +50,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -57,6 +58,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "bg"
      ]
@@ -82,14 +84,15 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
      "semantic_punctuation_enabled": false,
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
-     "heartbeat": true
+     "heartbeat": true,
+     "intermediate_result_enabled": true
     },
     "input": {}
    }
@@ -112,7 +115,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -120,6 +123,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "cs"
      ]
@@ -145,7 +149,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -153,6 +157,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "da"
      ]
@@ -178,7 +183,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -186,6 +191,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "de"
      ]
@@ -211,7 +217,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -219,6 +225,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "el"
      ]
@@ -244,7 +251,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -252,6 +259,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "en"
      ]
@@ -277,7 +285,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -285,6 +293,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "es"
      ]
@@ -310,14 +319,15 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
      "semantic_punctuation_enabled": false,
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
-     "heartbeat": true
+     "heartbeat": true,
+     "intermediate_result_enabled": true
     },
     "input": {}
    }
@@ -340,7 +350,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -348,6 +358,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "fi"
      ]
@@ -373,7 +384,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -381,6 +392,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "fr"
      ]
@@ -406,7 +418,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -414,6 +426,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "hi"
      ]
@@ -439,7 +452,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -447,6 +460,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "hu"
      ]
@@ -472,7 +486,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -480,6 +494,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "id"
      ]
@@ -505,7 +520,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -513,6 +528,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "it"
      ]
@@ -538,7 +554,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -546,6 +562,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "ja"
      ]
@@ -571,7 +588,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -579,6 +596,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "ko"
      ]
@@ -604,14 +622,15 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
      "semantic_punctuation_enabled": false,
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
-     "heartbeat": true
+     "heartbeat": true,
+     "intermediate_result_enabled": true
     },
     "input": {}
    }
@@ -634,14 +653,15 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
      "semantic_punctuation_enabled": false,
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
-     "heartbeat": true
+     "heartbeat": true,
+     "intermediate_result_enabled": true
     },
     "input": {}
    }
@@ -664,7 +684,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -672,6 +692,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "ms"
      ]
@@ -697,7 +718,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -705,6 +726,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "nl"
      ]
@@ -730,7 +752,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -738,6 +760,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "no"
      ]
@@ -763,7 +786,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -771,6 +794,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "pl"
      ]
@@ -796,7 +820,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -804,6 +828,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "pt"
      ]
@@ -829,7 +854,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -837,6 +862,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "ro"
      ]
@@ -862,7 +888,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -870,6 +896,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "ru"
      ]
@@ -895,7 +922,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -903,6 +930,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "sk"
      ]
@@ -928,7 +956,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -936,6 +964,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "sv"
      ]
@@ -961,7 +990,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -969,6 +998,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "th"
      ]
@@ -994,14 +1024,15 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
      "semantic_punctuation_enabled": false,
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
-     "heartbeat": true
+     "heartbeat": true,
+     "intermediate_result_enabled": true
     },
     "input": {}
    }
@@ -1024,14 +1055,15 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
      "semantic_punctuation_enabled": false,
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
-     "heartbeat": true
+     "heartbeat": true,
+     "intermediate_result_enabled": true
     },
     "input": {}
    }
@@ -1054,7 +1086,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1062,6 +1094,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "vi"
      ]
@@ -1087,7 +1120,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1095,6 +1128,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "zh"
      ]
@@ -1120,7 +1154,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1128,6 +1162,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "zh"
      ]
@@ -1160,7 +1195,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1168,6 +1203,7 @@
      "max_sentence_silence": 6000,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": false,
      "language_hints": [
       "ar"
      ],
@@ -1205,7 +1241,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1213,6 +1249,7 @@
      "max_sentence_silence": 6000,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": false,
      "language_hints": [
       "bg"
      ],
@@ -1250,7 +1287,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1258,6 +1295,7 @@
      "max_sentence_silence": 6000,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": false,
      "vocabulary": {
       "PuriPuly": 4,
       "푸리풀리": 4,
@@ -1286,7 +1324,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1294,6 +1332,7 @@
      "max_sentence_silence": 6000,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": false,
      "language_hints": [
       "ko"
      ]
@@ -1326,7 +1365,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1334,6 +1373,7 @@
      "max_sentence_silence": 6000,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": false,
      "language_hints": [
       "ko"
      ],
@@ -1436,7 +1476,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1444,6 +1484,7 @@
      "max_sentence_silence": 6000,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": false,
      "language_hints": [
       "ko"
      ],
@@ -1543,7 +1584,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1551,6 +1592,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "ko"
      ]
@@ -1584,7 +1626,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1592,6 +1634,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "en",
       "ja",
@@ -1623,7 +1666,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1631,6 +1674,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "ru"
      ]
@@ -1656,7 +1700,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1664,6 +1708,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "en"
      ]
@@ -1690,7 +1735,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1698,6 +1743,7 @@
      "max_sentence_silence": 6000,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": false,
      "language_hints": [
       "en"
      ]
@@ -1723,7 +1769,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1731,6 +1777,7 @@
      "max_sentence_silence": 800,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": true,
      "language_hints": [
       "en"
      ]
@@ -1757,7 +1804,7 @@
     "task_group": "audio",
     "task": "asr",
     "function": "recognition",
-    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "model": "qwen-audio-4-asr-streaming",
     "parameters": {
      "format": "pcm",
      "sample_rate": 16000,
@@ -1765,6 +1812,7 @@
      "max_sentence_silence": 6000,
      "multi_threshold_mode_enabled": false,
      "heartbeat": true,
+     "intermediate_result_enabled": false,
      "language_hints": [
       "en"
      ]

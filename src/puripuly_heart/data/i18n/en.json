@@ -526,7 +526,7 @@
   "local_stt.model.tinyasr-th-lo": "TinyASR Thai",
   "local_stt.model.tinyasr-tr-az": "TinyASR Turkish",
   "local_stt.model.tinyasr-vi": "TinyASR Vietnamese",
-  "provider.qwen_audio": "Qwen Audio 3.1",
+  "provider.qwen_audio": "Qwen Audio 4",
   "provider.qwen_audio.description": "Good at recognizing Chinese",
   "provider.custom_offline": "Custom ASR (Offline)",
   "provider.custom_realtime": "Custom ASR (Realtime)",

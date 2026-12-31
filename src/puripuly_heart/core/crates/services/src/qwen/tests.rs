@@ -20,6 +20,7 @@ const SPOKEN: &[f32] = &[0.0; 512];
 fn wishes(channel: Channel) -> Wishes {
     Wishes {
         channel,
+        detects: false,
         hints: Vec::new(),
         hotwords: Vec::new(),
     }
@@ -60,7 +61,11 @@ struct Room {
 
 impl Room {
     fn new(channel: Channel) -> Self {
-        let mut machine = Machine::new(wishes(channel), &"0".repeat(32));
+        Self::with(wishes(channel))
+    }
+
+    fn with(wishes: Wishes) -> Self {
+        let mut machine = Machine::new(wishes, &"0".repeat(32));
         let Effect::Connect(line) = machine.begin() else {
             panic!("no connection was opened");
         };
@@ -190,6 +195,102 @@ fn answers_become_the_text_python_makes_of_them() {
             let left: Vec<_> = expected.filter(|told| told["keeps"] != true).collect();
             assert!(left.is_empty(), "{left:?} {place}");
         }
+    }
+}
+
+#[test]
+fn a_heard_language_is_told_of_its_sentence() {
+    type Said = &'static [(&'static str, Option<&'static str>)];
+    type Runs = &'static [(&'static str, &'static str)];
+    let cases: [(bool, Said, Runs); 10] = [
+        (
+            true,
+            &[("Hello.", Some("en")), ("How are you?", Some(" EN "))],
+            &[("Hello. How are you?", "en")],
+        ),
+        (
+            true,
+            &[("Hello.", Some("en")), ("반가워요.", Some("ko"))],
+            &[("Hello.", "en"), ("반가워요.", "ko")],
+        ),
+        (true, &[("你好。", Some("zh"))], &[("你好。", "zh")]),
+        (true, &[("Okay, wow.", Some("fil"))], &[]),
+        (true, &[("Hello.", Some("unknown"))], &[]),
+        (true, &[("Hello.", Some(""))], &[]),
+        (true, &[("Hello.", None)], &[]),
+        (
+            true,
+            &[("Hello.", Some("en")), ("Hm.", None)],
+            &[("Hello.", "en")],
+        ),
+        (
+            true,
+            &[("Hm.", None), ("Hello.", Some("en"))],
+            &[(" Hello.", "en")],
+        ),
+        (false, &[("Hello.", Some("ko"))], &[]),
+    ];
+    for (detects, said, expected) in cases {
+        let mut room = Room::with(Wishes {
+            detects,
+            ..wishes(Channel::Peer)
+        });
+        let task = room.asked(1);
+        room.event(says(room.line, "task-started", &task));
+        for (number, (text, language)) in said.iter().enumerate() {
+            let message = json!({
+                "header": {"event": "result-generated", "task_id": task},
+                "payload": {"output": {"sentence": {
+                    "sentence_id": number + 1,
+                    "sentence_end": true,
+                    "text": text,
+                    "language": language,
+                }}},
+            });
+            room.event(heard(room.line, &message));
+        }
+        room.event(end(1));
+        let told = news(room.event(says(room.line, "task-finished", &task)));
+        let [
+            News::Closed {
+                outcome: Outcome::Final(transcript),
+                ..
+            },
+        ] = &told[..]
+        else {
+            panic!("{told:?}");
+        };
+        let runs = transcript.languages.iter();
+        let runs: Vec<_> = runs
+            .map(|run| (&transcript.text[run.text.clone()], &*run.language))
+            .collect();
+        assert_eq!(runs, expected, "{said:?}");
+    }
+}
+
+#[test]
+fn only_live_text_gets_its_swapped_marks_and_spaces_back() {
+    let mut room = Room::new(Channel::Peer);
+    let task = room.asked(1);
+    room.event(says(room.line, "task-started", &task));
+    for (said, ended, expected) in [
+        ("Yeah ,sounds good .Next", false, "Yeah, sounds good. Next"),
+        ("Take .5 mg of .com", false, "Take .5 mg of .com"),
+        ("I use .NET.", true, "I use .NET."),
+    ] {
+        let message = json!({
+            "header": {"event": "result-generated", "task_id": task},
+            "payload": {"output": {"sentence": {
+                "sentence_id": 1,
+                "sentence_end": ended,
+                "text": said,
+            }}},
+        });
+        let told = news(room.event(heard(room.line, &message)));
+        let [News::Guess { transcript, .. }] = &told[..] else {
+            panic!("{told:?}");
+        };
+        assert_eq!(&*transcript.text, expected);
     }
 }
 

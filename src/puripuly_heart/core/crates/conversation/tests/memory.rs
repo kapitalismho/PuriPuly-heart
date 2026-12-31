@@ -277,6 +277,72 @@ fn the_history_drops_the_outer_spaces_a_caption_keeps() {
     assert_eq!(turns.next_back(), Some(("Hello", &runs[..])));
 }
 
+#[test]
+fn a_caption_joined_from_two_languages_is_translated_from_neither() {
+    let recognizer = Arc::new(Recognizer {
+        provider: "qwen_audio".into(),
+        revision: 0,
+        source: SourceLanguage::Detected {
+            expected: Arc::default(),
+        },
+    });
+    let said = |text: &str, language: &str| Transcript {
+        text: text.into(),
+        languages: [LanguageRun {
+            text: 0..text.len(),
+            language: language.into(),
+        }]
+        .into(),
+        ..Transcript::default()
+    };
+    for (second, language, expected) in [
+        ("tomorrow is fine.", "en", "en"),
+        ("明日行きます。", "ja", "auto"),
+    ] {
+        let mut talk = Talk::new();
+        let mut detecting = Arc::unwrap_or_clone(settings("ko", true));
+        detecting.peer.detected = true;
+        conversation_of(&mut talk, Time::ZERO, Event::Configured(detecting.into()));
+        let mut hears = |number: u64, at: u64, text: &str, language: &str| {
+            let speech = SpeechId::Segment(SegmentId {
+                channel: Channel::Peer,
+                number,
+            });
+            let guess = Recognized::Guess {
+                speech,
+                recognizer: recognizer.clone(),
+                transcript: Transcript {
+                    text: text.into(),
+                    ..Transcript::default()
+                },
+                settled: 0,
+                early: false,
+                at: Time(at),
+            };
+            let closed = Recognized::Closed {
+                speech,
+                recognizer: recognizer.clone(),
+                outcome: Outcome::Final(said(text, language)),
+                joined: Vec::new(),
+                voiced_to: None,
+                at: Time(at + 300),
+            };
+            conversation_of(&mut talk, Time(at), Event::Recognized(guess));
+            let effects = conversation_of(&mut talk, Time(at + 300), Event::Recognized(closed));
+            let request = effects.into_iter().find_map(|effect| match effect {
+                Effect::Translate(request) => Some(request),
+                _ => None,
+            });
+            request.expect("a request").source
+        };
+        assert_eq!(&*hears(1, 0, "Well,", "en").language, "en");
+        let source = hears(2, 1_000, second, language);
+        assert!(source.text.starts_with("Well,"), "{source:?}");
+        assert!(source.text.ends_with(second), "{source:?}");
+        assert_eq!(&*source.language, expected);
+    }
+}
+
 fn conversation_of(talk: &mut Talk, at: Time, event: Event) -> Vec<Effect> {
     talk.conversation.on_event(at, event)
 }

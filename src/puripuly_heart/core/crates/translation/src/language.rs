@@ -42,5 +42,8 @@ pub fn supported(code: &str) -> Option<(&'static str, &'static str)> {
 }
 
 pub fn name(code: &str) -> &'static str {
+    if code == "zh" {
+        return "Chinese";
+    }
     supported(code).map_or("English", |(_, name)| name)
 }

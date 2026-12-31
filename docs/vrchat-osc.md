@@ -97,7 +97,7 @@
 | 9 | Custom Speech Recognition (Realtime) |
 | 10 | Gemini Transcribe (Live) |
 | 11 | ElevenLabs Scribe |
-| 12 | Qwen Audio 3.1 ASR Flash Streaming |
+| 12 | Qwen Audio 4 ASR Streaming |
 | 13 | Free cloud ASR auto-selection (ElevenLabs Scribe → Gemini → Deepgram) |
 | 14 | Fun-ASR-Nano-2512 (Chinese) |
 | 15 | Retired: Fun-ASR-MLT-Nano-2512 |
