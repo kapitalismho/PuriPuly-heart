@@ -67,21 +67,21 @@ async fn two_of_ours_share_and_stop_sharing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs PURIPULY_NODE and `npm ci` in native/p2p"]
+#[ignore = "needs PURIPULY_NODE and `npm ci` in tests/node_helper"]
 async fn ours_shares_with_the_node_helper() {
     let network = Network::of_node();
     share(network.ours_program(), network.node_program()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs PURIPULY_NODE and `npm ci` in native/p2p"]
+#[ignore = "needs PURIPULY_NODE and `npm ci` in tests/node_helper"]
 async fn the_node_helper_shares_with_ours() {
     let network = Network::of_node();
     share(network.node_program(), network.ours_program()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs PURIPULY_NODE and `npm ci` in native/p2p"]
+#[ignore = "needs PURIPULY_NODE and `npm ci` in tests/node_helper"]
 async fn two_node_helpers_share() {
     let network = Network::of_node();
     share(network.node_program(), network.node_program()).await;

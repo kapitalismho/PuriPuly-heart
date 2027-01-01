@@ -7,16 +7,14 @@ python scripts/protocol/two_homes.py --scene evening             the friend come
                                                                  line fails twice, the address changes
 python scripts/protocol/two_homes.py --scene room                they meet in a VRChat room instead
 
-It needs WSL with a Linux that has ip, nft, python3, node and cargo, `npm ci` done in native/p2p, and
-scripts/ci/stage-p2p-helper.ps1 run once, unless --core lies in the folder of an installed app. The
-cores run on Windows as usual. Only their helper for Direct Link runs in Linux, in a network of its
-own that has no way to the real one, see homes/lab.py. The first name in --who is Ada's, who invites
-and waits, the second is Bob's, who joins.
+It needs WSL with a Linux that has ip, nft, python3, node and cargo, and `npm ci` done in
+src/puripuly_heart/core/crates/link/tests/node_helper. The cores run on Windows as usual. Only their
+helper for Direct Link runs in Linux, in a network of its own that has no way to the real one, see
+homes/lab.py. The first name in --who is Ada's, who invites and waits, the second is Bob's, who
+joins.
 
-"node" is native/p2p/helper.cjs. The core gets no setting for it: it runs from a folder laid out
-like an installed app and starts what is packaged there, p2p\\node.exe with p2p\\helper.cjs. Only
-that script is another one, homes/packaged_helper.cjs, which starts the real one in the home. "rust"
-is this repository's own helper built for Linux, which the core has to be told to use.
+"rust" is the helper the app starts, built for Linux. "node" is the helper.cjs that shipped up to
+3.1.0, which people who have not updated still run.
 
 Ada and Bob each say their sentence every few seconds. Their speakers play another sentence, which
 stands for the game's sound: it must be translated while Direct Link is down, and must not be while
@@ -34,7 +32,7 @@ ordinary   a connection keeps its port, only whoever was written to may answer, 
 random     the same, but every destination sees another port
 double     an ordinary router behind another ordinary router
 provider   both homes share the provider's address; "closed": and it does not lead back inside
-one-home   both PCs behind one ordinary router
+one-home   both PCs behind one ordinary router, or a random one
 """
 
 from __future__ import annotations
@@ -58,9 +56,10 @@ from client import CORE, ROOT, RUST
 from replay import Play, no_internet
 
 HOMES_FOLDER = ROOT / "scripts/protocol/homes"
-STAGED = ROOT / "build/p2p"
+NODE_HELPER = RUST / "crates/link/tests/node_helper"
 WSL = str(Path(os.environ.get("SYSTEMROOT", "")) / "System32/wsl.exe")
 FOLDER = "/var/tmp/puripuly-homes"
+LIBRARIES = ("data-encoding", "hmac", "libudx", "peeroxide", "sha2")
 
 ORDINARY = {"ports": "kept", "hairpin": False, "forgets": 30}
 RANDOM = {**ORDINARY, "ports": "random"}
@@ -75,11 +74,13 @@ HOMES: dict[str, dict[str, Any]] = {
     "provider": {"ada": ORDINARY, "bob": ORDINARY, "provider": {**ORDINARY, "hairpin": True}},
     "provider-closed": {"ada": ORDINARY, "bob": ORDINARY, "provider": ORDINARY},
     "one-home": {"ada": ORDINARY, "bob": "with ada"},
+    "one-home-random": {"ada": RANDOM, "bob": "with ada"},
+    "provider-random": {"ada": RANDOM, "bob": ORDINARY, "provider": {**ORDINARY, "hairpin": True}},
 }
 UNJOINABLE = ("random-random", "provider-closed")
 PAIRS = ("rust-rust", "rust-node", "node-rust", "node-node")
 
-APART = ["direct: never"]
+APART = (["direct: never"], ["direct in the room: never"])
 ADDRESSES = {"ada": "192.168.1.10", "bob": "192.168.1.11"}
 ENTERS = 10.0
 CONNECTS = 60.0
@@ -125,6 +126,8 @@ def build_core() -> None:
 
 def prepare() -> None:
     """Copies the Node helper and builds this repository's helper for Linux."""
+    manifest = (RUST / "crates/link/Cargo.toml").read_text(encoding="utf-8").splitlines()
+    libraries = "\n".join(line for line in manifest if line.startswith(LIBRARIES))
     crate = f"""[package]
 name = "homes-helper"
 version = "0.0.0"
@@ -134,14 +137,12 @@ edition = "2024"
 name = "rust"
 path = "{in_linux(HOMES_FOLDER / "helper.rs")}"
 
+[profile.release]
+panic = "abort"
+
 [dependencies]
-data-encoding = "2.11"
-hmac = "0.13"
-libudx = "=1.8.3"
-peeroxide = "=1.8.3"
-peeroxide-dht = "=1.8.3"
+{libraries}
 serde_json = {{ version = "1", features = ["preserve_order"] }}
-sha2 = "0.11"
 tokio = {{ version = "1", features = ["full"] }}
 """
     script = f"""set -e
@@ -152,31 +153,13 @@ cp '{in_linux(RUST / "Cargo.lock")}' Cargo.lock
 export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME={FOLDER}/cargo CARGO_TARGET_DIR={FOLDER}/target
 cargo build --quiet --release
 cp {FOLDER}/target/release/rust {FOLDER}/helpers/rust
-rm -rf {FOLDER}/p2p
-cp -r '{in_linux(ROOT / "native/p2p")}' {FOLDER}/p2p
+rm -rf {FOLDER}/node_helper
+cp -r '{in_linux(NODE_HELPER)}' {FOLDER}/node_helper
 """
     building = linux(["bash", "-c", script], stdin=subprocess.PIPE)
     building.communicate(crate.encode())
     if building.returncode:
         raise SystemExit("the helper could not be built for Linux")
-
-
-def lay_out(core: Path, folder: Path, way: list[str]) -> Path:
-    """The app's folder as Setup leaves it, without copying it, and with a p2p that leads home."""
-    packaged = core.parent / "p2p"
-    if packaged.is_dir():
-        others = shutil.ignore_patterns(packaged.name)
-        shutil.copytree(core.parent, folder, ignore=others, copy_function=os.link)
-    else:
-        packaged = STAGED
-        folder.mkdir()
-        os.link(core, folder / core.name)
-    helper = folder / "p2p"
-    helper.mkdir()
-    os.link(packaged / "node.exe", helper / "node.exe")
-    shutil.copy(HOMES_FOLDER / "packaged_helper.cjs", helper / "helper.cjs")
-    (helper / "home.json").write_text(json.dumps(way), encoding="utf-8")
-    return folder / core.name
 
 
 class Lab:
@@ -244,9 +227,7 @@ class Lab:
 
 
 class Person(Play):
-    def __init__(self, who: str, core: Path, directory: Path, kind: str, helper: list[str]) -> None:
-        if kind == "node":
-            core = lay_out(core, directory / "app", helper)
+    def __init__(self, who: str, core: Path, directory: Path, helper: list[str]) -> None:
         mine, game = SENTENCES[who]
         recording = {
             "microphone": [3.0, mine, 5.0] * 80,
@@ -262,9 +243,7 @@ class Person(Play):
         self.chatbox: list[tuple[float, str]] = []
         self._packets = 0
         self._known: set[str] = set()
-        self._environment.pop("PURIPULY_STAND_IN_LINK", None)
-        if kind != "node":
-            self._environment["PURIPULY_STAND_IN_LINK"] = json.dumps(helper)
+        self._environment["PURIPULY_STAND_IN_LINK"] = json.dumps(helper)
 
     @asynccontextmanager
     async def living(self) -> AsyncIterator[Person]:
@@ -554,19 +533,14 @@ async def run(
 ) -> Findings:
     found = Findings()
     kinds = who.split("-")
-    installed = (core.parent / "p2p").is_dir()
-    folder = tempfile.TemporaryDirectory(
-        prefix="two-homes-",
-        dir=None if installed else ROOT / "build",
-        ignore_cleanup_errors=True,
-    )
+    folder = tempfile.TemporaryDirectory(prefix="two-homes-", ignore_cleanup_errors=True)
     with folder as directory:
         async with Lab(homes, number) as lab:
             people = []
             for name, kind in zip(("ada", "bob"), kinds, strict=True):
                 (Path(directory) / name).mkdir()
                 helper = lab.helper(name, kind)
-                people.append(Person(name, core, Path(directory) / name, kind, helper))
+                people.append(Person(name, core, Path(directory) / name, helper))
             ada, bob = people
             try:
                 async with ada.living(), bob.living():
@@ -618,7 +592,7 @@ async def run_all(arguments: argparse.Namespace) -> bool:
     await asyncio.gather(*(in_turn(n, *one) for n, one in enumerate(runs)))
     if arguments.report:
         arguments.report.write_text(json.dumps(results, ensure_ascii=False, indent=1), "utf-8")
-    never = [one for one in results if one["homes"] in UNJOINABLE and one["wrong"] == APART]
+    never = [one for one in results if one["homes"] in UNJOINABLE and one["wrong"] in APART]
     apart = [one["homes"] for one in never if one["who"] == "node-node"]
     impossible = [one for one in never if one["homes"] in apart]
     wrong = [one for one in results if one["wrong"] and one not in impossible]

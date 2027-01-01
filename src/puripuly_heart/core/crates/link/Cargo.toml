@@ -14,9 +14,9 @@ getrandom = "0.4"
 hmac = "0.13"
 if-addrs = "0.15"
 log.workspace = true
-libudx = "=1.8.3"
-peeroxide = "=1.8.3"
-peeroxide-dht = "=1.8.3"
+libudx = { git = "https://github.com/kapitalismho/peeroxide", rev = "363cae09843b7e571422baa69a09f7469370c66f" }
+peeroxide = { git = "https://github.com/kapitalismho/peeroxide", rev = "363cae09843b7e571422baa69a09f7469370c66f" }
+peeroxide-dht = { git = "https://github.com/kapitalismho/peeroxide", rev = "363cae09843b7e571422baa69a09f7469370c66f" }
 puripuly-base.workspace = true
 puripuly-child.workspace = true
 serde_json.workspace = true
