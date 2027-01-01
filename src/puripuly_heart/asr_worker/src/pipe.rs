@@ -206,8 +206,7 @@ fn work(orders: mpsc::Receiver<Work>, output: &Mutex<impl Write>) -> io::Result<
                     &backend,
                     channel.as_deref(),
                     threads,
-                    &CancelToken::new(),
-                    |phase, _| {
+                    |phase| {
                         let _ = tell(output, &News::Loading(phase));
                     },
                 );
@@ -222,7 +221,7 @@ fn work(orders: mpsc::Receiver<Work>, output: &Mutex<impl Write>) -> io::Result<
                 language,
                 samples,
                 token,
-            } => match engine.transcribe(&channel, &samples, language, &token, |_| {}) {
+            } => match engine.transcribe(&channel, &samples, language, &token) {
                 Ok(result) => News::Recognized {
                     id,
                     text: result.text,
@@ -230,7 +229,7 @@ fn work(orders: mpsc::Receiver<Work>, output: &Mutex<impl Write>) -> io::Result<
                     audio_seconds: result.audio_seconds,
                     decode_seconds: result.decode_seconds,
                 },
-                Err(failure) => News::failed(Some(id), &failure.error),
+                Err(error) => News::failed(Some(id), &error),
             },
         };
         tell(output, &news)?;
@@ -344,14 +343,18 @@ mod tests {
     }
 
     #[test]
-    fn a_request_without_a_model_is_refused_and_a_closed_input_ends_the_worker() {
-        let mut output = Vec::new();
-        let input = b"{\"recognize\":{\"id\":3,\"channel\":\"peer\",\"language\":null,\"samples\":1}}\n\0\0\0\0";
-        serve(input.as_slice(), &mut output).unwrap();
-        assert_eq!(
-            String::from_utf8(output).unwrap(),
-            "{\"failed\":{\"id\":3,\"code\":\"channel_rejected\",\"native_reason\":null,\"native_status\":null}}\n"
-        );
+    fn a_request_without_a_model_or_sound_is_refused_and_a_closed_input_ends_the_worker() {
+        for (samples, sound, code) in [(1, "\0\0\0\0", "channel_rejected"), (0, "", "audio_invalid")] {
+            let mut output = Vec::new();
+            let input = format!(
+                "{{\"recognize\":{{\"id\":3,\"channel\":\"peer\",\"language\":null,\"samples\":{samples}}}}}\n{sound}"
+            );
+            serve(input.as_bytes(), &mut output).unwrap();
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                format!("{{\"failed\":{{\"id\":3,\"code\":\"{code}\",\"native_reason\":null,\"native_status\":null}}}}\n")
+            );
+        }
         assert!(serve(&b"not json\n"[..], Vec::new()).is_err());
     }
 
