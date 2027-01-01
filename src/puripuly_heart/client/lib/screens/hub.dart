@@ -8,13 +8,13 @@ import '../ui/kit.dart';
 import '../ui/slab.dart';
 
 const hubPlaces = [
-  (Place.translation, 'settings.subtab.api', Icons$.hubTranslation),
-  (Place.photo, 'settings.subtab.photo', Icons$.hubPhoto),
-  (Place.overlay, 'settings.subtab.overlay', Icons$.hubOverlay),
-  (Place.general, 'settings.subtab.general', Icons$.hubGeneral),
-  (Place.audio, 'settings.subtab.audio', Icons$.hubAudio),
-  (Place.presets, 'settings.subtab.presets', Icons$.hubPresets),
-  (Place.voice, 'settings.subtab.voice', Icons$.hubVoice),
+  (Place.translation, 'settings.subtab.api', Icons$.translate),
+  (Place.photo, 'settings.subtab.photo', Icons$.photo),
+  (Place.overlay, 'settings.subtab.overlay', Icons$.captions),
+  (Place.general, 'settings.subtab.general', Icons$.general),
+  (Place.audio, 'settings.subtab.audio', Icons$.mic),
+  (Place.presets, 'settings.subtab.presets', Icons$.presets),
+  (Place.voice, 'settings.subtab.voice', Icons$.voice),
   (Place.link, 'settings.subtab.sharing', Icons$.link),
 ];
 
@@ -37,7 +37,6 @@ class HubScreen extends StatelessWidget {
               child: TileFace(
                 icon: Glyph(icon, size: 80),
                 label: app.text(label),
-                size: 34,
               ),
             ),
           ),

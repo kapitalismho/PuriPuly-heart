@@ -316,7 +316,7 @@ class TileFace extends StatelessWidget {
     super.key,
     required this.icon,
     required this.label,
-    this.size = 32,
+    this.size = 34,
     this.gap = 10,
     this.padding = 12,
     this.lines = 1,
@@ -1049,7 +1049,7 @@ class Duo extends StatelessWidget {
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             color: tones.primary,
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(10),
                             boxShadow: [
                               BoxShadow(
                                 color: tones.primaryEdge,

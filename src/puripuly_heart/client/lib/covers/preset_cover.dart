@@ -105,10 +105,10 @@ class _PresetSheetState extends State<_PresetSheet> {
         Positioned(
           left: sheetLeft,
           right: 160,
-          top: 38,
+          top: 36,
           child: Align(
             alignment: Alignment.topLeft,
-            child: PresetNameField(slot: widget.slot, size: 40),
+            child: PresetNameField(slot: widget.slot, size: 44),
           ),
         ),
         if (entry.values != null)

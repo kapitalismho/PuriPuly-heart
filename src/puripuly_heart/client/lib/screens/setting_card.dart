@@ -179,15 +179,11 @@ class ToggleKey extends StatelessWidget {
     this.label, {
     super.key,
     this.size = KeySize.plain,
-    this.height,
-    this.textSize,
   });
 
   final String field;
   final String label;
   final KeySize size;
-  final double? height;
-  final double? textSize;
 
   @override
   Widget build(BuildContext context) {
@@ -202,8 +198,6 @@ class ToggleKey extends StatelessWidget {
           child: KeyCap(
             app.text(label),
             size: size,
-            height: height,
-            textSize: textSize,
             on: on && (rule?.applies ?? true),
             enabled: rule?.applies ?? true,
             onBlocked: () =>
@@ -270,7 +264,6 @@ class SwitchTile extends StatelessWidget {
       child: TileFace(
         icon: picture,
         label: label,
-        size: 36,
         gap: 34,
         padding: 22,
         lines: 2,

@@ -16,13 +16,9 @@ abstract final class Icons$ {
   static const captions = IconData(0xe619, fontFamily: _family);
   static const link = IconData(0xe380, fontFamily: _family);
   static const photo = IconData(0xf008d, fontFamily: _family);
-  static const hubTranslation = IconData(0xf0250, fontFamily: _family);
-  static const hubPhoto = IconData(0xf120, fontFamily: _family);
-  static const hubOverlay = IconData(0xf3fd, fontFamily: _family);
-  static const hubGeneral = IconData(0xf0258, fontFamily: _family);
-  static const hubAudio = IconData(0xf8bd, fontFamily: _family);
-  static const hubPresets = IconData(0xf157, fontFamily: _family);
-  static const hubVoice = IconData(0xf7bd, fontFamily: _family);
+  static const general = IconData(0xf0258, fontFamily: _family);
+  static const presets = IconData(0xf847, fontFamily: _family);
+  static const voice = IconData(0xf7bd, fontFamily: _family);
   static const room = IconData(0xf8b2, fontFamily: _family);
   static const bolt = IconData(0xf5ca, fontFamily: _family);
   static const minus = IconData(0xf00f1, fontFamily: _family);

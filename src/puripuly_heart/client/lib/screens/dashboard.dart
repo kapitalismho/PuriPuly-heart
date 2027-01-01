@@ -16,10 +16,10 @@ import 'deck.dart';
 import 'side_tile.dart';
 
 const quarters = [
-  Rect.fromLTWH(0, 0, 240, 323),
-  Rect.fromLTWH(252, 0, 240, 323),
-  Rect.fromLTWH(0, 351, 240, 323),
-  Rect.fromLTWH(252, 351, 240, 323),
+  Rect.fromLTWH(0, 0, 240, 320),
+  Rect.fromLTWH(256, 0, 240, 320),
+  Rect.fromLTWH(0, 352, 240, 321),
+  Rect.fromLTWH(256, 352, 240, 321),
 ];
 
 class DashboardScreen extends StatelessWidget {
@@ -43,13 +43,13 @@ class DashboardScreen extends StatelessWidget {
           ),
         PanelSpec(
           id: 'display',
-          box: const Rect.fromLTWH(503, 0, 601, 339),
+          box: const Rect.fromLTWH(512, 0, 592, 336),
           color: tones.surface,
           child: const Display(),
         ),
         const PanelSpec(
           id: 'deck',
-          box: Rect.fromLTWH(503, 351, 601, 351),
+          box: Rect.fromLTWH(512, 352, 592, 350),
           child: Deck(),
         ),
       ],
@@ -170,7 +170,7 @@ class _WarnShakeState extends State<_WarnShake> {
 class _LinkBehind extends StatefulWidget {
   const _LinkBehind({required this.linked, required this.child});
 
-  static const box = Rect.fromLTWH(252, 0, 240, 339);
+  static const box = Rect.fromLTWH(256, 0, 240, 336);
 
   final bool linked;
   final Widget child;

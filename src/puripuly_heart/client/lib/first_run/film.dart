@@ -17,25 +17,25 @@ enum Scene {
   talk(
     Icons$.mic,
     'dashboard.stt_label',
-    tile: Rect.fromLTWH(16, 64, 240, 323),
+    tile: Rect.fromLTWH(16, 64, 240, 320),
   ),
   trans(
     Icons$.translate,
     'dashboard.trans_label',
-    tile: Rect.fromLTWH(16, 415, 240, 323),
+    tile: Rect.fromLTWH(16, 416, 240, 321),
   ),
   listen(
     Icons$.headset,
     'dashboard.peer_label',
-    tile: Rect.fromLTWH(268, 64, 240, 323),
+    tile: Rect.fromLTWH(272, 64, 240, 320),
   ),
   captions(
     Icons$.captions,
     'dashboard.overlay_label',
-    tile: Rect.fromLTWH(268, 415, 240, 323),
+    tile: Rect.fromLTWH(272, 416, 240, 321),
   ),
   photo(Icons$.photo, null, title: 'PHOTO', tab: 2),
-  voice(Icons$.hubVoice, null, title: 'VOICE', tab: 2),
+  voice(Icons$.voice, null, title: 'VOICE', tab: 2),
   link(Icons$.link, 'dashboard.link_label', tab: 2),
   puri(null, null, title: 'Puri', tab: 1);
 
@@ -80,8 +80,8 @@ abstract final class _Rose {
 }
 
 const _full = Rect.fromLTWH(0, 0, designWidth, designHeight);
-const _room = Rect.fromLTWH(519, 64, 601, 339);
-const _deck = Rect.fromLTWH(519, 415, 601, 338);
+const _room = Rect.fromLTWH(528, 64, 592, 336);
+const _deck = Rect.fromLTWH(528, 416, 592, 337);
 const _tabs = [Icons$.dashboard, Icons$.chat, Icons$.settings, Icons$.about];
 const _docked = [Scene.captions, Scene.trans, Scene.listen, Scene.talk];
 
@@ -371,7 +371,7 @@ final class Film extends Timeline {
 
   Node _face(Scene scene) {
     final icon = Glyphs.icon(scene.icon!, 80);
-    final label = Glyphs(scene.label(text), language: _locale, size: 32);
+    final label = Glyphs(scene.label(text), language: _locale, size: 34);
     return Node.filling(
       draw: (canvas, size, ink) {
         final top = (size.height - 90 - label.height) / 2;

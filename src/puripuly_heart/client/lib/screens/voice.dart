@@ -292,7 +292,7 @@ class _VoiceScreenState extends State<VoiceScreen>
         PanelSpec(
           id: 'voice',
           box: const Rect.fromLTWH(0, 0, _tileWidth, SideTile.height),
-          child: SideTile('VOICE', Icons$.hubVoice, on: _on, onTap: _press),
+          child: SideTile('VOICE', Icons$.voice, on: _on, onTap: _press),
         ),
         PanelSpec(
           id: 'cuts',

@@ -175,10 +175,7 @@ final class KeysCover extends CoverPage {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            SheetHeading(
-                              text('settings.section.stt'),
-                              size: 26,
-                            ),
+                            SheetHeading(text('settings.section.stt')),
                             Row(
                               children: [
                                 Expanded(child: key('soniox_api_key')),
@@ -197,10 +194,7 @@ final class KeysCover extends CoverPage {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            SheetHeading(
-                              text('settings.section.translation'),
-                              size: 26,
-                            ),
+                            SheetHeading(text('settings.section.translation')),
                             Row(
                               children: [
                                 Expanded(child: key('openrouter_api_key')),

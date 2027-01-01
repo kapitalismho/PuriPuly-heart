@@ -26,8 +26,8 @@ import '../ui/spoken_text.dart';
 import '../ui/tokens.dart';
 import 'dashboard.dart';
 
-const _left = Rect.fromLTWH(0, 0, 492, 689);
-const _cardWidth = 444.0;
+const _left = Rect.fromLTWH(0, 0, 496, 689);
+const _cardWidth = 448.0;
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -217,7 +217,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             PanelSpec(
               id: 'talk',
-              box: const Rect.fromLTWH(503, 0, 601, 689),
+              box: const Rect.fromLTWH(512, 0, 592, 689),
               color: tones.surface,
               clip: true,
               child: Listener(

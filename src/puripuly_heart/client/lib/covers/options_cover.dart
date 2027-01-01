@@ -8,7 +8,6 @@ import '../app/model.dart';
 import '../app/nav.dart';
 import '../app/needs.dart';
 import '../core/protocol.dart';
-import '../ui/fit_text.dart';
 import '../ui/glide.dart';
 import '../ui/kit.dart';
 import '../ui/list_bar.dart';
@@ -83,17 +82,8 @@ final class OptionsCover extends CoverPage {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    10,
-                                    0,
-                                    0,
-                                    12,
-                                  ),
-                                  child: FitText(
-                                    app.text(key),
-                                    size: 28,
-                                    color: Tones.of(context).label,
-                                  ),
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: SheetHeading(app.text(key)),
                                 ),
                                 Expanded(
                                   child: _list(

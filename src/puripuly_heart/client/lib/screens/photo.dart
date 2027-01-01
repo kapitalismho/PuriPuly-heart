@@ -194,8 +194,6 @@ class _PhotoScreenState extends State<PhotoScreen> {
                 const ToggleKey(
                   'photo.delete_translated',
                   'settings.photo.delete_translated.title',
-                  height: 68,
-                  textSize: 28,
                 ),
               ],
             },
@@ -219,8 +217,6 @@ class _PhotoScreenState extends State<PhotoScreen> {
       fields: const {'photo.route'},
       child: KeyCap(
         _chosen(app, 'photo.route'),
-        height: 68,
-        textSize: 28,
         tone: missing
             ? KeyTone.warn
             : many || custom
@@ -248,8 +244,6 @@ class _PhotoScreenState extends State<PhotoScreen> {
             fields: const {'photo.route'},
             child: KeyCap(
               _chosen(app, 'photo.route'),
-              height: 68,
-              textSize: 28,
               tone: ready ? KeyTone.still : KeyTone.warn,
               onTap: () => pickOption(app, 'photo.route', route!),
             ),
@@ -262,8 +256,6 @@ class _PhotoScreenState extends State<PhotoScreen> {
             child: KeyCap(
               '${app.text('settings.photo.gemini_fallback.title')}  '
               '${_chosen(app, 'photo.gemini_fallback')}',
-              height: 68,
-              textSize: 28,
               onTap: () => app.nav.setFold('fallback'),
             ),
           ),

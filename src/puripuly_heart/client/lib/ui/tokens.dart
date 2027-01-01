@@ -11,7 +11,7 @@ const titleKeySize = 52.0;
 const barHeight = 80.0;
 const windowRadius = 14.0;
 const panelRadius = 16.0;
-const keyRadius = 18.0;
+const keyRadius = 14.0;
 const dimmed = .45;
 
 abstract final class Depth {

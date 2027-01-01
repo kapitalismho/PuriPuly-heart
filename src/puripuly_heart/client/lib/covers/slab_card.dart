@@ -71,7 +71,7 @@ class SlabCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  FitText(label, size: 42, lines: lines, height: 1.2),
+                  FitText(label, size: 44, lines: lines, height: 1.2),
                   if (about.isNotEmpty) ...[
                     const SizedBox(height: 21),
                     SizedBox(

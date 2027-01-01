@@ -145,16 +145,16 @@ class _ColumnState extends State<_Column> {
       builder: (context) => Stack(
         children: [
           Positioned(
-            left: 26,
+            left: 24,
             right: 84,
-            top: 26,
-            child: FitText(presetName(text, entry), size: 28),
+            top: 20,
+            child: FitText(presetName(text, entry), size: 36, height: 1.1),
           ),
           if (state != null)
             Positioned(
-              left: 26,
+              left: 24,
               right: 84,
-              top: 60,
+              top: 62,
               child: FitText(state, size: 18, height: 1.1, opacity: .8),
             ),
           Positioned(

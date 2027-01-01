@@ -334,10 +334,10 @@ class _OverlayScreenState extends State<OverlayScreen> {
         child: Stack(
           children: [
             Positioned(
-              left: 30,
+              left: 24,
               right: 110,
               top: 24,
-              child: FitText(name, size: 38, height: 1.1),
+              child: FitText(name, size: 44, height: 1.1),
             ),
             if (id == 'place')
               Positioned(
@@ -772,10 +772,10 @@ class _FoldState extends State<_Fold> {
         look: look(hover, down),
         radius: _corners,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 30),
+          padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Row(
             children: [
-              FitText(widget.name, size: 38),
+              FitText(widget.name, size: 44),
               const SizedBox(width: 24),
               Expanded(
                 child: Opacity(

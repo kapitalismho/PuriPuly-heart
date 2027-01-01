@@ -88,6 +88,7 @@ class GeneralScreen extends StatelessWidget {
                         for (final (code, name, _) in localeNames)
                           KeyCap(
                             name,
+                            size: KeySize.middle,
                             on: code == text.locale,
                             onTap: () {
                               app.nav.foldAfterPick();
