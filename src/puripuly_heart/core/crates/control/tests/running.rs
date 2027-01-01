@@ -3439,7 +3439,7 @@ async fn an_install_without_names_gets_only_the_cpu_models_in_use() {
 async fn a_tinyasr_pack_in_a_batch_download_is_cancelled() {
     let core = Core::start(Settings::default(), None).await;
     core.runner.0.model_open.send_replace(false);
-    let pack = Package::TinyAsr(Pack::Zh);
+    let pack = Package::TinyAsr(Pack::Ko);
     let mut machine = models::Machine::new([pack]);
     machine.on_event(models::Event::Checked(pack, models::Found::Missing));
     machine.on_event(models::Event::Work(

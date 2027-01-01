@@ -555,7 +555,15 @@ pub(crate) struct Retired {
     pub files: &'static [Asset],
 }
 
-pub(crate) const RETIRED: [Retired; 8] = [
+const fn retired_tinyasr(id: &'static str, files: &'static [Asset]) -> Retired {
+    Retired {
+        id,
+        engine: "tinyasr-cpu",
+        files,
+    }
+}
+
+pub(crate) const RETIRED: [Retired; 23] = [
     Retired {
         id: "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu",
         engine: "transcribe.cpp-cpu",
@@ -675,4 +683,124 @@ pub(crate) const RETIRED: [Retired; 8] = [
         engine: "",
         files: &[asset("gemma-4-12B-it-qat-UD-Q4_K_XL.gguf", 0, "")],
     },
+    retired_tinyasr(
+        "tinyasr-zh",
+        &[asset(
+            "zh.tzf.gz",
+            37_248_428,
+            "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-en-es-it-pt",
+        &[asset(
+            "en-es-it-pt.tzf.gz",
+            32_201_841,
+            "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-ja",
+        &[asset(
+            "ja.tzf.gz",
+            38_764_152,
+            "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-fr-de",
+        &[asset(
+            "fr-de.tzf.gz",
+            32_274_593,
+            "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-en-ru-uk",
+        &[asset(
+            "en-ru-uk.tzf.gz",
+            33_400_935,
+            "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-nl-sv-no-da-is-af",
+        &[asset(
+            "nl-sv-no-da-is-af.tzf.gz",
+            38_278_216,
+            "f3953e13b986071c11fc333ae6d9ca973fc0a67e9364fb5203e4ac7082e8d234",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-pl-cs-sk",
+        &[asset(
+            "pl-cs-sk.tzf.gz",
+            31_813_763,
+            "66ecf9a7b787e9dc77e8b1eb56357e38f309101ea8c531825b34961f8da891fd",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-hu-fi-et",
+        &[asset(
+            "hu-fi-et.tzf.gz",
+            37_774_766,
+            "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-lt-lv",
+        &[asset(
+            "lt-lv.tzf.gz",
+            36_807_639,
+            "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-ar",
+        &[asset(
+            "ar.tzf.gz",
+            31_288_180,
+            "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-bg-sr-hr-bs-sl-mk",
+        &[asset(
+            "bg-sr-hr-bs-sl-mk.tzf.gz",
+            36_792_910,
+            "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-el",
+        &[asset(
+            "el.tzf.gz",
+            35_845_004,
+            "d3f8672c1908d2bcc34c92ee33b32ea89deea0c0e94559b923d5b4a7f3cc2361",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-hi-mr-ur",
+        &[asset(
+            "hi-mr-ur.tzf.gz",
+            31_845_582,
+            "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-ro-sq",
+        &[asset(
+            "ro-sq.tzf.gz",
+            36_809_390,
+            "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91",
+        )],
+    ),
+    retired_tinyasr(
+        "tinyasr-tr-az",
+        &[asset(
+            "tr-az.tzf.gz",
+            31_313_496,
+            "8c24de3262e4615cb0734a32be7ebf9e48eaddf60d9a9bfd4f95d16bb0691a78",
+        )],
+    ),
 ];

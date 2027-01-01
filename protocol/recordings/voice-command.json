@@ -198,10 +198,10 @@
           }
         },
         "choices.recognition.self.options.local_tinyasr.reason": {
-          "id": "availability.asset_missing",
+          "id": "availability.language_unsupported",
           "values": {
-            "model": {
-              "id": "local_stt.model.tinyasr-en-es-it-pt",
+            "provider": {
+              "id": "provider.local_tinyasr",
               "values": {}
             },
             "scope": {

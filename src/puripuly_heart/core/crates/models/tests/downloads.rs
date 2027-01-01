@@ -953,6 +953,7 @@ async fn what_earlier_versions_left_is_cleared_away() {
     let old_speech = "orukeet-q8-0-transcribe-cpu";
     let old_qwen = "qwen3-asr-0.6b-int8-sherpa";
     let half_gone = "parakeet-tdt-ctc-0.6b-ja-int8-sherpa";
+    let old_tiny = "tinyasr-zh";
     let receipt = |id: &str, engine: &str| {
         format!(
             r#"{{"manifest_version":1,"model_id":"{id}","engine":"{engine}","install_dirname":"{id}"}}"#
@@ -985,6 +986,11 @@ async fn what_earlier_versions_left_is_cleared_away() {
     let old_speech_staging = format!("{old_speech}.staging-{token}");
     make(&old_speech_staging, RECEIPT, &old_speech_receipt);
     make(half_gone, ".retirement-pending.json", &pending);
+    make(old_tiny, RECEIPT, &receipt(old_tiny, "tinyasr-cpu"));
+    make(old_tiny, "zh.tzf.gz", "x");
+    make("tinyasr-ja", RECEIPT, &receipt("tinyasr-ja", "tinyasr-cpu"));
+    make("tinyasr-ja", "recording.wav", "mine");
+    make("tinyasr-ko", RECEIPT, &receipt("tinyasr-ko", "tinyasr-cpu"));
     make(
         &format!("{speech}.staging-{token}"),
         "tokens.txt.partial",
@@ -1020,6 +1026,8 @@ async fn what_earlier_versions_left_is_cleared_away() {
         format!("{id}.staging-mine"),
         "parakeet-tdt-0.6b-v3-int8-sherpa".to_owned(),
         "someone-else".to_owned(),
+        "tinyasr-ja".to_owned(),
+        "tinyasr-ko".to_owned(),
     ];
     kept.extend_from_slice(&recorded[..4]);
     kept.sort();

@@ -26,24 +26,15 @@ fn verified(path: &Path, sha256: &str) -> Option<Vec<u8>> {
         .filter(|bytes| format!("{:x}", Sha256::digest(bytes)) == sha256)
 }
 
-fn resolve_language<'a>(supported: &[&'a str], requested: &str) -> Option<&'a str> {
-    if requested == "no" {
-        return ["no", "no-Bokmål", "nb", "no-Nynorsk", "nn"]
-            .into_iter()
-            .find(|code| supported.contains(code));
-    }
-    supported.iter().copied().find(|&code| code == requested)
-}
-
 pub struct Tiny {
     models: Models,
-    language: String,
+    language: &'static str,
 }
 
 impl Tiny {
     pub fn start(args: &TinyArgs) -> Result<(Self, Value)> {
         let started = Instant::now();
-        let (pack, requested) =
+        let (pack, language) =
             tinyasr_packs::resolve(&args.language).context("unsupported language")?;
         let vad = verified(&args.vad_path, VAD_SHA256).context(VAD_INVALID)?;
         let archive = verified(&args.model_path, pack.info().sha256).context(MODEL_INVALID)?;
@@ -57,9 +48,9 @@ impl Tiny {
             vad: &vad,
         })
         .map_err(|_| anyhow!(MODEL_INVALID))?;
-        let language = resolve_language(&models.langs(), requested)
-            .context(MODEL_INVALID)?
-            .to_owned();
+        if !models.langs().contains(&language) {
+            bail!(MODEL_INVALID);
+        }
         models.set_threads(THREADS);
         let ready = json!({
             "event": "ready",
@@ -80,7 +71,7 @@ impl Engine for Tiny {
         }
         let started = Instant::now();
         let mut transcription =
-            Transcription::new(&self.models, samples, &[self.language.as_str()], BEAM_SIZE);
+            Transcription::new(&self.models, samples, &[self.language], BEAM_SIZE);
         let mut text = String::new();
         for word in transcription.by_ref().flatten() {
             if !word.join && !text.is_empty() {
@@ -93,19 +84,5 @@ impl Engine for Tiny {
             recognize_ms: milliseconds(started),
             speech_detected: Some(transcription.position() > 0.0),
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn norwegian_uses_the_script_in_the_pinned_nordic_pack() {
-        let languages = ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"];
-        assert_eq!(resolve_language(&languages, "no"), Some("no-Bokmål"));
-        assert_eq!(resolve_language(&languages, "sv"), Some("sv"));
-        assert_eq!(resolve_language(&languages, "en"), None);
-        assert_eq!(resolve_language(&["nl", "da"], "no"), None);
     }
 }

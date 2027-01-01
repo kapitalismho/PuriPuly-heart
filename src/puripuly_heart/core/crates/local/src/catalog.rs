@@ -89,7 +89,7 @@ impl Model {
     fn knows(self, language: &str) -> bool {
         match self {
             Self::FunAsrNano => language == "zh",
-            Self::Tiny(_, code) => language == primary(code),
+            Self::Tiny(_, code) => language == code,
             Self::Kanaria => language == "ja",
             Self::GigaAm => matches!(language, "ru" | "en"),
             Self::CohereNano | Self::CohereGpu | Self::QwenGpu => {
@@ -179,32 +179,24 @@ mod tiny_tests {
     use super::*;
 
     #[test]
-    fn tiny_languages_are_separate_and_opt_in() {
+    fn tiny_serves_only_its_languages_and_keeps_shared_ones_apart() {
         for (source, code, pack) in [
-            ("zh-CN", "zh-Hans", "tinyasr-zh"),
-            ("zh-TW", "zh-Hant", "tinyasr-zh"),
-            ("en-US", "en", "tinyasr-en-es-it-pt"),
-            ("es", "es", "tinyasr-en-es-it-pt"),
-            ("it", "it", "tinyasr-en-es-it-pt"),
-            ("pt", "pt", "tinyasr-en-es-it-pt"),
-            ("ja", "ja", "tinyasr-ja"),
-            ("fr", "fr", "tinyasr-fr-de"),
-            ("de", "de", "tinyasr-fr-de"),
-            ("ru", "ru", "tinyasr-en-ru-uk"),
-            ("uk", "uk", "tinyasr-en-ru-uk"),
+            ("ko-KR", "ko", "tinyasr-ko"),
+            ("id", "id", "tinyasr-id-ms"),
+            ("ms", "ms", "tinyasr-id-ms"),
+            ("TH_th", "th", "tinyasr-th-lo"),
+            ("vi", "vi", "tinyasr-vi"),
         ] {
             let model = Model::chosen("local_tinyasr", source);
             assert!(matches!(model, Some(Model::Tiny(_, lang)) if lang == code));
             assert_eq!(model.unwrap().id(), pack);
-            assert_ne!(model, Model::chosen("local_cpu_auto", source));
+            assert_eq!(model, Model::chosen("local_cpu_auto", source));
             assert!(Model::from_package_id(pack).is_some());
         }
-        assert_eq!(Model::chosen("local_tinyasr", "ca"), None);
-        for lang in ["ko", "vi", "th", "id", "ms"] {
-            assert!(
-                matches!(Model::chosen("local_cpu_auto", lang), Some(Model::Tiny(_, code)) if code == lang)
-            );
+        for source in ["en", "ja", "zh-CN", "ca"] {
+            assert_eq!(Model::chosen("local_tinyasr", source), None, "{source}");
         }
+        assert_eq!(Model::from_package_id("tinyasr-zh"), None);
         for lang in ["ko", "vi"] {
             assert_eq!(
                 Model::chosen("local_cohere_nano", lang),

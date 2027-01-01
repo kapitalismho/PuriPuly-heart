@@ -923,15 +923,15 @@ mod tiny_lifecycle {
     #[test]
     fn a_shared_pack_cannot_be_released_by_another_language() {
         let mut desk = Desk::new(Place::Cpu);
-        desk.on_event(Time(0), open(1, "es"));
+        desk.on_event(Time(0), open(1, "ms"));
         desk.on_event(Time(1), Event::Loaded);
         let release = |model| Event::Release { number: 2, model };
         assert!(
-            desk.on_event(Time(2), release(tiny("en")))
+            desk.on_event(Time(2), release(tiny("id")))
                 .contains(&Effect::Released(2, false))
         );
         assert!(
-            desk.on_event(Time(3), release(tiny("ja")))
+            desk.on_event(Time(3), release(tiny("ko")))
                 .contains(&Effect::Released(2, true))
         );
     }
@@ -939,7 +939,7 @@ mod tiny_lifecycle {
     #[test]
     fn withdrawn_audio_cannot_answer_the_next_job() {
         let mut desk = Desk::new(Place::Cpu);
-        desk.on_event(Time(0), open(1, "en"));
+        desk.on_event(Time(0), open(1, "ko"));
         desk.on_event(Time(1), Event::Loaded);
         let first = JobId {
             tenant: 1,
@@ -980,11 +980,11 @@ mod tiny_lifecycle {
     #[test]
     fn restart_reloads_the_same_language_and_switch_waits_for_exit() {
         let mut desk = Desk::new(Place::Cpu);
-        desk.on_event(Time(0), open(1, "ja"));
+        desk.on_event(Time(0), open(1, "th"));
         desk.on_event(Time(1), Event::Loaded);
         let exit = Event::Exited(Trouble::new("worker_closed"));
         let effects = desk.on_event(Time(2), exit.clone());
-        assert!(effects.contains(&Effect::Load(Route::Cpu, tiny("ja"))));
+        assert!(effects.contains(&Effect::Load(Route::Cpu, tiny("th"))));
         desk.on_event(Time(3), Event::Loaded);
         desk.on_event(Time(4), Event::Leave(1));
         let effects = desk.on_event(Time(5), open(2, "ko"));

@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use puripuly_base::tinyasr;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -592,6 +593,32 @@ fn migrate_recognition(configuration: &mut Object, version: i64) {
         && is(gemini, "model", "gemini-3.5-transcribe-live")
     {
         set(gemini, "model", GEMINI_TRANSCRIBE_MODEL);
+    }
+    if version < 63 {
+        retire_tinyasr_languages(configuration);
+    }
+}
+
+fn retire_tinyasr_languages(configuration: &mut Object) {
+    let languages = section(configuration, "languages");
+    let source = text(languages, "source_language");
+    let peer = text(languages, "peer_source_language")
+        .filter(|code| !code.is_empty())
+        .or(source);
+    let unsupported = |language: Option<&str>| {
+        language.is_some_and(|language| tinyasr::resolve(language).is_none())
+    };
+    let channels = [
+        ("stt", unsupported(source)),
+        ("peer_stt", unsupported(peer)),
+    ];
+    for (channel, unsupported) in channels {
+        if unsupported
+            && let Some(block) = object(configuration, channel)
+            && is(block, "provider", "local_tinyasr")
+        {
+            set(block, "provider", "local_cpu_auto");
+        }
     }
 }
 

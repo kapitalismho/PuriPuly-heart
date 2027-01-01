@@ -6,7 +6,7 @@ use crate::capture::CaptureTarget;
 use crate::ids::*;
 use crate::presets::Presets;
 
-pub const SETTINGS_VERSION: i64 = 62;
+pub const SETTINGS_VERSION: i64 = 63;
 pub const DEFAULT_BROKER_BASE_URL: &str = "https://puripuly-broker.salee.sarl";
 pub const OPENROUTER_DEEPSEEK_V4_FLASH_41: &str = "deepseek/deepseek-v4.1-flash-1214";
 pub const OPENROUTER_GEMMA_4_26B: &str = "google/gemma-4-26b-a4b-it";

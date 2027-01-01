@@ -314,9 +314,9 @@ impl Trial {
 }
 
 fn first(channel: Channel) -> Settings {
-    let base = Recognizer(SttProvider::LocalGigaam, "Vulkan0");
+    let base = Recognizer(SttProvider::LocalCohereNano, "Vulkan0");
     let settings = changed(&Settings::default(), channel, &base);
-    let settings = changed(&settings, channel, &Language("en")).to_json();
+    let settings = changed(&settings, channel, &Language("ko")).to_json();
     Settings::from_json(settings.as_object().unwrap()).unwrap()
 }
 
@@ -356,13 +356,13 @@ fn neither_works(settings: &Settings, channel: Channel) -> bool {
     ["local_qwen_gpu", WITHOUT_FILES].contains(&uses(settings, channel))
 }
 
-fn only_english_works(settings: &Settings, channel: Channel) -> bool {
+fn only_korean_works(settings: &Settings, channel: Channel) -> bool {
     let languages = &settings.intent.languages;
     let language = match channel {
         Channel::Own => &languages.source_language,
         Channel::Peer => &languages.peer_source_language,
     };
-    neither_works(settings, channel) || language != "en"
+    neither_works(settings, channel) || language != "ko"
 }
 
 fn is_as_expected(world: &World) {
@@ -404,7 +404,7 @@ fn a_language_chosen_while_a_recognizer_loads_outlives_its_failure() {
     explore(
         &[
             Recognizer(SttProvider::LocalQwenGpu, "Vulkan1"),
-            Language("ru"),
+            Language("vi"),
             Silence(900),
         ],
         neither_works,
@@ -417,7 +417,7 @@ fn two_recognizers_that_fail_give_way_to_the_one_that_served() {
         &[
             Recognizer(SttProvider::LocalQwenGpu, "Vulkan1"),
             Recognizer(SttProvider::LocalTinyAsr, "Vulkan2"),
-            Language("ru"),
+            Language("vi"),
         ],
         neither_works,
     );
@@ -425,10 +425,10 @@ fn two_recognizers_that_fail_give_way_to_the_one_that_served() {
 
 #[test]
 fn a_recognizer_that_works_is_never_taken_back_for_one_that_failed_before_it() {
-    let nano = SttProvider::LocalCohereNano;
+    let works = SttProvider::LocalCohereGpu;
     for channel in [Channel::Own, Channel::Peer] {
         let changes = [
-            Recognizer(nano.clone(), "Vulkan2"),
+            Recognizer(works.clone(), "Vulkan2"),
             Recognizer(SttProvider::LocalQwenGpu, "Vulkan1"),
             Recognizer(SttProvider::LocalTinyAsr, "Vulkan1"),
         ];
@@ -436,7 +436,7 @@ fn a_recognizer_that_works_is_never_taken_back_for_one_that_failed_before_it() {
         trial.explore(|world| {
             serves_as_set(world, channel);
             if world.left & 1 == 0 && world.last == 0 {
-                assert_eq!(uses(&world.settings, channel), nano.as_str());
+                assert_eq!(uses(&world.settings, channel), works.as_str());
             }
         });
     }
@@ -447,7 +447,7 @@ fn going_back_oneself_leaves_nothing_to_put_back() {
     explore(
         &[
             Recognizer(SttProvider::LocalTinyAsr, "Vulkan1"),
-            Recognizer(SttProvider::LocalGigaam, "Vulkan0"),
+            Recognizer(SttProvider::LocalCohereNano, "Vulkan0"),
             Recognizer(SttProvider::LocalQwenGpu, "Vulkan2"),
         ],
         neither_works,
@@ -459,9 +459,9 @@ fn a_put_back_that_fails_goes_back_once_more_and_ends() {
     explore(
         &[
             Recognizer(SttProvider::LocalQwenGpu, "Vulkan1"),
-            Language("ru"),
+            Language("vi"),
         ],
-        only_english_works,
+        only_korean_works,
     );
 }
 
@@ -470,7 +470,7 @@ fn a_recognizer_put_back_without_the_new_language_ends_the_channel() {
     for channel in [Channel::Own, Channel::Peer] {
         let changes = [
             Recognizer(SttProvider::LocalQwenGpu, "Vulkan1"),
-            Language("ja"),
+            Language("ru"),
         ];
         let trial = Trial::new(channel, &changes, neither_works);
         trial.explore(|world| {
@@ -512,11 +512,11 @@ struct Replay {
 }
 
 const RECOGNIZERS: [SttProvider; 3] = [
-    SttProvider::LocalGigaam,
+    SttProvider::LocalCohereNano,
     SttProvider::LocalQwenGpu,
     SttProvider::LocalTinyAsr,
 ];
-const LANGUAGES: [&str; 2] = ["en", "ru"];
+const LANGUAGES: [&str; 2] = ["ko", "vi"];
 
 impl Default for Replay {
     fn default() -> Self {

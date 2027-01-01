@@ -153,7 +153,7 @@ fn leaves(value: &Value, path: String, found: &mut Map<String, Value>) {
 }
 
 static PLAIN: LazyLock<Map<String, Value>> = LazyLock::new(|| {
-    let plain = json!({"settings_version": 62, "intent": {}, "state": {}});
+    let plain = json!({"settings_version": 63, "intent": {}, "state": {}});
     let plain = convert(plain.to_string().as_bytes()).saved;
     let mut found = Map::new();
     leaves(
@@ -381,6 +381,51 @@ fn rules_answer_as_in_python() {
 }
 
 #[test]
+fn tinyasr_gives_way_once_to_cpu_auto_where_its_language_is_gone() {
+    let (tiny, auto) = (SttProvider::LocalTinyAsr, SttProvider::LocalCpuAuto);
+    let saved = |source: &str, peer: &str, version: i64| {
+        let mut settings = Settings::default();
+        settings.intent.stt.provider = tiny.clone();
+        settings.intent.peer_stt.provider = tiny.clone();
+        settings.intent.languages.source_language = source.into();
+        settings.intent.languages.peer_source_language = peer.into();
+        let mut document = settings.seeded(None).unwrap().to_json();
+        document["settings_version"] = json!(version);
+        document.to_string()
+    };
+    for (source, peer, own, other) in [
+        ("en", "ko", &auto, &tiny),
+        ("vi", "ja", &tiny, &auto),
+        ("id", "ms", &tiny, &tiny),
+        ("th", "", &tiny, &tiny),
+        ("zh-CN", "", &auto, &auto),
+        ("sv", "th", &auto, &tiny),
+    ] {
+        let outcome = convert(saved(source, peer, 62).as_bytes());
+        let loaded = outcome.result.unwrap();
+        assert!(loaded.migrated, "{source} {peer}");
+        let intent = &loaded.settings.intent;
+        assert_eq!(
+            (&intent.stt.provider, &intent.peer_stt.provider),
+            (own, other),
+            "{source} {peer}"
+        );
+        assert_eq!(
+            loaded.settings.active_preset(),
+            Some(1),
+            "{source} {peer}: the preset was left behind"
+        );
+        assert!(!convert(outcome.saved.as_bytes()).result.unwrap().migrated);
+    }
+    let chosen_later = convert(saved("en", "ja", 63).as_bytes()).result.unwrap();
+    let intent = &chosen_later.settings.intent;
+    assert_eq!(
+        (&intent.stt.provider, &intent.peer_stt.provider),
+        (&tiny, &tiny)
+    );
+}
+
+#[test]
 fn slot_one_is_filled_once_and_only_while_all_are_empty() {
     let settings = Settings::default();
     let seeded = settings.seeded(Some("f".repeat(64))).unwrap();
@@ -441,7 +486,7 @@ fn a_file_without_usable_text_is_refused_and_kept() {
         b"{\"intent\": ",
         b"\xff\xfe{}",
         b"\xef\xbb\xbf{\"intent\": {}, \"state\": {}}",
-        br#"{"settings_version": 62, "intent": {"other": NaN}, "state": {}}"#,
+        br#"{"settings_version": 63, "intent": {"other": NaN}, "state": {}}"#,
     ];
     for content in contents {
         let directory = tempfile::tempdir().unwrap();
