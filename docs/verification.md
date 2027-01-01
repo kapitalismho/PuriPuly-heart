@@ -30,7 +30,7 @@ pwsh -File scripts/ci/stage-onnxruntime.ps1
 
 This builds the core and [CLI](cli.md) in `src/puripuly_heart/core/target/debug` and stages the speech library. Add `--release` to Cargo for the release profile. In `src/puripuly_heart/client`, `flutter build windows --debug` builds the window. `flutter run -d windows` uses the normal user profile unless isolated.
 
-The [window](../src/puripuly_heart/client/lib/core/paths.dart) prefers a core beside the executable. Only non-release windows also search the checkout, choosing the newer debug or release binary. Rebuild changed code, restart and check the loaded paths. Local recognition may also need the [ASR](../scripts/ci/build-asr-worker-release.ps1) or [Kanaria](../scripts/ci/build-kanaria-asr-worker-release.ps1) worker and its model. Python is for tools, not app startup; `uv sync --locked` prepares the tools.
+The [window](../src/puripuly_heart/client/lib/core/paths.dart) prefers a core beside the executable. Only non-release windows also search the checkout, choosing the newer debug or release binary. Rebuild changed code, restart and check the loaded paths. Local recognition may also need the [ASR](../scripts/ci/build-asr-worker-release.ps1) or [Kanaria and TinyASR](../scripts/ci/build-transducer-asr-worker-release.ps1) worker and its model. Python is for tools, not app startup; `uv sync --locked` prepares the tools.
 
 ## Isolated runs
 

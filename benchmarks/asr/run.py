@@ -493,7 +493,7 @@ async def execute(args, configs):
         "src/puripuly_heart/asr_worker/Cargo.toml",
         "src/puripuly_heart/asr_worker/Cargo.lock",
         "src/puripuly_heart/asr_worker/src/engine.rs",
-        "src/puripuly_heart/asr_worker/src/protocol.rs",
+        "src/puripuly_heart/asr_worker/src/pipe.rs",
         "src/puripuly_heart/asr_worker/src/main.rs",
         "src/puripuly_heart/transducer_asr_worker/Cargo.toml",
         "src/puripuly_heart/transducer_asr_worker/Cargo.lock",

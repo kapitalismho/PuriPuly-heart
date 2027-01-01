@@ -4,7 +4,7 @@ Decoding a fixed clip, keeping up with conversation and publishing a caption are
 
 ## Choose the comparison
 
-From the repository root, `uv run --locked python benchmarks/asr/run.py --help` lists the runs. The [model registry](models.json) includes historical baselines and candidates, not just product options. The default executable is the [release core](../../docs/verification.md#running-from-source); `--core` selects another build. Match its [ASR worker](../../scripts/ci/build-asr-worker-release.ps1) or [Kanaria worker](../../scripts/ci/build-kanaria-asr-worker-release.ps1), native libraries and models.
+From the repository root, `uv run --locked python benchmarks/asr/run.py --help` lists the runs. The [model registry](models.json) includes historical baselines and candidates, not just product options. The default executable is the [release core](../../docs/verification.md#running-from-source); `--core` selects another build. Match its [ASR worker](../../scripts/ci/build-asr-worker-release.ps1) or [Kanaria and TinyASR worker](../../scripts/ci/build-transducer-asr-worker-release.ps1), native libraries and models.
 
 | Question | Evidence |
 | --- | --- |
