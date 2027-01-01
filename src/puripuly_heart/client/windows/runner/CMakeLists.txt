@@ -48,7 +48,7 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE comctl32 dwmapi shell32 ole32 shlwapi)
 get_filename_component(OPENVR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../third_party/openvr" ABSOLUTE)
 target_include_directories(${BINARY_NAME} SYSTEM PRIVATE "${OPENVR}")
-target_link_libraries(${BINARY_NAME} PRIVATE d3d11 dxgi windowsapp bcrypt)
+target_link_libraries(${BINARY_NAME} PRIVATE d3d11 dxgi bcrypt)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
