@@ -72,7 +72,11 @@ final class PreviewCover extends CoverPage {
       [
         (
           'Screens (NEXT steps through)',
-          [('Dashboard', preview.dashboard), ('Direct Link', preview.link)],
+          [
+            ('Dashboard', preview.dashboard),
+            ('Direct Link', preview.link),
+            ('Captions failed', preview.captions),
+          ],
         ),
         (
           'Bar at the bottom',

@@ -159,6 +159,106 @@ final class Preview extends ChangeNotifier {
             : Message(id: blocked, values: const {}),
       );
 
+  void captions() => _stage(Place.dash, [
+    () {
+      _at(Place.dash);
+      _say(null, '');
+      _captions('steamvr', 'hmd_not_found');
+    },
+    () {
+      _at(Place.overlay);
+      _captions('steamvr', 'hmd_not_found');
+    },
+    () => _captions('steamvr', 'openvr_dll_hash_mismatch'),
+    () => _captions(
+      'desktop',
+      'runtime_crashed',
+      recovery: CaptionsRecoveryId.retry,
+    ),
+    () => _captions(
+      'desktop',
+      'window_reveal_lost',
+      recovery: CaptionsRecoveryId.reopen,
+    ),
+  ]);
+
+  void _captions(String mode, String cause, {CaptionsRecoveryId? recovery}) {
+    const off = CaptureTile(
+      on: false,
+      state: CaptureTileState.off,
+      code: null,
+      message: null,
+      needs: null,
+      localAlternative: false,
+      retry: false,
+    );
+    final failure = Message(
+      id: 'settings.overlay.status.failed_with_reason',
+      values: {
+        'status': const Message(
+          id: 'settings.overlay.status.failed',
+          values: {},
+        ),
+        'reason': Message(
+          id: 'settings.overlay.failure.$cause',
+          values: const {},
+        ),
+      },
+    );
+    Message advice(String part) => Message(
+      id: 'settings.overlay.desktop.recovery.$part.${recovery!.value}',
+      values: const {},
+    );
+    _app.core.settings.pretend({'overlay.mode': mode});
+    _app.core.dashboard.value = DashboardState(
+      talk: off,
+      listen: off,
+      translation: const Tile(
+        on: false,
+        state: TileState.off,
+        code: null,
+        message: null,
+        needs: null,
+      ),
+      captions: Tile(
+        on: true,
+        state: TileState.warning,
+        code: cause,
+        message: failure,
+        needs: null,
+      ),
+      directLinkActive: false,
+    );
+    _app.core.captions.value = CaptionsState(
+      target: mode,
+      effectiveTarget: null,
+      lifecycle: 'failed',
+      running: false,
+      visible: false,
+      failureCode: cause,
+      recovery: recovery == null
+          ? null
+          : CaptionsRecovery(
+              id: recovery,
+              message: advice('message'),
+              label: advice('action'),
+            ),
+      locked: false,
+      canLock: false,
+      calibration: null,
+    );
+    _app.core.notices.value = [
+      Notice(
+        id: 'overlay_failure',
+        message: failure,
+        tone: 'error',
+        progressPercent: null,
+        working: false,
+        action: null,
+      ),
+    ];
+  }
+
   void update() {
     _app.toasts.dismiss();
     _app.tellUpdate('9.9.9', repositoryUrl);
@@ -196,10 +296,18 @@ final class Preview extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _at(Place place) {
+    if (_app.nav.place != place) {
+      _place = place;
+      _app.nav.go(place);
+    }
+  }
+
   void _endStage() {
     _steps = null;
     _place = null;
     _app.trouble.value = null;
+    _app.core.settings.pretend(const {});
     _app.core.link.refresh();
     notifyListeners();
     _release();

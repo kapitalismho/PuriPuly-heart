@@ -120,6 +120,11 @@ final class SettingsModel extends ChangeNotifier {
     }
   }
 
+  void pretend(Map<String, Object?> values) {
+    _shown = values;
+    notifyListeners();
+  }
+
   void restore(Map<String, Object?> values) {
     if (!known) {
       _saved = values;
