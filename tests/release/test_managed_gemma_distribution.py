@@ -32,27 +32,16 @@ def _write_package_provenance(package_root: Path) -> None:
 
 def _write_package(package_root: Path) -> None:
     runtime_root = package_root / distribution.PACKAGED_RUNTIME_RELATIVE_DIR
-    archives: dict[str, object] = {}
-    for contract in distribution.ARCHIVES:
-        backend_root = runtime_root / contract.backend
-        backend_root.mkdir(parents=True)
-        records = []
-        for name in sorted(contract.required_files):
-            path = backend_root / name
-            path.write_bytes(f"{contract.backend}:{name}".encode())
-            records.append({"path": name})
-        archives[contract.backend] = {**contract.identity(), "files": records}
+    files = sorted(map(distribution.packaged_path, distribution.REQUIRED_FILES))
+    for path in files:
+        (runtime_root / path).parent.mkdir(parents=True, exist_ok=True)
+        (runtime_root / path).write_bytes(path.encode())
     _write_package_provenance(package_root)
     manifest = {
         "schema": distribution.MANIFEST_SCHEMA,
-        "release": {
-            "build": distribution.LLAMA_CPP_BUILD,
-            "commit": distribution.LLAMA_CPP_COMMIT,
-            "url": distribution.RELEASE_URL,
-            "runtime_dirname": distribution.LLAMA_CPP_RUNTIME_DIRNAME,
-            "packaged_relative_dir": distribution.PACKAGED_RUNTIME_RELATIVE_DIR.as_posix(),
-        },
-        "archives": archives,
+        "release": distribution._release_identity(),
+        "archive": distribution.ARCHIVE.identity(),
+        "files": files,
         "provenance": list(distribution.PROVENANCE_FILENAMES),
     }
     (runtime_root / "manifest.json").write_text(
@@ -61,27 +50,26 @@ def _write_package(package_root: Path) -> None:
     )
 
 
-def test_runtime_archive_stages_only_server_dependency_closure(tmp_path: Path) -> None:
-    contract = distribution.ARCHIVES[0]
-    archive_path = tmp_path / contract.filename
-    with zipfile.ZipFile(archive_path, "w") as archive:
-        for name in sorted(distribution.COMMON_REQUIRED_FILES):
+def _write_archive(path: Path, names: set[str]) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in sorted(names):
             archive.writestr(name, name)
-        archive.writestr("llama-cli.exe", "excluded")
-        archive.writestr("llama-quantize-impl.dll", "excluded")
-        archive.writestr("llama-connect.exe", "excluded")
+    return path
 
-    records = distribution._extract_runtime_archive(
-        archive_path,
-        tmp_path / "runtime",
-        contract,
-    )
 
-    assert {record["path"] for record in records} == distribution.COMMON_REQUIRED_FILES
-    assert all(set(record) == {"path"} for record in records)
-    assert {path.name for path in (tmp_path / "runtime").iterdir()} == (
-        distribution.COMMON_REQUIRED_FILES
-    )
+def test_runtime_archive_stages_each_server_dependency_once(tmp_path: Path) -> None:
+    unused = {"llama-cli.exe", "llama-quantize-impl.dll", "llama-connect.exe"}
+    archive = _write_archive(tmp_path / "llama.zip", distribution.REQUIRED_FILES | unused)
+    runtime = tmp_path / "runtime"
+
+    paths = distribution.extract_llama(archive, runtime)
+
+    beside_the_server = distribution.REQUIRED_FILES - {"ggml-vulkan.dll"}
+    assert set(paths) == beside_the_server | {"vulkan/ggml-vulkan.dll"}
+    assert {
+        path.relative_to(runtime).as_posix() for path in runtime.rglob("*") if path.is_file()
+    } == set(paths)
+    assert (runtime / "vulkan/ggml-vulkan.dll").read_bytes() == b"ggml-vulkan.dll"
 
 
 @pytest.mark.parametrize(
@@ -98,28 +86,19 @@ def test_runtime_archive_rejects_model_artifacts(
     tmp_path: Path,
     forbidden_name: str,
 ) -> None:
-    contract = distribution.ARCHIVES[0]
-    archive_path = tmp_path / contract.filename
-    with zipfile.ZipFile(archive_path, "w") as archive:
-        for name in sorted(distribution.COMMON_REQUIRED_FILES):
-            archive.writestr(name, name)
-        archive.writestr(forbidden_name, "model")
+    archive = _write_archive(tmp_path / "llama.zip", distribution.REQUIRED_FILES | {forbidden_name})
 
     with pytest.raises(RuntimeError, match="model artifact"):
-        distribution._extract_runtime_archive(
-            archive_path,
-            tmp_path / "runtime",
-            contract,
-        )
+        distribution.extract_llama(archive, tmp_path / "runtime")
 
 
-def test_package_verifier_proves_both_backends_and_no_model_weights(tmp_path: Path) -> None:
+def test_package_verifier_proves_the_runtime_and_no_model_weights(tmp_path: Path) -> None:
     _write_package(tmp_path)
 
     result = distribution.verify_package(tmp_path)
 
-    assert result["backends"] == ["cpu", "vulkan"]
-    assert result["launched_backends"] == []
+    assert result["build"] == distribution.LLAMA_CPP_BUILD
+    assert result["launched"] is False
     assert result["model_artifacts"] == []
 
 
@@ -132,11 +111,32 @@ def test_runtime_root_validator_binds_release_and_required_files(tmp_path: Path)
     assert manifest["release"]["build"] == distribution.LLAMA_CPP_BUILD
     assert manifest["release"]["commit"] == distribution.LLAMA_CPP_COMMIT
 
-    server = runtime_root / "vulkan" / "llama-server.exe"
+    server = runtime_root / "llama-server.exe"
     server.write_bytes(b"rebuilt pinned runtime")
     assert distribution.validate_runtime_root(runtime_root) == manifest
-    server.unlink()
-    with pytest.raises(RuntimeError, match="runtime file not found"):
+    for path in (server, runtime_root / "vulkan" / "ggml-vulkan.dll"):
+        content = path.read_bytes()
+        path.unlink()
+        with pytest.raises(RuntimeError, match=f"runtime files not found.*{path.name}"):
+            distribution.validate_runtime_root(runtime_root)
+        path.write_bytes(content)
+
+
+def test_runtime_root_validator_keeps_vulkan_away_from_the_server(tmp_path: Path) -> None:
+    _write_package(tmp_path)
+    runtime_root = tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR
+    library = runtime_root / "ggml-vulkan.dll"
+    library.write_bytes(b"found by every server")
+    with pytest.raises(RuntimeError, match="unexpected llama.cpp runtime files.*ggml-vulkan.dll"):
+        distribution.validate_runtime_root(runtime_root)
+
+    (runtime_root / "vulkan" / "ggml-vulkan.dll").unlink()
+    manifest_path = runtime_root / "manifest.json"
+    manifest = manifest_path.read_text(encoding="utf-8")
+    manifest_path.write_text(
+        manifest.replace("vulkan/ggml-vulkan.dll", "ggml-vulkan.dll"), encoding="utf-8"
+    )
+    with pytest.raises(RuntimeError, match="invalid llama.cpp runtime inventory member"):
         distribution.validate_runtime_root(runtime_root)
 
 
@@ -145,10 +145,10 @@ def test_runtime_manifest_rejects_wrong_archive_digest(tmp_path: Path) -> None:
     runtime_root = tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR
     manifest_path = runtime_root / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["archives"]["cpu"]["sha256"] = "0" * 64
+    manifest["archive"]["sha256"] = "0" * 64
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="cpu llama.cpp archive identity mismatch"):
+    with pytest.raises(RuntimeError, match="runtime manifest archive mismatch"):
         distribution.validate_runtime_root(runtime_root)
 
 
@@ -186,9 +186,7 @@ def test_package_verifier_accepts_provenance_line_ending_changes(tmp_path: Path)
     notice = tmp_path / "app" / distribution.NOTICE_RELATIVE_PATH
     notice.write_bytes(notice.read_bytes().replace(b"\n", b"\r\n"))
 
-    result = distribution.verify_package(tmp_path)
-
-    assert result["backends"] == ["cpu", "vulkan"]
+    distribution.verify_package(tmp_path)
 
 
 def test_package_verifier_rejects_empty_license(tmp_path: Path) -> None:
@@ -214,11 +212,13 @@ def test_package_verifier_rejects_stale_llama_cpp_notice(tmp_path: Path) -> None
 
 def test_package_verifier_rejects_nested_runtime_content(tmp_path: Path) -> None:
     _write_package(tmp_path)
-    nested = tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR / "cpu" / "nested"
+    nested = tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR / "nested"
     nested.mkdir()
     (nested / "llama-cli.exe").write_bytes(b"unexpected")
 
-    with pytest.raises(RuntimeError, match="contains nested content"):
+    with pytest.raises(
+        RuntimeError, match="unexpected llama.cpp runtime files.*nested/llama-cli.exe"
+    ):
         distribution.verify_package(tmp_path)
 
 
@@ -231,7 +231,7 @@ def test_archive_download_publishes_only_verified_bytes(
 ) -> None:
     official = b"official archive"
     contract = replace(
-        distribution.ARCHIVES[0],
+        distribution.ARCHIVE,
         size_bytes=len(official),
         sha256=hashlib.sha256(official).hexdigest(),
     )
@@ -255,7 +255,7 @@ def test_archive_download_publishes_only_verified_bytes(
 def test_cached_archive_rejects_same_size_tampering(monkeypatch, tmp_path: Path) -> None:
     original = b"official archive"
     contract = replace(
-        distribution.ARCHIVES[0],
+        distribution.ARCHIVE,
         size_bytes=len(original),
         sha256=hashlib.sha256(original).hexdigest(),
     )
@@ -274,14 +274,9 @@ def test_cached_archive_rejects_same_size_tampering(monkeypatch, tmp_path: Path)
 def test_prepare_runtime_requires_the_complete_archive_before_replacement(
     monkeypatch, tmp_path: Path
 ) -> None:
-    contract = distribution.ARCHIVES[0]
-    monkeypatch.setattr(distribution, "ARCHIVES", (contract,))
-
     def download(_contract, destination: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(destination, "w") as archive:
-            for name in sorted(contract.required_files - {"license-llvm-openmp"}):
-                archive.writestr(name, name)
+        _write_archive(destination, distribution.REQUIRED_FILES - {"license-llvm-openmp"})
 
     monkeypatch.setattr(distribution, "_download", download)
     output = tmp_path / "prepared"
@@ -333,24 +328,12 @@ def test_native_layout_stages_the_pinned_packaged_runtime_root(tmp_path: Path) -
     )
 
 
-def test_runtime_archive_requires_the_openmp_runtime_and_license(tmp_path: Path) -> None:
-    contract = next(contract for contract in distribution.ARCHIVES if contract.backend == "cpu")
-    assert {"libomp.dll", "license-llvm-openmp"} <= contract.required_files
-    archive_path = tmp_path / contract.filename
-    with zipfile.ZipFile(archive_path, "w") as archive:
-        for name in sorted(contract.required_files - {"license-llvm-openmp"}):
-            archive.writestr(name, name)
-
-    with pytest.raises(RuntimeError, match="missing required files.*license-llvm-openmp"):
-        distribution._extract_runtime_archive(archive_path, tmp_path / "runtime", contract)
-
-
 def _version_banner(build: str, commit: str) -> str:
     return f"version: 1.1.0-dev (build {build}, commit {commit})\n"
 
 
 @pytest.mark.parametrize("commit_length", [9, 40], ids=["official-short", "full"])
-def test_package_launch_accepts_canonical_versions_from_each_owned_backend(
+def test_package_launch_accepts_canonical_versions_with_and_without_vulkan(
     monkeypatch, tmp_path: Path, commit_length: int
 ) -> None:
     _write_package(tmp_path)
@@ -365,8 +348,8 @@ def test_package_launch_accepts_canonical_versions_from_each_owned_backend(
         distribution.LLAMA_CPP_COMMIT[:commit_length],
     )
 
-    def launch(argv, *, env, **_kwargs):
-        observed.append(tuple(argv))
+    def launch(argv, *, cwd, env, **_kwargs):
+        observed.append((*argv, cwd))
         hidden = ("LLAMA_ARG_", "HF_TOKEN", "APPDATA", "PROGRAMDATA")
         assert not any(key.upper().startswith(hidden) for key in env)
         assert env["PACKAGE_VERSION_SENTINEL"] == "preserved"
@@ -378,10 +361,10 @@ def test_package_launch_accepts_canonical_versions_from_each_owned_backend(
 
     runtime_root = tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR
     assert observed == [
-        (str(runtime_root / backend / "llama-server.exe"), "--version")
-        for backend in ("cpu", "vulkan")
+        (str(runtime_root / "llama-server.exe"), "--version", folder)
+        for folder in (runtime_root, runtime_root / "vulkan")
     ]
-    assert result["launched_backends"] == ["cpu", "vulkan"]
+    assert result["launched"] is True
     assert os.environ["LLAMA_ARG_THREADS"] == "invalid"
 
 
@@ -396,7 +379,7 @@ def test_package_launch_accepts_canonical_versions_from_each_owned_backend(
         ("failed-process", 1),
     ],
 )
-def test_package_launch_rejects_uncanonical_versions_with_backend_context(
+def test_package_launch_rejects_uncanonical_versions_with_vulkan_context(
     monkeypatch, tmp_path: Path, defect: str, returncode: int
 ) -> None:
     _write_package(tmp_path)
@@ -413,14 +396,14 @@ def test_package_launch_rejects_uncanonical_versions_with_backend_context(
         "failed-process": good_banner,
     }[defect]
 
-    def launch(argv, **_kwargs):
-        if Path(argv[0]).parent.name == "cpu":
+    def launch(argv, *, cwd, **_kwargs):
+        if cwd.name != "vulkan":
             return subprocess.CompletedProcess(argv, 0, good_banner)
         return subprocess.CompletedProcess(argv, returncode, rejected_output)
 
     monkeypatch.setattr(distribution.subprocess, "run", launch)
 
-    with pytest.raises(RuntimeError, match="vulkan packaged llama.cpp server version check failed"):
+    with pytest.raises(RuntimeError, match="server version check failed in vulkan"):
         distribution.verify_package(tmp_path, launch=True)
 
 
@@ -432,8 +415,7 @@ def test_real_official_package_launch_ignores_hostile_llama_environment(
     if not configured_archives:
         pytest.skip("set PURIPULY_HEART_TEST_LLAMA_ARCHIVES to the pinned local archives")
     archives = Path(configured_archives)
-    for contract in distribution.ARCHIVES:
-        assert (archives / contract.filename).is_file()
+    assert (archives / distribution.ARCHIVE.filename).is_file()
     _write_package_provenance(tmp_path)
     distribution.prepare_runtime(
         ROOT, archives, tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR
@@ -442,6 +424,6 @@ def test_real_official_package_launch_ignores_hostile_llama_environment(
 
     result = distribution.verify_package(tmp_path, launch=True)
 
-    assert result["launched_backends"] == ["cpu", "vulkan"]
+    assert result["launched"] is True
     assert result["model_artifacts"] == []
     assert os.environ["LLAMA_ARG_THREADS"] == "invalid"

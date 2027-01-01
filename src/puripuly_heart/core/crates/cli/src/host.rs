@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use puripuly_messages::Map;
@@ -12,10 +13,11 @@ use uuid::Uuid;
 use crate::commands::{object, status_code, terminal};
 use crate::connection::Connection;
 use crate::output::{Error, emit};
-use crate::process::Process;
+use crate::process::{self, Process};
 use crate::{Environment, Instance};
 
 const POLL: Duration = Duration::from_millis(50);
+const FAILED: i32 = 1;
 
 pub struct Stop {
     pub request_id: Option<String>,
@@ -121,6 +123,17 @@ pub async fn stop(
         ),
     ]))?;
     Ok(7)
+}
+
+pub fn run_in_foreground(environment: impl Environment, settings: &Path) -> Result<i32, Error> {
+    environment.end_children_with_this_process()?;
+    let mut core = Command::new(environment.core_program())
+        .args(["run-headless", "--attach-console", "--config"])
+        .arg(settings)
+        .spawn()?;
+    process::leave_console_events_to(core.id());
+    let _requests = environment.pass_close_requests_to(core.id())?;
+    Ok(core.wait()?.code().unwrap_or(FAILED))
 }
 
 pub async fn start_in_background(

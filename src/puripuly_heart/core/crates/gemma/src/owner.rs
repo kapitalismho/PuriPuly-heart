@@ -20,7 +20,7 @@ use crate::llama::Reply;
 use crate::machine::{
     Effect, Event, Examined, Job, JobId, Machine, Outcome, Progress, SLOTS, SlotId, Wanted, Work,
 };
-use crate::server::{self, News, Plan, Programs, Running, Server};
+use crate::server::{self, News, Plan, Program, Programs, Running, Server};
 use crate::slot::{Heard, Task, View};
 use crate::trouble::Trouble;
 
@@ -122,7 +122,7 @@ pub struct GemmaHandle {
     requests: UnboundedSender<Request>,
     status: watch::Receiver<Arc<Status>>,
     numbers: Arc<AtomicU64>,
-    vulkan: Arc<PathBuf>,
+    vulkan: Arc<Program>,
 }
 
 #[derive(Clone)]

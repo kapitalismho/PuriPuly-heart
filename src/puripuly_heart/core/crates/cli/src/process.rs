@@ -3,9 +3,12 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, HANDLE, WAIT_OBJECT_0};
-use windows::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows::Win32::System::Console::{
+    CTRL_BREAK_EVENT, CTRL_C_EVENT, GetConsoleProcessList, SetConsoleCtrlHandler,
+};
 use windows::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, CreateProcessW, DETACHED_PROCESS, GetExitCodeProcess, OpenProcess,
     PROCESS_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, WaitForSingleObject,
@@ -13,9 +16,16 @@ use windows::Win32::System::Threading::{
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
 const INTERRUPTED: i32 = 130;
+const NO_CORE: u32 = 0;
 
-pub fn exit_on_interrupt(enabled: bool) {
-    let _ = unsafe { SetConsoleCtrlHandler(Some(on_console_event), enabled) };
+static CORE: AtomicU32 = AtomicU32::new(NO_CORE);
+
+pub fn exit_on_interrupt() {
+    let _ = unsafe { SetConsoleCtrlHandler(Some(on_console_event), true) };
+}
+
+pub fn leave_console_events_to(core: u32) {
+    CORE.store(core, Ordering::Relaxed);
 }
 
 pub fn interrupted() -> ! {
@@ -23,10 +33,27 @@ pub fn interrupted() -> ! {
 }
 
 unsafe extern "system" fn on_console_event(event: u32) -> BOOL {
-    if event == CTRL_C_EVENT {
-        interrupted();
+    let core = CORE.load(Ordering::Relaxed);
+    match event {
+        CTRL_C_EVENT if !shares_this_console(core) => interrupted(),
+        CTRL_C_EVENT => true.into(),
+        CTRL_BREAK_EVENT => false.into(),
+        _ if core == NO_CORE => false.into(),
+        _ => loop {
+            std::thread::park();
+        },
     }
-    false.into()
+}
+
+fn shares_this_console(process: u32) -> bool {
+    let mut attached = vec![0; 64];
+    loop {
+        let count = unsafe { GetConsoleProcessList(&mut attached) } as usize;
+        if count <= attached.len() {
+            return attached[..count].contains(&process);
+        }
+        attached.resize(count, 0);
+    }
 }
 
 pub struct Process {

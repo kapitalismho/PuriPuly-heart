@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use puripuly_base::{Clock, Failure};
 use puripuly_gemma::{
-    Completion, Files, Found, Gemma, GemmaHandle, Model, Prefix, Programs, Reason, Reply, Route,
-    Selection, Setup, Stage, Trouble, Waiting,
+    Completion, Files, Found, Gemma, GemmaHandle, Model, Prefix, Program, Programs, Reason, Reply,
+    Route, Selection, Setup, Stage, Trouble, Waiting,
 };
 use puripuly_models::Package;
 use puripuly_network::HttpClients;
@@ -113,12 +113,15 @@ async fn within(milliseconds: u64, is_true: impl Fn() -> bool, what: &str) {
 }
 
 fn start(folder: &Path, cpu: &str, vulkan: &str) -> GemmaHandle {
+    let [cpu, vulkan] =
+        [cpu, vulkan].map(|name| Program::with_backends_beside(program(folder, name)));
+    start_programs(folder, Programs { cpu, vulkan })
+}
+
+fn start_programs(folder: &Path, programs: Programs) -> GemmaHandle {
     puripuly_gemma::start(Setup {
         files: Arc::new(Installed(folder.to_owned())),
-        programs: Programs {
-            cpu: program(folder, cpu),
-            vulkan: program(folder, vulkan),
-        },
+        programs,
         data: folder.to_owned(),
         clients: HttpClients::new(),
         clock: Clock::default(),
@@ -432,6 +435,31 @@ async fn a_lost_request_leaves_the_one_beside_it_its_answer() {
     room.check();
 }
 
+async fn only_the_gpu_server_finds_the_vulkan_library() {
+    let mut room = Room::new("cpu", "cpu");
+    let cpu = Program::with_backends_beside(program(room.folder.path(), "cpu"));
+    let vulkan = Program {
+        server: cpu.server.clone(),
+        backends: cpu.backends.join("vulkan"),
+    };
+    fs::create_dir(&vulkan.backends).expect("a folder");
+    fs::write(vulkan.backends.join("ggml-vulkan.dll"), "").expect("a library");
+    room.handle = start_programs(room.folder.path(), Programs { cpu, vulkan });
+    for (selection, route, found) in [
+        (Selection::cpu(), Route::Cpu, 0),
+        (gpu(), Route::Vulkan, 1),
+        (Selection::cpu(), Route::Cpu, 1),
+    ] {
+        let ready = room.handle.prepare(selection, prefix("a"), true);
+        ready.await.expect("ready");
+        assert_eq!(room.handle.status().route, Some(route));
+        assert_eq!(room.count("finds vulkan"), found);
+    }
+    assert_eq!(room.count("start"), 3);
+    room.handle.close().await;
+    room.check();
+}
+
 async fn the_server_does_not_see_other_settings_of_llama() {
     let room = Room::new("cpu", "vulkan");
     let ready = room.handle.prepare(Selection::cpu(), prefix("a"), true);
@@ -479,9 +507,10 @@ async fn run() {
     the_server_ends_with_its_owner_and_leaves_for_the_models().await;
     a_model_is_let_go_as_soon_as_its_server_ended().await;
     a_lost_request_leaves_the_one_beside_it_its_answer().await;
+    only_the_gpu_server_finds_the_vulkan_library().await;
     the_server_does_not_see_other_settings_of_llama().await;
     only_the_pinned_cuda_server_on_the_requested_gpu_passes().await;
-    println!("test result: ok. 12 passed");
+    println!("test result: ok. 13 passed");
 }
 
 fn main() {

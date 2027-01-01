@@ -32,7 +32,8 @@ pub trait Environment {
     fn list(&self) -> impl Future<Output = io::Result<Vec<Running>>>;
     fn connect(&self, pipe: &str) -> io::Result<NamedPipeClient>;
     fn core_program(&self) -> PathBuf;
-    fn run_core(self, settings: &Path) -> i32;
+    fn end_children_with_this_process(&self) -> io::Result<()>;
+    fn pass_close_requests_to(self, core: u32) -> io::Result<impl Sized>;
 }
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>, environment: impl Environment) -> i32 {
@@ -43,7 +44,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>, environment: impl Envi
             return error.exit_code();
         }
     };
-    process::exit_on_interrupt(true);
+    process::exit_on_interrupt();
     let done = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -51,10 +52,8 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>, environment: impl Envi
         .and_then(|runtime| runtime.block_on(commands::execute(arguments, &environment)));
     match done {
         Ok(Done::Exit(code)) => code,
-        Ok(Done::RunCore(settings)) => {
-            process::exit_on_interrupt(false);
-            environment.run_core(&settings)
-        }
+        Ok(Done::RunCore(settings)) => host::run_in_foreground(environment, &settings)
+            .unwrap_or_else(|error| output::report(&error)),
         Err(error) => output::report(&error),
     }
 }

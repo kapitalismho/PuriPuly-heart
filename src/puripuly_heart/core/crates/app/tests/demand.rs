@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use puripuly_base::{Channel, Clock, Failure};
 use puripuly_gemma::{
-    Files, Found, GemmaHandle, Model, Programs, Selection, Setup, Stage, Status, Trouble, Waiting,
+    Files, Found, GemmaHandle, Model, Program, Programs, Selection, Setup, Stage, Status, Trouble,
+    Waiting,
 };
 use puripuly_models::Package;
 use puripuly_settings::{Settings, VoiceRoute};
@@ -53,8 +54,10 @@ fn start(folder: Option<&Path>) -> GemmaHandle {
 }
 
 fn start_with(folder: Option<&Path>, cpu: &str) -> GemmaHandle {
-    let program =
-        |name: &str| folder.map_or_else(PathBuf::new, |folder| stand_in::program(folder, name));
+    let program = |name: &str| {
+        let server = folder.map_or_else(PathBuf::new, |folder| stand_in::program(folder, name));
+        Program::with_backends_beside(server)
+    };
     puripuly_gemma::start(Setup {
         files: Arc::new(Installed(folder.map(Path::to_owned))),
         programs: Programs {

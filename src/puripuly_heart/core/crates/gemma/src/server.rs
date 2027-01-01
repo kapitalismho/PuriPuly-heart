@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use puripuly_base::paths;
-use puripuly_models::{LlamaBackend, llama_server};
+use puripuly_models::llama_folder;
 use reqwest::Client;
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
@@ -21,6 +21,7 @@ use crate::trouble::Trouble;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const PROGRAM: &str = "llama-server.exe";
+const VULKAN: &str = "vulkan";
 const QUESTION_LIMIT: Duration = Duration::from_secs(10);
 const HEALTH_EVERY: Duration = Duration::from_millis(150);
 const HIDDEN: [&str; 6] = [
@@ -34,17 +35,37 @@ const HIDDEN: [&str; 6] = [
 const HIDDEN_KINDS: [&str; 4] = ["LLAMA_ARG_", "CUDA_", "GGML_CUDA_", "GGML_VK_"];
 
 #[derive(Clone, Debug)]
+pub struct Program {
+    pub server: PathBuf,
+    pub backends: PathBuf,
+}
+
+impl Program {
+    pub fn with_backends_beside(server: PathBuf) -> Self {
+        let backends = server.parent().map(Path::to_path_buf).unwrap_or_default();
+        Self { server, backends }
+    }
+
+    fn is_installed(&self) -> bool {
+        self.server.is_file() && self.backends.is_dir()
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Programs {
-    pub cpu: PathBuf,
-    pub vulkan: PathBuf,
+    pub cpu: Program,
+    pub vulkan: Program,
 }
 
 impl Programs {
     pub fn from_environment() -> Self {
-        Self {
-            cpu: llama_server(LlamaBackend::Cpu),
-            vulkan: llama_server(LlamaBackend::Vulkan),
-        }
+        let folder = llama_folder();
+        let cpu = Program::with_backends_beside(folder.join(PROGRAM));
+        let vulkan = Program {
+            server: cpu.server.clone(),
+            backends: folder.join(VULKAN),
+        };
+        Self { cpu, vulkan }
     }
 }
 
@@ -153,7 +174,7 @@ async fn launch(plan: Plan) -> Result<(Child, Running), Trouble> {
     let program = match plan.route {
         Route::Cpu => plan.programs.cpu,
         Route::Vulkan => plan.programs.vulkan,
-        Route::Cuda => plan.cuda.unwrap_or_default().join(PROGRAM),
+        Route::Cuda => Program::with_backends_beside(plan.cuda.unwrap_or_default().join(PROGRAM)),
     };
     let device = match (plan.route, &plan.gpu) {
         (Route::Cpu, _) | (_, None) => None,
@@ -175,7 +196,7 @@ async fn launch(plan: Plan) -> Result<(Child, Running), Trouble> {
         _ => Threads::for_cores(1, 1),
     };
     let launch = Launch {
-        server: &program,
+        server: &program.server,
         model: plan.model,
         folder: &plan.folder,
         route: plan.route,
@@ -207,8 +228,8 @@ async fn free_port() -> std::io::Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-async fn check_version(program: &Path) -> Result<(), Trouble> {
-    if !program.is_file() {
+async fn check_version(program: &Program) -> Result<(), Trouble> {
+    if !program.is_installed() {
         return Err(Trouble::ServerMissing);
     }
     if !cache::is_pinned_build(&ask(program, "--version").await?) {
@@ -224,7 +245,7 @@ pub struct CudaProbe {
 }
 
 pub async fn probe_cuda(folder: &Path, name: &str) -> Result<CudaProbe, Trouble> {
-    let program = folder.join(PROGRAM);
+    let program = Program::with_backends_beside(folder.join(PROGRAM));
     check_version(&program).await?;
     let devices = gpu::listed(&ask(&program, "--list-devices").await?);
     Ok(CudaProbe {
@@ -233,8 +254,8 @@ pub async fn probe_cuda(folder: &Path, name: &str) -> Result<CudaProbe, Trouble>
     })
 }
 
-pub(crate) async fn devices(program: &Path) -> Vec<Device> {
-    if !program.is_file() {
+pub(crate) async fn devices(program: &Program) -> Vec<Device> {
+    if !program.is_installed() {
         return Vec::new();
     }
     match ask(program, "--list-devices").await {
@@ -243,7 +264,7 @@ pub(crate) async fn devices(program: &Path) -> Vec<Device> {
     }
 }
 
-async fn ask(program: &Path, question: &str) -> Result<String, Trouble> {
+async fn ask(program: &Program, question: &str) -> Result<String, Trouble> {
     let asked = command(program)
         .arg(question)
         .stdout(Stdio::piped())
@@ -263,9 +284,10 @@ async fn ask(program: &Path, question: &str) -> Result<String, Trouble> {
     ))
 }
 
-fn command(program: &Path) -> Command {
-    let mut command = Command::new(program);
+fn command(program: &Program) -> Command {
+    let mut command = Command::new(&program.server);
     command
+        .current_dir(&program.backends)
         .stdin(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .kill_on_drop(true);
@@ -278,16 +300,14 @@ fn command(program: &Path) -> Command {
         }
     }
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default());
-    let folders = program.parent().map(Path::to_path_buf).into_iter().chain([
+    let beside = program.server.parent().map(Path::to_path_buf);
+    let folders = beside.into_iter().chain([
         paths::executable_directory(),
         system.join("System32"),
         system,
     ]);
     if let Ok(path) = std::env::join_paths(folders) {
         command.env("PATH", path);
-    }
-    if let Some(folder) = program.parent() {
-        command.current_dir(folder);
     }
     command
 }

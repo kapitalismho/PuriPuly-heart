@@ -21,21 +21,25 @@ _INPUTS = json.loads(
 LLAMA_CPP_BUILD = _INPUTS["versions"]["llama_cpp"]
 LLAMA_CPP_COMMIT = _INPUTS["versions"]["llama_cpp_commit"]
 LLAMA_CPP_RUNTIME_DIRNAME = f"llama.cpp-{LLAMA_CPP_BUILD}"
-COMMON_REQUIRED_FILES = frozenset(
+SERVER = "llama-server.exe"
+VULKAN_LIBRARY = "ggml-vulkan.dll"
+VULKAN_DIRNAME = "vulkan"
+REQUIRED_FILES = frozenset(
     {
         "ggml-base.dll",
         "ggml-cpu-x64.dll",
+        VULKAN_LIBRARY,
         "ggml.dll",
         "libomp.dll",
         "license-llvm-openmp",
         "llama-common.dll",
         "llama-server-impl.dll",
-        "llama-server.exe",
+        SERVER,
         "llama.dll",
         "mtmd.dll",
     }
 )
-MANIFEST_SCHEMA = "puripuly-heart/llama-cpp-runtime-distribution/v1"
+MANIFEST_SCHEMA = "puripuly-heart/llama-cpp-runtime-distribution/v2"
 RELEASE_URL = f"https://github.com/ggml-org/llama.cpp/releases/tag/{LLAMA_CPP_BUILD}"
 PACKAGED_RUNTIME_RELATIVE_DIR = Path("_runtime") / LLAMA_CPP_RUNTIME_DIRNAME
 PROVENANCE_RELATIVE_DIR = Path("third_party") / "llama.cpp"
@@ -52,12 +56,10 @@ _ON_DEMAND_PAYLOAD = re.compile(
 
 @dataclass(frozen=True, slots=True)
 class ArchiveContract:
-    backend: str
     filename: str
     url: str
     size_bytes: int
     sha256: str
-    required_files: frozenset[str]
 
     def identity(self) -> dict[str, int | str]:
         return {
@@ -68,18 +70,12 @@ class ArchiveContract:
         }
 
 
-def _contract(backend: str, required_files: frozenset[str]) -> ArchiveContract:
-    filename = f"llama-{LLAMA_CPP_BUILD}-bin-win-{backend}-x64.zip"
+def _contract(filename: str) -> ArchiveContract:
     pin = _INPUTS["inputs"][filename]
-    return ArchiveContract(
-        backend, filename, pin["url"], pin["bytes"], pin["sha256"], required_files
-    )
+    return ArchiveContract(filename, pin["url"], pin["bytes"], pin["sha256"])
 
 
-ARCHIVES = (
-    _contract("cpu", COMMON_REQUIRED_FILES),
-    _contract("vulkan", COMMON_REQUIRED_FILES | {"ggml-vulkan.dll"}),
-)
+ARCHIVE = _contract(f"llama-{LLAMA_CPP_BUILD}-bin-win-vulkan-x64.zip")
 
 
 def _validate_archive_size(path: Path, size_bytes: int, contract: ArchiveContract) -> None:
@@ -129,20 +125,19 @@ def _is_forbidden_model_name(name: str) -> bool:
     return lowered.endswith(".gguf") or "mmproj" in lowered
 
 
-def runtime_member(name: str, backend_dll: str | None) -> bool:
+def runtime_member(name: str) -> bool:
     name = name.casefold()
-    return (
-        name in COMMON_REQUIRED_FILES
-        or (name.startswith("ggml-cpu-") and name.endswith(".dll"))
-        or name == backend_dll
-    )
+    return name in REQUIRED_FILES or (name.startswith("ggml-cpu-") and name.endswith(".dll"))
 
 
-def extract_llama(
-    archive: Path, destination: Path, backend_dll: str | None
-) -> list[dict[str, str]]:
+def packaged_path(name: str) -> str:
+    return f"{VULKAN_DIRNAME}/{name}" if name.casefold() == VULKAN_LIBRARY else name
+
+
+def extract_llama(archive: Path, destination: Path) -> list[str]:
+    (destination / VULKAN_DIRNAME).mkdir(parents=True)
     selected: set[str] = set()
-    records = []
+    paths = []
     with zipfile.ZipFile(archive) as source:
         for entry in source.infolist():
             if entry.is_dir():
@@ -152,29 +147,30 @@ def extract_llama(
                 raise RuntimeError(f"unsafe llama.cpp archive member: {name}")
             if _is_forbidden_model_name(name):
                 raise RuntimeError(f"llama.cpp runtime archive contains model artifact: {name}")
-            if not runtime_member(name, backend_dll):
+            if not runtime_member(name):
                 continue
             if name.casefold() in selected:
                 raise RuntimeError(f"duplicate llama.cpp runtime member: {name}")
             selected.add(name.casefold())
-            with source.open(entry) as src, (destination / name).open("xb") as dst:
+            path = packaged_path(name)
+            with source.open(entry) as src, (destination / path).open("xb") as dst:
                 shutil.copyfileobj(src, dst, length=1024 * 1024)
-            records.append({"path": name})
-    required = COMMON_REQUIRED_FILES | ({backend_dll} if backend_dll else set())
-    if missing := required - selected:
+            paths.append(path)
+    if missing := REQUIRED_FILES - selected:
         raise RuntimeError(
             f"llama.cpp runtime archive is missing required files: {sorted(missing)}"
         )
-    return sorted(records, key=lambda item: item["path"].casefold())
+    return sorted(paths, key=str.casefold)
 
 
-def _extract_runtime_archive(
-    archive: Path, destination: Path, contract: ArchiveContract
-) -> list[dict[str, str]]:
-    destination.mkdir(parents=True)
-    return extract_llama(
-        archive, destination, "ggml-vulkan.dll" if contract.backend == "vulkan" else None
-    )
+def _release_identity() -> dict[str, str]:
+    return {
+        "build": LLAMA_CPP_BUILD,
+        "commit": LLAMA_CPP_COMMIT,
+        "url": RELEASE_URL,
+        "runtime_dirname": LLAMA_CPP_RUNTIME_DIRNAME,
+        "packaged_relative_dir": PACKAGED_RUNTIME_RELATIVE_DIR.as_posix(),
+    }
 
 
 def _read_manifest(path: Path) -> dict[str, object]:
@@ -187,90 +183,38 @@ def _read_manifest(path: Path) -> dict[str, object]:
     return payload
 
 
-def _expected_archive_map() -> dict[str, ArchiveContract]:
-    return {contract.backend: contract for contract in ARCHIVES}
-
-
-def _validate_manifest_identity(manifest: dict[str, object]) -> dict[str, dict[str, object]]:
-    if manifest.get("schema") != MANIFEST_SCHEMA:
-        raise RuntimeError("llama.cpp runtime manifest schema mismatch")
-    release = manifest.get("release")
-    expected_release = {
-        "build": LLAMA_CPP_BUILD,
-        "commit": LLAMA_CPP_COMMIT,
-        "url": RELEASE_URL,
-        "runtime_dirname": LLAMA_CPP_RUNTIME_DIRNAME,
-        "packaged_relative_dir": PACKAGED_RUNTIME_RELATIVE_DIR.as_posix(),
+def _validate_runtime_tree(runtime_root: Path) -> dict[str, object]:
+    manifest = _read_manifest(runtime_root / "manifest.json")
+    expected = {
+        "schema": MANIFEST_SCHEMA,
+        "release": _release_identity(),
+        "archive": ARCHIVE.identity(),
     }
-    if release != expected_release:
-        raise RuntimeError("llama.cpp runtime manifest release identity mismatch")
-    archives = manifest.get("archives")
-    if not isinstance(archives, dict) or set(archives) != set(_expected_archive_map()):
-        raise RuntimeError("llama.cpp runtime manifest backend set mismatch")
-    normalized: dict[str, dict[str, object]] = {}
-    for backend, contract in _expected_archive_map().items():
-        entry = archives.get(backend)
-        if not isinstance(entry, dict):
-            raise RuntimeError(f"invalid {backend} llama.cpp runtime manifest entry")
-        expected_identity = contract.identity()
-        if {key: entry.get(key) for key in expected_identity} != expected_identity:
-            raise RuntimeError(f"{backend} llama.cpp archive identity mismatch")
-        files = entry.get("files")
-        if not isinstance(files, list):
-            raise RuntimeError(f"invalid {backend} llama.cpp runtime file inventory")
-        normalized[backend] = entry
-    return normalized
-
-
-def _validate_runtime_tree(manifest_path: Path, runtime_root: Path) -> dict[str, object]:
-    manifest = _read_manifest(manifest_path)
-    archives = _validate_manifest_identity(manifest)
-    expected_root_names = {"manifest.json", *archives.keys()}
-    actual_root_names = {path.name for path in runtime_root.iterdir()}
-    if actual_root_names != expected_root_names:
-        raise RuntimeError(
-            "llama.cpp runtime root inventory mismatch: "
-            f"expected {sorted(expected_root_names)}, found {sorted(actual_root_names)}"
-        )
-    for backend, entry in archives.items():
-        backend_root = runtime_root / backend
-        if not backend_root.is_dir() or backend_root.is_symlink():
-            raise RuntimeError(f"packaged llama.cpp backend directory not found: {backend_root}")
-        records = entry["files"]
-        record_names: set[str] = set()
-        for raw_record in records:
-            if not isinstance(raw_record, dict):
-                raise RuntimeError(f"invalid {backend} llama.cpp runtime file record")
-            name = raw_record.get("path")
-            if (
-                not isinstance(name, str)
-                or PurePosixPath(name).name != name
-                or "/" in name
-                or "\\" in name
-            ):
-                raise RuntimeError(f"invalid {backend} llama.cpp runtime path: {name}")
-            lowered = name.casefold()
-            if lowered in record_names or not runtime_member(
-                name, "ggml-vulkan.dll" if backend == "vulkan" else None
-            ):
-                raise RuntimeError(f"invalid {backend} llama.cpp runtime inventory member: {name}")
-            if _is_forbidden_model_name(name):
-                raise RuntimeError(f"model artifact found in llama.cpp runtime inventory: {name}")
-            if not (backend_root / name).is_file():
-                raise RuntimeError(f"{backend} llama.cpp runtime file not found: {name}")
-            record_names.add(lowered)
-        required = _expected_archive_map()[backend].required_files
-        if not required.issubset(record_names):
-            raise RuntimeError(
-                f"{backend} llama.cpp runtime inventory is missing required files: "
-                f"{sorted(required - record_names)}"
-            )
-        actual_entries = list(backend_root.iterdir())
-        if any(not path.is_file() or path.is_symlink() for path in actual_entries):
-            raise RuntimeError(f"{backend} llama.cpp runtime directory contains nested content")
-        actual_names = {path.name.casefold() for path in actual_entries}
-        if actual_names != record_names:
-            raise RuntimeError(f"{backend} llama.cpp runtime directory inventory mismatch")
+    for key, value in expected.items():
+        if manifest.get(key) != value:
+            raise RuntimeError(f"llama.cpp runtime manifest {key} mismatch")
+    files = manifest.get("files")
+    if not isinstance(files, list) or not all(isinstance(path, str) for path in files):
+        raise RuntimeError("invalid llama.cpp runtime file inventory")
+    names = {path.rpartition("/")[2].casefold(): path for path in files}
+    for name, path in names.items():
+        if not runtime_member(name) or path.casefold() != packaged_path(name):
+            raise RuntimeError(f"invalid llama.cpp runtime inventory member: {path}")
+    if len(names) != len(files):
+        raise RuntimeError("duplicate llama.cpp runtime inventory member")
+    if missing := REQUIRED_FILES - names.keys():
+        raise RuntimeError(f"llama.cpp runtime inventory is missing files: {sorted(missing)}")
+    entries = list(runtime_root.rglob("*"))
+    if any(path.is_symlink() for path in entries):
+        raise RuntimeError("llama.cpp runtime directory contains links")
+    recorded = {"manifest.json", *(path.casefold() for path in files)}
+    actual = {
+        path.relative_to(runtime_root).as_posix().casefold() for path in entries if path.is_file()
+    }
+    if missing := recorded - actual:
+        raise RuntimeError(f"llama.cpp runtime files not found: {sorted(missing)}")
+    if unexpected := actual - recorded:
+        raise RuntimeError(f"unexpected llama.cpp runtime files: {sorted(unexpected)}")
     return manifest
 
 
@@ -293,9 +237,13 @@ def _validate_packaged_provenance(provenance_root: Path) -> None:
 
 def _validate_release_notice(path: Path) -> None:
     notice = _read_provenance_text(path, label="third-party notices")
-    pins = [RELEASE_URL, LLAMA_CPP_COMMIT]
-    for contract in ARCHIVES:
-        pins.extend((contract.filename, str(contract.size_bytes), contract.sha256))
+    pins = [
+        RELEASE_URL,
+        LLAMA_CPP_COMMIT,
+        ARCHIVE.filename,
+        str(ARCHIVE.size_bytes),
+        ARCHIVE.sha256,
+    ]
     if any(pin not in notice for pin in pins):
         raise RuntimeError(f"third-party notices lack the pinned llama.cpp distribution: {path}")
 
@@ -328,7 +276,7 @@ def prepare_runtime(repo_root: Path, cache_dir: Path, output_root: Path) -> dict
     output_root.parent.mkdir(parents=True, exist_ok=True)
     if output_root.exists():
         try:
-            existing = _validate_runtime_tree(output_root / "manifest.json", output_root)
+            existing = _validate_runtime_tree(output_root)
         except RuntimeError:
             pass
         else:
@@ -337,34 +285,20 @@ def prepare_runtime(repo_root: Path, cache_dir: Path, output_root: Path) -> dict
         tempfile.mkdtemp(prefix=f".{output_root.name}-", dir=output_root.parent)
     ).resolve()
     try:
-        archive_manifest: dict[str, object] = {}
-        for contract in ARCHIVES:
-            archive_path = cache_dir / contract.filename
-            _download(contract, archive_path)
-            records = _extract_runtime_archive(
-                archive_path,
-                temporary_root / contract.backend,
-                contract,
-            )
-            archive_manifest[contract.backend] = {**contract.identity(), "files": records}
+        archive_path = cache_dir / ARCHIVE.filename
+        _download(ARCHIVE, archive_path)
         manifest: dict[str, object] = {
             "schema": MANIFEST_SCHEMA,
-            "release": {
-                "build": LLAMA_CPP_BUILD,
-                "commit": LLAMA_CPP_COMMIT,
-                "url": RELEASE_URL,
-                "runtime_dirname": LLAMA_CPP_RUNTIME_DIRNAME,
-                "packaged_relative_dir": PACKAGED_RUNTIME_RELATIVE_DIR.as_posix(),
-            },
-            "archives": archive_manifest,
+            "release": _release_identity(),
+            "archive": ARCHIVE.identity(),
+            "files": extract_llama(archive_path, temporary_root),
             "provenance": provenance,
         }
-        manifest_path = temporary_root / "manifest.json"
-        manifest_path.write_text(
+        (temporary_root / "manifest.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
-        _validate_runtime_tree(manifest_path, temporary_root)
+        _validate_runtime_tree(temporary_root)
         if output_root.exists():
             shutil.rmtree(output_root)
         os.replace(temporary_root, output_root)
@@ -375,11 +309,10 @@ def prepare_runtime(repo_root: Path, cache_dir: Path, output_root: Path) -> dict
 
 
 def validate_runtime_root(runtime_root: Path) -> dict[str, object]:
-    runtime_root = runtime_root.resolve()
-    return _validate_runtime_tree(runtime_root / "manifest.json", runtime_root)
+    return _validate_runtime_tree(runtime_root.resolve())
 
 
-def _verify_packaged_runtime_version(executable: Path) -> None:
+def _verify_packaged_runtime_version(executable: Path, started_in: Path) -> None:
     hidden = ("LLAMA_", "HF_", "APPDATA", "PROGRAMDATA")
     environment = {
         key: value for key, value in os.environ.items() if not key.upper().startswith(hidden)
@@ -388,7 +321,7 @@ def _verify_packaged_runtime_version(executable: Path) -> None:
         [str(executable), "--version"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        cwd=executable.parent,
+        cwd=started_in,
         env=environment,
         text=True,
         encoding="utf-8",
@@ -407,7 +340,7 @@ def _verify_packaged_runtime_version(executable: Path) -> None:
         or not LLAMA_CPP_COMMIT.startswith(match[2])
     ):
         raise RuntimeError(
-            f"{executable.parent.name} packaged llama.cpp server version check failed "
+            f"packaged llama.cpp server version check failed in {started_in.name} "
             f"({process.returncode}): {process.stdout.strip()}"
         )
 
@@ -415,7 +348,7 @@ def _verify_packaged_runtime_version(executable: Path) -> None:
 def verify_package(package_root: Path, *, launch: bool = False) -> dict[str, object]:
     package_root = package_root.resolve()
     runtime_root = package_root / PACKAGED_RUNTIME_RELATIVE_DIR
-    manifest = _validate_runtime_tree(runtime_root / "manifest.json", runtime_root)
+    _validate_runtime_tree(runtime_root)
     provenance_root = package_root / PROVENANCE_RELATIVE_DIR
     _validate_packaged_provenance(provenance_root)
     _validate_release_notice(package_root / "app" / NOTICE_RELATIVE_PATH)
@@ -429,17 +362,15 @@ def verify_package(package_root: Path, *, launch: bool = False) -> dict[str, obj
         raise RuntimeError(
             f"managed Gemma model artifacts or GPU payloads found in package: {sorted(forbidden)}"
         )
-    backends = sorted(manifest["archives"])
     if launch:
-        for backend in backends:
-            _verify_packaged_runtime_version(runtime_root / backend / "llama-server.exe")
+        for started_in in (runtime_root, runtime_root / VULKAN_DIRNAME):
+            _verify_packaged_runtime_version(runtime_root / SERVER, started_in)
     return {
         "schema": MANIFEST_SCHEMA,
         "package_root": str(package_root),
         "build": LLAMA_CPP_BUILD,
         "commit": LLAMA_CPP_COMMIT,
-        "backends": backends,
-        "launched_backends": backends if launch else [],
+        "launched": launch,
         "model_artifacts": [],
     }
 

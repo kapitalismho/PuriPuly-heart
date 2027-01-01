@@ -5,11 +5,13 @@ use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW, WM_CLOSE,
-    WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW, GetMessageW,
+    GetWindowThreadProcessId, MSG, PostMessageW, RegisterClassW, WM_CLOSE, WM_ENDSESSION,
+    WM_QUERYENDSESSION, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
+const CLASS: PCWSTR = w!("PuriPulyHeartCore");
 const LAST_WORK: Duration = Duration::from_secs(4);
 
 struct Requests {
@@ -39,6 +41,20 @@ impl CloseWindow {
     }
 }
 
+pub fn ask_to_close(process: u32) {
+    let mut window = None;
+    while let Ok(next) = unsafe { FindWindowExW(None, window, CLASS, None) } {
+        let mut owner = 0;
+        unsafe {
+            GetWindowThreadProcessId(next, Some(&mut owner));
+            if owner == process {
+                let _ = PostMessageW(Some(next), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        window = Some(next);
+    }
+}
+
 fn serve() {
     unsafe {
         let Ok(module) = GetModuleHandleW(None) else {
@@ -47,7 +63,7 @@ fn serve() {
         let class = WNDCLASSW {
             lpfnWndProc: Some(receive),
             hInstance: module.into(),
-            lpszClassName: w!("PuriPulyHeartCore"),
+            lpszClassName: CLASS,
             ..Default::default()
         };
         RegisterClassW(&class);

@@ -17,5 +17,5 @@ pub use files::{Files, Found, Waiting};
 pub use gpu::{Adapter, supports_cuda};
 pub use llama::Reply;
 pub use owner::{Completion, Gemma, GemmaHandle, Setup, Stage, Status, start};
-pub use server::{CudaProbe, Programs, probe_cuda};
+pub use server::{CudaProbe, Program, Programs, probe_cuda};
 pub use trouble::Trouble;

@@ -27,8 +27,9 @@ use windows::Win32::System::Console::{
 const VALUES: &str = include_str!("../../../../../../protocol/values/cli/commands.json");
 const KEYS: &str = "PURIPULY_STAND_IN_KEYS";
 const INTERRUPT: &str = "PURIPULY_STAND_IN_INTERRUPT";
+const FROM_CORE: &str = "core";
 const OWN_CONSOLE: u32 = 0x0800_0000;
-const CORE_EXIT: i32 = 42;
+const CORE_EXIT: i32 = -1_073_740_791;
 
 fn main() -> ExitCode {
     let mut arguments = env::args_os().skip(1);
@@ -44,10 +45,11 @@ fn main() -> ExitCode {
 }
 
 fn all() -> ExitCode {
-    let tests: [(&str, fn()); 5] = [
+    let tests: [(&str, fn()); 6] = [
         ("same_as_python", same_as_python),
         ("system_code_page", system_code_page),
         ("background_core", background_core),
+        ("foreground_core", foreground_core),
         ("failed_starts", failed_starts),
         ("keyboard", keyboard),
     ];
@@ -107,8 +109,12 @@ impl Environment for StandIn {
         env::current_exe().unwrap()
     }
 
-    fn run_core(self, _: &Path) -> i32 {
-        CORE_EXIT
+    fn end_children_with_this_process(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn pass_close_requests_to(self, _: u32) -> io::Result<impl Sized> {
+        Ok(())
     }
 }
 
@@ -417,6 +423,9 @@ async fn answer(
 }
 
 fn stand_in_core(arguments: &[OsString]) {
+    if arguments[0] == "--attach-console" {
+        stand_in_foreground_core(&arguments[1..]);
+    }
     assert_eq!(
         (&*arguments[0], &*arguments[2]),
         ("--config".as_ref(), "--ready-file".as_ref())
@@ -448,6 +457,49 @@ fn stand_in_core(arguments: &[OsString]) {
     }
     fs::remove_file(instance_file(&settings)).unwrap();
     thread::sleep(Duration::from_millis(300));
+}
+
+fn stand_in_foreground_core(arguments: &[OsString]) -> ! {
+    assert_eq!(arguments[0], "--config");
+    println!("core says 말");
+    eprintln!("core complains");
+    if fs::read_to_string(&arguments[1]).unwrap() == "waits" {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let mut interrupts = tokio::signal::windows::ctrl_c().unwrap();
+            unsafe {
+                SetConsoleCtrlHandler(None, false).unwrap();
+                GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0).unwrap();
+            }
+            interrupts.recv().await.unwrap();
+        });
+        thread::sleep(Duration::from_millis(300));
+        println!("core cleaned up");
+    }
+    std::process::exit(CORE_EXIT)
+}
+
+fn foreground_core() {
+    let directory = tempfile::Builder::new()
+        .prefix("설정 with space ")
+        .tempdir()
+        .unwrap();
+    let settings = directory.path().join("settings.json");
+    for (behavior, line, said) in [
+        ("ends", "app start", "core says 말\n"),
+        ("ends", "app start --foreground", "core says 말\n"),
+        ("waits", "app start", "core says 말\ncore cleaned up\n"),
+    ] {
+        fs::write(&settings, behavior).unwrap();
+        let output = command(&settings, &words(line))
+            .env(INTERRUPT, FROM_CORE)
+            .creation_flags(OWN_CONSOLE)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(CORE_EXIT), "{line}: {output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), said);
+        assert_eq!(output.stderr, b"core complains\n");
+    }
 }
 
 fn receipt(output: &Output) -> Value {
@@ -510,9 +562,6 @@ fn background_core() {
         receipt(&run("app stop"))["error"]["code"],
         "instance_not_found"
     );
-    for line in ["app start", "app start --foreground"] {
-        assert_eq!(run(line).status.code(), Some(CORE_EXIT));
-    }
 }
 
 fn failed_starts() {
@@ -595,12 +644,14 @@ fn keyboard() {
 }
 
 fn simulate_keyboard() {
-    if env::var_os(INTERRUPT).is_some() {
+    if let Some(source) = env::var_os(INTERRUPT) {
         unsafe { SetConsoleCtrlHandler(None, false).unwrap() };
-        thread::spawn(|| {
-            thread::sleep(Duration::from_millis(500));
-            unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0).unwrap() };
-        });
+        if source != FROM_CORE {
+            thread::spawn(|| {
+                thread::sleep(Duration::from_millis(500));
+                unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0).unwrap() };
+            });
+        }
     }
     let Ok(keys) = env::var(KEYS) else {
         return;

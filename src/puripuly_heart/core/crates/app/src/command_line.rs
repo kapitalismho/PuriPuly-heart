@@ -3,10 +3,8 @@ use std::path::{Path, PathBuf};
 
 use puripuly_base::paths;
 use puripuly_cli::{Environment, Instance, Running};
-use puripuly_host::{CloseWindow, HostConfig};
+use puripuly_host::CloseWindow;
 use tokio::net::windows::named_pipe::NamedPipeClient;
-
-use crate::core;
 
 const CORE: &str = "PuriPulyHeartCore.exe";
 
@@ -42,11 +40,12 @@ impl Environment for ThisUser {
         paths::executable_directory().join(CORE)
     }
 
-    fn run_core(self, settings: &Path) -> i32 {
+    fn end_children_with_this_process(&self) -> io::Result<()> {
+        puripuly_host::end_children_with_this_process()
+    }
+
+    fn pass_close_requests_to(self, core: u32) -> io::Result<impl Sized> {
         drop(self.window);
-        core::run(HostConfig {
-            settings: Some(settings.to_owned()),
-            ..HostConfig::default()
-        })
+        CloseWindow::open(Some(Box::new(move || puripuly_host::ask_to_close(core))))
     }
 }

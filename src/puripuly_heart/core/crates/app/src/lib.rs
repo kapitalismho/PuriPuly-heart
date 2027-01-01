@@ -27,6 +27,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use puripuly_base::paths;
 use puripuly_host::{CloseWindow, HostConfig};
 use puripuly_messages::CORE_VERSION;
+use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 
 use command_line::ThisUser;
 
@@ -61,6 +62,8 @@ enum Command {
         attended: bool,
         #[arg(long, hide = true, requires = "attended")]
         attach_only: bool,
+        #[arg(long, hide = true, conflicts_with = "attended")]
+        attach_console: bool,
     },
     #[command(about = "Turn WAV files into segments and text")]
     Recognize(Box<puripuly_recognize::Arguments>),
@@ -84,9 +87,9 @@ fn exit(code: i32) -> ExitCode {
     u8::try_from(code).unwrap_or(u8::MAX).into()
 }
 
-pub fn cli() -> ExitCode {
+pub fn cli() -> i32 {
     let words = std::env::args_os().skip(1);
-    exit(puripuly_cli::run(words, ThisUser::default()))
+    puripuly_cli::run(words, ThisUser::default())
 }
 
 pub fn core() -> ExitCode {
@@ -105,13 +108,19 @@ pub fn core() -> ExitCode {
             ready_file,
             attended,
             attach_only,
-        }) => core::run(HostConfig {
-            attach_only,
-            settings: config.or(arguments.config),
-            attended,
-            ready_file,
-            ..HostConfig::default()
-        }),
+            attach_console,
+        }) => {
+            if attach_console {
+                let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+            }
+            core::run(HostConfig {
+                attach_only,
+                settings: config.or(arguments.config),
+                attended,
+                ready_file,
+                ..HostConfig::default()
+            })
+        }
         Some(Command::Recognize(arguments)) => {
             let _window = end_when_asked();
             puripuly_recognize::run(*arguments)

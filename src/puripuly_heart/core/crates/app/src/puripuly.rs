@@ -1,5 +1,3 @@
-use std::process::ExitCode;
-
-fn main() -> ExitCode {
-    puripuly_heart_core::cli()
+fn main() {
+    std::process::exit(puripuly_heart_core::cli())
 }
