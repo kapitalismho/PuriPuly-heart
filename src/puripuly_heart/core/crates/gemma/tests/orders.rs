@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use puripuly_base::{Clock, Failure};
 use puripuly_gemma::{
-    Completion, Files, Found, GemmaHandle, Model, Prefix, Programs, Selection, Setup, Stage,
-    Trouble, Waiting,
+    Completion, Files, Found, GemmaHandle, Model, Prefix, Program, Programs, Selection, Setup,
+    Stage, Trouble, Waiting,
 };
 use puripuly_models::{Catalog, Hubs, ModelsHandle, Package, Status};
 use puripuly_network::HttpClients;
@@ -54,11 +54,12 @@ impl Files for Loading {
 }
 
 fn start(files: Arc<dyn Files>, data: PathBuf) -> GemmaHandle {
+    let nothing = Program::with_backends_beside(PathBuf::new());
     puripuly_gemma::start(Setup {
         files,
         programs: Programs {
-            cpu: PathBuf::new(),
-            vulkan: PathBuf::new(),
+            cpu: nothing.clone(),
+            vulkan: nothing,
         },
         data,
         clients: HttpClients::new(),

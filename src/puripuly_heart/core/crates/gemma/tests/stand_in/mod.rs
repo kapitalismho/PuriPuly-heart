@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 const VERSION: &str = "version: 0.0.9774 (build 12774, commit 171527522)";
 const LAG: Duration = Duration::from_millis(120);
+const VULKAN: &str = "ggml-vulkan.dll";
 
 pub fn is_asked_for() -> bool {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
@@ -76,6 +77,11 @@ fn run(arguments: &[String]) {
             "second server"
         },
     );
+    let started_in = std::env::current_dir().expect("a folder");
+    let searched = [program.parent().expect("a folder"), &started_in];
+    if searched.iter().any(|folder| folder.join(VULKAN).exists()) {
+        note(&folder, "finds vulkan");
+    }
     let names: Vec<_> = std::env::vars().map(|(name, _)| name).collect();
     fs::write(folder.join("environment"), names.join("\n")).expect("noted");
     if kind == "crashing" {
