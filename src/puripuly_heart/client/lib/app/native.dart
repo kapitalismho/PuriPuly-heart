@@ -28,7 +28,6 @@ final class NativeWindow {
   VoidCallback? onMoved;
 
   Future<void> ready() => _channel.invokeMethod('ready');
-  Future<void> revision(int value) => _channel.invokeMethod('revision', value);
   Future<void> park([Map<String, String>? lease]) =>
       _channel.invokeMethod('park', lease);
   Future<void> drag() => _channel.invokeMethod('drag');

@@ -1,39 +1,41 @@
 #pragma once
 
 #include <d3d11.h>
+#include <dxgi1_2.h>
 #include <windows.h>
 #include <wrl/client.h>
 
-#include <memory>
-#include <mutex>
+#include <atomic>
+#include <functional>
 
 class PanelSurface {
  public:
   static constexpr int width = 1136;
   static constexpr int height = 850;
-  static constexpr int strip = 2;
-  explicit PanelSurface(int adapter);
+  using Submit = std::function<bool(ID3D11Texture2D*)>;
+  PanelSurface(int adapter, Submit submit);
   ~PanelSurface();
-  void Attach(HWND child);
+  void Attach(HWND view);
   void Show();
   void Hide();
-  void UseStaging();
-  bool Capturing() const { return capture_ != nullptr; }
-  void Expect(int revision);
-  ID3D11Texture2D* Next();
-  void Upload(const uint8_t* pixels);
-  ID3D11Texture2D* Uploaded();
+  bool Direct() const;
+  bool Broken() const { return broken_; }
+  void Drawing();
+  bool Take(IDXGISwapChain* chain);
+  void Upload(const void* pixels, UINT pitch, DXGI_FORMAT format);
 
  private:
-  struct Capture;
-  void Allocate();
-  Microsoft::WRL::ComPtr<ID3D11Device> device_;
+  bool Foreign(ID3D11Device* device);
+  void Send(ID3D11Texture2D* picture);
+  Submit submit_;
+  Microsoft::WRL::ComPtr<IDXGIAdapter> adapter_;
+  Microsoft::WRL::ComPtr<ID3D11Device> device_, flutter_;
   Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
-  Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_, staging_;
-  std::unique_ptr<Capture> capture_;
-  bool uploaded_ = false;
-  int first_ = 0;
-  int expected_ = 0;
-  int sent_ = 0;
-  ULONGLONG deadline_ = 0;
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_, upload_, staging_;
+  HWND view_ = nullptr;
+  bool shown_ = false;
+  bool foreign_ = false;
+  std::atomic<bool> refused_ = false;
+  std::atomic<bool> broken_ = false;
+  std::atomic<ULONGLONG> drawing_ = 0;
 };

@@ -10,11 +10,15 @@ import 'package:flutter/widgets.dart';
 import 'model.dart';
 import 'shell.dart';
 
-@Native<Void Function(Pointer<Uint8>)>(isLeaf: true, symbol: 'UploadPanel')
+@Native<Void Function()>(isLeaf: true, symbol: 'PanelDrawing')
+external void _drawing();
+
+@Native<Void Function(Pointer<Uint8>)>(isLeaf: true, symbol: 'PanelUpload')
 external void _upload(Pointer<Uint8> pixels);
 
 class PanelBinding extends WidgetsFlutterBinding {
   bool visible = true;
+  VoidCallback? drawn;
 
   void show(bool value) {
     visible = value;
@@ -29,44 +33,12 @@ class PanelBinding extends WidgetsFlutterBinding {
       visible ? AppLifecycleState.resumed : AppLifecycleState.hidden,
     );
   }
-}
-
-class _Marker extends RepaintBoundary {
-  const _Marker({required super.child});
 
   @override
-  RenderRepaintBoundary createRenderObject(BuildContext context) =>
-      _MarkedBox();
-}
-
-class _MarkedBox extends RenderRepaintBoundary {
-  @override
-  OffsetLayer updateCompositedLayer({required OffsetLayer? oldLayer}) =>
-      oldLayer ?? _SequenceLayer();
-}
-
-class _SequenceLayer extends OffsetLayer {
-  static int revision = 0;
-  static final _black = _block(56, 0xff000000);
-  static final _white = _block(4, 0xffffffff);
-
-  static ui.Picture _block(double width, int color) {
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder)
-        .drawRect(Rect.fromLTWH(0, 0, width, 2), Paint()..color = Color(color));
-    return recorder.endRecording();
-  }
-
-  @override
-  void addChildrenToScene(ui.SceneBuilder builder) {
-    super.addChildrenToScene(builder);
-    revision = revision % 4095 + 1;
-    builder.addPicture(const Offset(540, 850), _black);
-    for (int i = 0; i <= 12; i++) {
-      if (i == 12 || (revision & (1 << i)) != 0) {
-        builder.addPicture(Offset(540 + 4.0 * i, 850), _white);
-      }
-    }
+  void drawFrame() {
+    if (visible) _drawing();
+    super.drawFrame();
+    if (visible) drawn?.call();
   }
 }
 
@@ -83,25 +55,25 @@ class _DashboardPanelState extends State<DashboardPanel> {
   final _boundary = GlobalKey();
   final _mouse = _ControllerMouse();
   Timer? _expiry;
-  bool _staging = false;
+  bool _uploading = false;
   bool _busy = false;
   bool _again = false;
-  int _last = -1;
   int _generation = 0;
 
   @override
   void initState() {
     super.initState();
     widget.model.window.onPanel = _receive;
-    widget.binding.addPersistentFrameCallback((_) {
-      if (mounted) unawaited(_export());
-    });
+    widget.binding.drawn = () {
+      if (_uploading) unawaited(_export());
+    };
     widget.binding.addPostFrameCallback((_) => widget.model.window.ready());
   }
 
   @override
   void dispose() {
     widget.model.window.onPanel = null;
+    widget.binding.drawn = null;
     _expiry?.cancel();
     super.dispose();
   }
@@ -126,17 +98,13 @@ class _DashboardPanelState extends State<DashboardPanel> {
         _expiry = Timer(const Duration(minutes: 10), _retire);
       case 'show':
         _expiry?.cancel();
-        _last = -1;
         widget.binding.show(true);
         widget.binding.scheduleFrame();
-      case 'fallback':
-        if (!_staging) {
-          widget.model.core.journal.write(
-            'SteamVR panel: using staging upload',
-          );
-        }
-        _staging = true;
-        _last = -1;
+      case 'direct' || 'upload':
+        _uploading = call.method == 'upload';
+        widget.model.core.journal.write(
+          'SteamVR panel: using ${call.method} route',
+        );
         widget.binding.scheduleFrame();
       case 'exit':
         _mouse.exit();
@@ -149,18 +117,10 @@ class _DashboardPanelState extends State<DashboardPanel> {
   }
 
   Future<void> _export() async {
-    final revision = _SequenceLayer.revision;
-    if (!widget.binding.visible || revision == 0 || revision == _last) return;
-    if (!_staging) {
-      _last = revision;
-      await widget.model.window.revision(revision);
-      return;
-    }
     if (_busy) {
       _again = true;
       return;
     }
-    _last = revision;
     final epoch = _generation;
     _busy = true;
     try {
@@ -170,6 +130,7 @@ class _DashboardPanelState extends State<DashboardPanel> {
       try {
         final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
         if (mounted &&
+            _uploading &&
             widget.binding.visible &&
             epoch == _generation &&
             data != null &&
@@ -199,19 +160,10 @@ class _DashboardPanelState extends State<DashboardPanel> {
       fit: BoxFit.fill,
       child: SizedBox(
         width: 1136,
-        height: 852,
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(
-            key: _boundary,
-            child: _Marker(
-              child: SizedBox(
-                width: 1136,
-                height: 850,
-                child: AppWindow(model: widget.model),
-              ),
-            ),
-          ),
+        height: 850,
+        child: RepaintBoundary(
+          key: _boundary,
+          child: AppWindow(model: widget.model),
         ),
       ),
     ),

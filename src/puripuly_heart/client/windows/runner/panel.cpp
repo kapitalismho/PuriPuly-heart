@@ -10,6 +10,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "frame_pacing.h"
 #include "panel_surface.h"
 #include "resource.h"
 #include "utils.h"
@@ -20,6 +21,10 @@ using Value = flutter::EncodableValue;
 using Channel = flutter::MethodChannel<Value>;
 using Surface = PanelSurface;
 constexpr char kKey[] = "com.salee.puripulyheart";
+constexpr ULONGLONG kQuitMs = 250;
+constexpr ULONGLONG kShownMs = 60;
+constexpr ULONGLONG kPointingMs = 1000;
+constexpr UINT_PTR kTrackpadTimer = 1;
 
 void Check(EVROverlayError status) {
   if (status != VROverlayError_None)
@@ -73,12 +78,17 @@ class Panel {
     Check(api_.SetOverlayInputMethod(handle_, VROverlayInputMethod_Mouse));
     Check(api_.SetOverlayFlag(handle_,
                               VROverlayFlags_SendVRDiscreteScrollEvents, true));
+    Check(
+        api_.SetOverlayFlag(handle_, VROverlayFlags_IsPremultiplied, true));
     HmdVector2_t scale{{Surface::width, Surface::height}};
     Check(api_.SetOverlayMouseScale(handle_, &scale));
     Icon(api_, thumb_);
+    ULONGLONG listened = 0, looked = 0;
     while (!quit_) {
+      const bool pointing = GetTickCount64() - pointed_ < kPointingMs;
       const auto wake = MsgWaitForMultipleObjectsEx(
-          2, lifetime, visible_ ? 3 : 80, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+          2, lifetime, !visible_ ? 80 : pointing ? 3 : 12, QS_ALLINPUT,
+          MWMO_INPUTAVAILABLE);
       if (wake != WAIT_OBJECT_0 + 2 && wake != WAIT_TIMEOUT) return;
       MSG msg;
       while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -87,28 +97,30 @@ class Panel {
         DispatchMessageW(&msg);
       }
       VREvent_t event{};
-      while (system_.PollNextEvent(&event, sizeof(event))) {
-        if (event.eventType == VREvent_Quit) {
-          system_.AcknowledgeQuit_Exiting();
-          return;
+      const auto now = GetTickCount64();
+      if (now - listened >= kQuitMs) {
+        listened = now;
+        while (system_.PollNextEvent(&event, sizeof(event))) {
+          if (event.eventType == VREvent_Quit) {
+            system_.AcknowledgeQuit_Exiting();
+            return;
+          }
         }
       }
-      const bool shown =
-          api_.IsDashboardVisible() && (api_.IsOverlayVisible(handle_) ||
-                                        api_.IsActiveDashboardOverlay(handle_));
-      if (shown != visible_) Visibility(shown);
-      if (retire_ && !visible_) Dispose();
-      retire_ = false;
+      if (!visible_ || now - looked >= kShownMs) {
+        looked = now;
+        const bool shown = api_.IsDashboardVisible() &&
+                           (api_.IsOverlayVisible(handle_) ||
+                            api_.IsActiveDashboardOverlay(handle_));
+        if (shown != visible_) Visibility(shown);
+        if (retire_ && !visible_) Dispose();
+        retire_ = false;
+      }
       while (api_.PollNextOverlayEvent(handle_, &event, sizeof(event)))
         if (visible_ && ready_) Pointer(event);
-      if (visible_ && ready_ && !surface_->Capturing()) {
-        if (auto texture = surface_->Uploaded()) Submit(texture);
-      } else if (visible_ && ready_) {
-        auto texture = surface_->Next();
-        if (!surface_->Capturing())
-          Tell("fallback");
-        else if (texture)
-          Submit(texture);
+      if (visible_ && ready_) {
+        if (surface_->Broken()) return;
+        Route(surface_->Direct());
       }
     }
   }
@@ -117,8 +129,14 @@ class Panel {
   void Tell(const char* event) {
     if (ready_) channel_->InvokeMethod(event, nullptr);
   }
+  void Route(bool direct) {
+    if (direct == direct_) return;
+    direct_ = direct;
+    Tell(direct ? "direct" : "upload");
+  }
   void Dispose() {
     ready_ = false;
+    direct_ = true;
     channel_.reset();
     controller_.reset();
     surface_.reset();
@@ -128,21 +146,28 @@ class Panel {
     previous_x_ = previous_y_ = -1;
     if (!shown) {
       Tell("hide");
-      api_.ClearOverlayTexture(handle_);
       surface_->Hide();
+      api_.ClearOverlayTexture(handle_);
       return;
     }
     if (!controller_) {
       int adapter = 0;
       system_.GetDXGIOutputInfo(&adapter);
-      surface_ = std::make_unique<Surface>(adapter);
+      surface_ =
+          std::make_unique<Surface>(adapter, [this](ID3D11Texture2D* picture) {
+            Texture_t texture{picture, TextureType_DirectX, ColorSpace_Gamma};
+            return api_.SetOverlayTexture(handle_, &texture) ==
+                   VROverlayError_None;
+          });
       flutter::DartProject project(L"data");
       project.set_dart_entrypoint_arguments(arguments_);
       controller_ = std::make_unique<flutter::FlutterViewController>(
-          Surface::width, Surface::height + Surface::strip, project);
+          Surface::width, Surface::height, project);
       if (!controller_->engine() || !controller_->view())
         throw std::runtime_error("Dashboard engine");
-      surface_->Attach(controller_->view()->GetNativeWindow());
+      const auto view = controller_->view()->GetNativeWindow();
+      KillTimer(view, kTrackpadTimer);
+      surface_->Attach(view);
       channel_ = std::make_unique<Channel>(
           controller_->engine()->messenger(), "puripuly/window",
           &flutter::StandardMethodCodec::GetInstance());
@@ -151,28 +176,15 @@ class Panel {
       });
     }
     surface_->Show();
-    if (!surface_->Capturing()) Tell("fallback");
     Tell("show");
     controller_->ForceRedraw();
-  }
-  void Submit(ID3D11Texture2D* texture) {
-    Texture_t descriptor{texture, TextureType_DirectX, ColorSpace_Gamma};
-    auto status = api_.SetOverlayTexture(handle_, &descriptor);
-    if (status == VROverlayError_InvalidTexture && surface_->Capturing()) {
-      surface_->UseStaging();
-      Tell("fallback");
-    } else if (status != VROverlayError_None)
-      quit_ = true;
   }
   void Handle(const flutter::MethodCall<Value>& call,
               std::unique_ptr<flutter::MethodResult<Value>> result) {
     const auto& name = call.method_name();
     if (name == "ready") {
       ready_ = true;
-      if (!surface_->Capturing()) Tell("fallback");
       Tell(visible_ ? "show" : "hide");
-    } else if (name == "revision") {
-      if (visible_) surface_->Expect(std::get<int>(*call.arguments()));
     } else if (name == "park") {
       retire_ = !visible_;
     } else if (name == "destroy") {
@@ -217,6 +229,7 @@ class Panel {
       x = previous_x_ = mouse.x;
       y = Surface::height - (previous_y_ = mouse.y);
     }
+    pointed_ = GetTickCount64();
     channel_->InvokeMethod(action,
                            std::make_unique<Value>(std::vector<double>{x, y}));
   }
@@ -224,17 +237,22 @@ class Panel {
   IVROverlay& api_;
   const std::vector<std::string>& arguments_;
   VROverlayHandle_t handle_ = 0, thumb_ = 0;
+  HeadsetClock clock_{
+      [this] { return api_.WaitFrameSync(100) == VROverlayError_None; }};
   std::unique_ptr<Surface> surface_;
   std::unique_ptr<flutter::FlutterViewController> controller_;
   std::unique_ptr<Channel> channel_;
   bool visible_ = false, ready_ = false, retire_ = false, quit_ = false;
+  bool direct_ = true;
   float previous_x_ = -1, previous_y_ = -1;
+  ULONGLONG pointed_ = 0;
 };
 }
 
 int RunPanel(vr::IVRSystem& system, vr::IVROverlay& overlays, HANDLE owner,
              HANDLE server, const std::vector<std::string>& arguments) {
   try {
+    SteadyFrames();
     Panel(system, overlays, arguments).Run(owner, server);
     return EXIT_SUCCESS;
   } catch (const std::exception& error) {

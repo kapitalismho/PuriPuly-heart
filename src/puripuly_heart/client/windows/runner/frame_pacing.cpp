@@ -5,17 +5,35 @@
 #include <dwmapi.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <string_view>
+#include <utility>
 
 namespace {
 
 constexpr int64_t kSecond = 1000000000;
 constexpr int64_t kLead = 10000000;
+constexpr int64_t kRest = 250000000;
+constexpr int64_t kSlowest = 50000000;
+
+std::atomic<int64_t> asked{0};
+std::atomic<int64_t> beat{0};
+std::atomic<int64_t> beat_period{0};
 
 int64_t Nanoseconds(uint64_t ticks, int64_t frequency) {
   const int64_t whole = static_cast<int64_t>(ticks);
   return whole / frequency * kSecond + whole % frequency * kSecond / frequency;
+}
+
+int64_t Now() {
+  LARGE_INTEGER frequency;
+  LARGE_INTEGER counter;
+  ::QueryPerformanceFrequency(&frequency);
+  ::QueryPerformanceCounter(&counter);
+  return Nanoseconds(counter.QuadPart, frequency.QuadPart);
 }
 
 int64_t IntervalReaching(int64_t next, int64_t period) {
@@ -37,20 +55,23 @@ int64_t IntervalReaching(int64_t next, int64_t period) {
 }
 
 HRESULT WINAPI AlignedTiming(HWND window, DWM_TIMING_INFO *info) {
-  const HRESULT result = ::DwmGetCompositionTimingInfo(window, info);
-  if (FAILED(result) || info->qpcRefreshPeriod == 0) {
-    return result;
+  asked = Now();
+  asked.notify_one();
+  HRESULT result = S_OK;
+  int64_t period = beat_period;
+  int64_t vblank = beat;
+  if (period == 0) {
+    result = ::DwmGetCompositionTimingInfo(window, info);
+    if (FAILED(result) || info->qpcRefreshPeriod == 0) {
+      return result;
+    }
+    LARGE_INTEGER frequency;
+    ::QueryPerformanceFrequency(&frequency);
+    period = Nanoseconds(info->qpcRefreshPeriod, frequency.QuadPart);
+    vblank = Nanoseconds(info->qpcVBlank, frequency.QuadPart);
   }
-  LARGE_INTEGER frequency;
-  LARGE_INTEGER counter;
-  ::QueryPerformanceFrequency(&frequency);
-  ::QueryPerformanceCounter(&counter);
-  const int64_t now = Nanoseconds(counter.QuadPart, frequency.QuadPart);
-  const int64_t period =
-      Nanoseconds(info->qpcRefreshPeriod, frequency.QuadPart);
-  const int64_t start =
-      Nanoseconds(info->qpcVBlank, frequency.QuadPart) -
-      std::min(kLead, period * 9 / 10);
+  const int64_t now = Now();
+  const int64_t start = vblank - std::min(kLead, period * 9 / 10);
   int64_t wait = (start - now) % period;
   if (wait <= 0) {
     wait += period;
@@ -109,6 +130,55 @@ void KeepTimerPrecise() {
 }
 
 }  // namespace
+
+HeadsetClock::HeadsetClock(std::function<bool()> wait)
+    : wait_(std::move(wait)), thread_([this] { Listen(); }) {}
+
+HeadsetClock::~HeadsetClock() {
+  asked = -1;
+  asked.notify_one();
+  thread_.join();
+}
+
+void HeadsetClock::Listen() {
+  std::array<int64_t, 15> intervals{};
+  size_t count = 0;
+  int64_t last = 0;
+  for (int64_t request = asked; request >= 0; request = asked) {
+    if (Now() - request > kRest) {
+      asked.wait(request);
+      continue;
+    }
+    if (!wait_()) {
+      ::Sleep(10);
+      continue;
+    }
+    const int64_t now = Now();
+    const int64_t since = now - std::exchange(last, now);
+    const bool rested = since > kSlowest;
+    if (!rested) {
+      intervals[count++ % intervals.size()] = since;
+    }
+    if (count < intervals.size()) {
+      continue;
+    }
+    auto sorted = intervals;
+    const auto middle = sorted.begin() + sorted.size() / 2;
+    std::nth_element(sorted.begin(), middle, sorted.end());
+    int64_t sum = 0;
+    int64_t agreed = 0;
+    for (const int64_t interval : intervals) {
+      if (std::abs(interval - *middle) <= *middle / 4) {
+        sum += interval;
+        ++agreed;
+      }
+    }
+    const int64_t period = sum / agreed;
+    const int64_t error = (now - beat + period / 2) % period - period / 2;
+    beat = rested || beat_period == 0 ? now : now - error + error / 8;
+    beat_period = period;
+  }
+}
 
 void SteadyFrames() {
   KeepTimerPrecise();
