@@ -15,7 +15,7 @@ use windows::Win32::System::Threading::{
 
 static CONTAINED: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn end_children_with_this_process() -> io::Result<()> {
+pub fn end_children_with_this_process() -> io::Result<()> {
     if CONTAINED.load(Ordering::Relaxed) {
         return Ok(());
     }

@@ -7,15 +7,17 @@ const START: Duration = Duration::from_secs(20);
 const SHOWN: usize = 40;
 
 pub async fn start(command: &mut Command, settings: &Path) -> (Child, String) {
+    command.arg("run-headless").arg("--config").arg(settings);
+    launch(command, settings).await
+}
+
+pub async fn launch(command: &mut Command, settings: &Path) -> (Child, String) {
     let folder = settings.parent().unwrap();
     let errors = folder.join("stderr.txt");
     for name in ["LOCALAPPDATA", "APPDATA", "USERPROFILE"] {
         command.env(name, folder);
     }
     let mut child = command
-        .arg("run-headless")
-        .arg("--config")
-        .arg(settings)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(File::create(&errors).unwrap())
