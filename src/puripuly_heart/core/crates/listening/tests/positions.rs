@@ -5,15 +5,17 @@ use std::time::Duration;
 
 use puripuly_base::speech::Outcome;
 use puripuly_base::speech::{
-    Arrival, Heard, Piece, Position, Recognizer, SegmentId, SoundSource, SourceLanguage,
+    Arrival, Heard, Piece, Position, Recognized, Recognizer, SegmentId, SoundSource, SourceLanguage,
 };
 use puripuly_base::{Channel, Clock};
 use puripuly_recognition::stand_in::{Opened, StandIn, words};
 use puripuly_recognition::{Manners, News, Order, Recognition, Speech, Stop, Terms, start};
 use puripuly_speech::{Cutting, Mute, Numbers, Runtime, Settings, Setup, Silero, Timeline};
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
+use tokio::time::timeout;
 
-const CONNECTS_AFTER: Duration = Duration::from_millis(700);
-const ANSWERS_AFTER: Duration = Duration::from_millis(400);
+const PATIENCE: Duration = Duration::from_secs(10);
 const PIECE: usize = 160;
 const SENTENCES: usize = 3;
 
@@ -76,30 +78,35 @@ impl SoundSource for Played {
 struct Channels {
     clock: Clock,
     recognition: Recognition,
+    recognized: UnboundedReceiver<Recognized>,
     timeline: Timeline,
     spoken: BTreeSet<Position>,
     taken: Seen,
+    queued: watch::Sender<Option<SegmentId>>,
 }
 
 impl Channels {
     fn new() -> Self {
         let clock = Clock::default();
-        let (recognition, _recognized) = start(Channel::Peer, clock);
+        let (recognition, recognized) = start(Channel::Peer, clock);
         Self {
             clock,
             recognition,
+            recognized,
             timeline: Timeline::new(Channel::Peer, Numbers::default(), clock),
             spoken: BTreeSet::new(),
             taken: Seen::default(),
+            queued: watch::Sender::new(None),
         }
     }
 
     fn serve(&self, revision: u64, continuous: bool) {
         let (service, mut opened) = StandIn::by_hand("stand-in", Terms::default());
         let taken = self.taken.clone();
+        let queued = self.queued.subscribe();
         tokio::spawn(async move {
             while let Some(session) = opened.recv().await {
-                tokio::spawn(answer(session, continuous, taken.clone()));
+                tokio::spawn(answer(session, continuous, taken.clone(), queued.clone()));
             }
         });
         let recognizer = Recognizer {
@@ -111,6 +118,7 @@ impl Channels {
     }
 
     async fn hear(&mut self, sentences: usize, starts_at: u64) {
+        self.queued.send_replace(None);
         let model = repository().join("src/puripuly_heart/data/vad/silero_vad.onnx");
         let (_ear, mut heard) = self
             .timeline
@@ -126,16 +134,32 @@ impl Channels {
             })
             .unwrap();
         let mut last = self.spoken.last().copied();
+        let mut ended = None;
         while let Some(event) = heard.recv().await {
-            if let Heard::Sound { segment, block } = &event {
-                assert!(last.is_none_or(|last| last < block.at), "time went back");
-                last = Some(block.at);
-                if segment.is_some() {
-                    self.spoken.insert(block.at);
+            match &event {
+                Heard::Sound { segment, block } => {
+                    assert!(last.is_none_or(|last| last < block.at), "time went back");
+                    last = Some(block.at);
+                    if segment.is_some() {
+                        self.spoken.insert(block.at);
+                    }
                 }
+                Heard::Ended { segment, .. } => ended = Some(*segment),
+                _ => {}
             }
             self.recognition.heard(event);
         }
+        let ended = ended.expect("no speech was heard");
+        let queued = async {
+            while !matches!(
+                self.recognized.recv().await.unwrap(),
+                Recognized::Ended { segment, .. } if segment == ended
+            ) {}
+        };
+        timeout(PATIENCE, queued)
+            .await
+            .expect("the speech never reached recognition");
+        self.queued.send_replace(Some(ended));
     }
 
     async fn everything_arrives(&self) {
@@ -144,14 +168,21 @@ impl Channels {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
-        let complete = tokio::time::timeout(Duration::from_secs(10), arrived).await;
+        let complete = timeout(PATIENCE, arrived).await;
         let missing = self.spoken.difference(&self.taken.lock().unwrap()).count();
         assert!(complete.is_ok(), "{missing} blocks of speech were dropped");
     }
 }
 
-async fn answer(mut session: Opened, continuous: bool, taken: Seen) {
-    tokio::time::sleep(CONNECTS_AFTER).await;
+async fn answer(
+    mut session: Opened,
+    continuous: bool,
+    taken: Seen,
+    mut queued: watch::Receiver<Option<SegmentId>>,
+) {
+    if queued.wait_for(Option::is_some).await.is_err() {
+        return;
+    }
     let manners = Manners {
         continuous,
         ..Manners::default()
@@ -168,7 +199,13 @@ async fn answer(mut session: Opened, continuous: bool, taken: Seen) {
                 }
             }
             Order::End { segment, .. } => {
-                tokio::time::sleep(ANSWERS_AFTER).await;
+                let overlapped = queued
+                    .wait_for(|last| last.is_some_and(|last| last != segment))
+                    .await
+                    .is_ok();
+                if !overlapped {
+                    return;
+                }
                 units += 1;
                 News::Closed {
                     speech: if continuous {

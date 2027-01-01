@@ -95,10 +95,7 @@ ScrollPosition _list(WidgetTester tester) => tester
     .firstWhere((list) => list.position.axis == Axis.vertical)
     .position;
 
-Future<void> _roll(WidgetTester tester, Offset at, double by) async {
-  await tester.runAsync(
-    () => Future<void>.delayed(const Duration(milliseconds: 700)),
-  );
+Future<void> _wheel(WidgetTester tester, Offset at, double by) async {
   await tester.sendEventToBinding(
     PointerScrollEvent(
       position: at,
@@ -106,14 +103,17 @@ Future<void> _roll(WidgetTester tester, Offset at, double by) async {
     ),
   );
   await tester.pump();
+}
+
+Future<void> _roll(WidgetTester tester, Offset at, double by) async {
+  await tester.pump(const Duration(milliseconds: 700));
+  await _wheel(tester, at, by);
   await tester.pump(const Duration(seconds: 1));
   await tester.pump(const Duration(seconds: 1));
 }
 
 Future<void> _swipe(WidgetTester tester, Offset at, double by) async {
-  await tester.runAsync(
-    () => Future<void>.delayed(const Duration(milliseconds: 700)),
-  );
+  await tester.pump(const Duration(milliseconds: 700));
   final fingers = await tester.createGesture(kind: PointerDeviceKind.trackpad);
   await fingers.panZoomStart(at);
   for (var step = 1; step <= 10; step++) {
@@ -225,6 +225,51 @@ void main() {
       expect(app.nav.place, Place.dash);
     });
   }
+
+  testWidgets('a roll that moves the talk does not go on to leave it', (
+    tester,
+  ) async {
+    final app = await _chat(tester, Talk.history, 60);
+    final position = _list(tester);
+    position.jumpTo(position.maxScrollExtent - 50);
+    await tester.pump(const Duration(seconds: 1));
+    final panel = tester.getRect(find.byType(ListBar));
+    final outside = panel.centerLeft - const Offset(200, 0);
+    await _wheel(tester, panel.center, -100);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(app.chatOldest, isTrue);
+    await tester.pump(const Duration(milliseconds: 300));
+    for (var step = 0; step < 3; step++) {
+      await _wheel(tester, outside, -100);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(app.nav.place, Place.chat);
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+    await _wheel(tester, outside, -100);
+    await tester.pump(const Duration(seconds: 1));
+    expect(app.nav.place, Place.dash);
+  });
+
+  testWidgets('a roll that leaves the talk does not go on to return', (
+    tester,
+  ) async {
+    final app = await _chat(tester, Talk.history, 1);
+    final panel = tester.getRect(find.byType(ListBar));
+    final outside = panel.centerLeft - const Offset(200, 0);
+    await _wheel(tester, outside, 100);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(app.nav.place, Place.dash);
+    await tester.pump(const Duration(milliseconds: 300));
+    for (var step = 0; step < 2; step++) {
+      await _wheel(tester, outside, 100);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(app.nav.place, Place.dash);
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+    await _wheel(tester, outside, 100);
+    await tester.pump(const Duration(seconds: 1));
+    expect(app.nav.place, Place.chat);
+  });
 
   testWidgets('a short talk has no bar', (tester) async {
     await _chat(tester, Talk.history, 1);

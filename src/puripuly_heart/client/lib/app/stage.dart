@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -302,7 +303,7 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
   bool scrolled(ScrollNotification notification) {
     if (notification is ScrollUpdateNotification &&
         notification.metrics.axis == Axis.vertical) {
-      _scrolled = DateTime.now();
+      _scrolled = clock.now();
     }
     return false;
   }
@@ -357,7 +358,7 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
   }
 
   void _roll(double delta) {
-    final now = DateTime.now();
+    final now = clock.now();
     if (now.difference(_scrolled) < _sameRoll) {
       _scrolled = now;
       return;
