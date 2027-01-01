@@ -84,7 +84,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
 
   late final _settle = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 210),
+    duration: Time.pop,
     value: 1,
   );
   final _shake = ValueNotifier(0);
@@ -492,16 +492,18 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
     right: second ? 34 : 16,
     bottom: 13,
     child: AnimatedSlide(
-      duration: shown ? Time.hover : const Duration(milliseconds: 150),
+      duration: shown ? Time.hover : Time.press,
       curve: Curve$.out,
       offset: Offset(0, shown ? (second ? 13 / 306 : 7 / 320) : 0),
       child: AnimatedOpacity(
-        duration: shown ? Time.hover : const Duration(milliseconds: 150),
+        duration: shown ? Time.hover : Time.press,
         opacity: shown ? (second ? .9 : 1) : 0,
         child: Pressable(
           focusable: false,
           onTap: () => _go(second ? -1 : 1, Offset(0, second ? 1 : -1)),
-          builder: (context, hover, down) => DecoratedBox(
+          builder: (context, hover, down) => AnimatedContainer(
+            duration: Time.press,
+            curve: Curve$.out,
             decoration: BoxDecoration(
               color: hover
                   ? tones.skin
@@ -580,10 +582,8 @@ class _Plus extends StatelessWidget {
       face: tones.surface,
       label: context.app.text('presets.deck.create'),
       builder: (context, hover, down) => Center(
-        child: AnimatedScale(
-          duration: Time.hover,
-          curve: Curve$.out,
-          scale: down ? .97 : (hover ? 1.08 : 1),
+        child: Squeeze(
+          down: down,
           child: InkFade(
             color: hover ? tones.primary : tones.label,
             child: const Glyph(Icons$.plus, size: 62),
@@ -608,7 +608,7 @@ class _Flip extends StatefulWidget {
 class _FlipState extends State<_Flip> with SingleTickerProviderStateMixin {
   late final _motion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 200),
+    duration: Time.hover,
     value: 1,
   );
 
@@ -935,10 +935,8 @@ class _LanguageSlotState extends State<_LanguageSlot>
   Widget build(BuildContext context) => Pressable(
     onTap: widget.word.isEmpty && !widget.offered ? null : widget.onTap,
     radius: 12,
-    builder: (context, hover, down) => AnimatedScale(
-      duration: const Duration(milliseconds: 100),
-      curve: Curve$.out,
-      scale: down ? .96 : 1,
+    builder: (context, hover, down) => Squeeze(
+      down: down,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: LayoutBuilder(
@@ -1004,17 +1002,17 @@ class _LanguageSlotState extends State<_LanguageSlot>
   Widget _add(bool hover) {
     final tones = Tones.of(context);
     return AnimatedOpacity(
-      duration: const Duration(milliseconds: 150),
+      duration: Time.press,
       curve: Curve$.out,
       opacity: widget.offered ? 1 : 0,
       child: AnimatedScale(
-        duration: const Duration(milliseconds: 200),
+        duration: Time.hover,
         curve: Curve$.back,
         scale: widget.offered ? 1 : .84,
         child: Center(
           child: InkFade(
             color: widget.onTap == null
-                ? Ink.of(context).withValues(alpha: .35)
+                ? Ink.of(context).withValues(alpha: dimmed)
                 : hover
                 ? tones.primary
                 : tones.label,
@@ -1071,18 +1069,22 @@ class SwapKey extends StatelessWidget {
         onTap: onTap,
         radius: 12,
         label: context.app.text('dashboard.swap_languages'),
-        builder: (context, hover, _) => OverflowBox(
+        builder: (context, hover, pressed) => OverflowBox(
           alignment: Alignment.centerLeft,
           maxWidth: math.max(width, size),
           child: Center(
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 150),
-              opacity: hover ? 1 : .6,
-              child: InkFade(
-                color: hover ? tones.primary : tones.label,
-                child: RotatedBox(
-                  quarterTurns: down ? 1 : 0,
-                  child: DrawnIcon(Drawn.arrow, size: size),
+            child: Squeeze(
+              down: pressed,
+              child: AnimatedOpacity(
+                duration: Time.press,
+                curve: Curve$.out,
+                opacity: hover ? 1 : .6,
+                child: InkFade(
+                  color: hover ? tones.primary : tones.label,
+                  child: RotatedBox(
+                    quarterTurns: down ? 1 : 0,
+                    child: DrawnIcon(Drawn.arrow, size: size),
+                  ),
                 ),
               ),
             ),

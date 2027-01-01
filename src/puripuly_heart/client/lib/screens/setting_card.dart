@@ -41,23 +41,12 @@ class SettingCard extends StatelessWidget {
           top: 80,
           bottom: narrow ? 280 : 260,
           child: IgnorePointer(
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 200),
-              opacity: open ? 0 : 1,
-              child: AnimatedSlide(
-                duration: Time.move,
-                curve: Curve$.cubic,
-                offset: Offset(0, open ? -.17 : 0),
-                child: AnimatedScale(
-                  duration: Time.move,
-                  curve: Curve$.cubic,
-                  scale: open ? .8 : 1,
-                  child: Center(
-                    child: InkFade(
-                      color: lit ? tones.primary : tones.skin,
-                      child: picture,
-                    ),
-                  ),
+            child: Receding(
+              open: open,
+              child: Center(
+                child: InkFade(
+                  color: lit ? tones.primary : tones.skin,
+                  child: picture,
                 ),
               ),
             ),
@@ -177,7 +166,7 @@ List<Widget> optionKeys(
             } else {
               onPicked(option);
             }
-            app.nav.setFold(null);
+            app.nav.foldAfterPick();
           },
         ),
       ),
@@ -270,21 +259,24 @@ class SwitchTile extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Slab(
-    kind: tileKind(context),
-    on: on,
-    toggle: true,
-    label: label,
-    onTap: onTap,
-    child: TileFace(
-      icon: picture,
+  Widget build(BuildContext context) => Dim(
+    dim: onTap == null,
+    child: Slab(
+      kind: tileKind(context),
+      on: on,
+      toggle: true,
       label: label,
-      size: 36,
-      gap: 34,
-      padding: 22,
-      lines: 2,
-      labelHeight: 90,
-      lineHeight: 1.2,
+      onTap: onTap,
+      child: TileFace(
+        icon: picture,
+        label: label,
+        size: 36,
+        gap: 34,
+        padding: 22,
+        lines: 2,
+        labelHeight: 90,
+        lineHeight: 1.2,
+      ),
     ),
   );
 }

@@ -386,8 +386,6 @@ class _SettingsKeys extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Rise(
-              duration: Time.hover,
-              curve: Curve$.cubic,
               child: TitleKey(
                 Icons$.back,
                 label: app.text('nav.settings'),
@@ -395,9 +393,6 @@ class _SettingsKeys extends StatelessWidget {
               ),
             ),
             Rise(
-              duration: Time.hover,
-              delay: const Duration(milliseconds: 22),
-              curve: Curve$.cubic,
               child: RotatedBox(
                 quarterTurns: 2,
                 child: TitleKey(
@@ -540,16 +535,16 @@ class TitleKey extends StatelessWidget {
       focusable: false,
       label: label,
       builder: (context, hover, down) => AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        curve: Curves.easeOut,
+        duration: Time.press,
+        curve: Curve$.out,
         width: titleKeySize,
         height: titleKeySize,
         alignment: Alignment.center,
         color: leave && hover
             ? tones.primary
             : tones.primary.withValues(alpha: 0),
-        child: Transform.scale(
-          scale: down ? .92 : 1,
+        child: Squeeze(
+          down: down,
           child: InkFade(
             color: hover
                 ? (leave ? tones.onPrimary : hoverInk ?? ink ?? tones.on)
@@ -656,7 +651,7 @@ class _Tab extends StatefulWidget {
 class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
   late final _pop = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 230),
+    duration: Time.pop,
     value: 1,
   );
 
@@ -666,10 +661,7 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
   ).chain(CurveTween(curve: Curve$.back));
   static final _bounce = TweenSequence([
     TweenSequenceItem(
-      tween: Tween(
-        begin: .86,
-        end: 1.14,
-      ).chain(CurveTween(curve: Curves.easeOut)),
+      tween: Tween(begin: .86, end: 1.14).chain(CurveTween(curve: Curve$.out)),
       weight: 1,
     ),
     TweenSequenceItem(
@@ -712,9 +704,12 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
         alignment: Alignment.center,
         child: ScaleTransition(
           scale: _pop.drive(widget.back ? _settle : _bounce),
-          child: InkFade(
-            color: widget.chosen || hover ? tones.primary : tones.label,
-            child: Glyph(widget.icon, size: widget.back ? 34 : 30),
+          child: Squeeze(
+            down: down,
+            child: InkFade(
+              color: widget.chosen || hover ? tones.primary : tones.label,
+              child: Glyph(widget.icon, size: widget.back ? 34 : 30),
+            ),
           ),
         ),
       ),
@@ -736,7 +731,7 @@ class _ToastBarState extends State<ToastBar>
   late final _rise = AnimationController(
     vsync: this,
     duration: Time.move,
-    reverseDuration: const Duration(milliseconds: 160),
+    reverseDuration: Time.press,
   );
   late final AppModel _app = context.app;
   Toast? _shown;
@@ -850,29 +845,26 @@ class _ToastBarState extends State<ToastBar>
                     ],
                     const SizedBox(width: 12),
                     if (toast.id == 'core.failed')
-                      Pressable(
+                      WordButton(
                         onTap: () => app.openFolder(app.logFolder),
                         label: app.text('core.logs'),
-                        radius: 8,
-                        builder: (context, hover, down) => Opacity(
-                          opacity: hover ? .7 : 1,
-                          child: const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: DrawnIcon(Drawn.folder, size: 34),
-                          ),
+                        ink: ink.withValues(alpha: .75),
+                        hoverInk: ink,
+                        builder: (context, hover, down) => const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: DrawnIcon(Drawn.folder, size: 34),
                         ),
                       )
                     else
-                      Pressable(
+                      WordButton(
                         onTap: app.toasts.dismiss,
                         focusable: false,
                         label: app.text('window.close'),
-                        builder: (context, hover, down) => Opacity(
-                          opacity: hover ? .7 : 1,
-                          child: const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: DrawnIcon(Drawn.cross, size: 28),
-                          ),
+                        ink: ink.withValues(alpha: .75),
+                        hoverInk: ink,
+                        builder: (context, hover, down) => const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: DrawnIcon(Drawn.cross, size: 28),
                         ),
                       ),
                   ],

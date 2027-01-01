@@ -151,7 +151,9 @@ class _Row extends StatelessWidget {
         focusable: false,
         label: word,
         onTap: onTap,
-        builder: (context, hover, down) => DecoratedBox(
+        builder: (context, hover, down) => AnimatedContainer(
+          duration: Time.press,
+          curve: Curve$.out,
           decoration: BoxDecoration(
             color: hover ? tones.skin : tones.container,
             borderRadius: BorderRadius.circular(10),

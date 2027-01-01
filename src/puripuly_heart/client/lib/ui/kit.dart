@@ -29,11 +29,11 @@ class InSheet extends InheritedWidget {
 }
 
 enum KeySize {
-  plain(9, 66, 26, 21),
-  value(12, 116, 40, 21),
-  sub(7, 58, 24, 21),
-  middle(9, 80, 30, 21),
-  narrow(12, 112, 34, 18);
+  plain(Depth.key, 66, 26, 21),
+  value(Depth.value, 116, 40, 21),
+  sub(Depth.small, 58, 24, 21),
+  middle(Depth.key, 80, 30, 21),
+  narrow(Depth.value, 112, 34, 18);
 
   const KeySize(this.depth, this.height, this.text, this.note);
 
@@ -51,7 +51,7 @@ SlabKind keyKind(
   KeyTone tone = KeyTone.normal,
   bool strong = false,
   bool calm = false,
-  double radius = 18,
+  double radius = keyRadius,
 }) {
   final tones = Tones.of(context);
   final sheet = InSheet.of(context);
@@ -85,6 +85,63 @@ SlabKind keyKind(
     onEdge: tones.primaryEdge,
     onInk: tones.onPrimary,
     hoverLift: tone == KeyTone.still ? 0 : 1,
+  );
+}
+
+class Dim extends StatelessWidget {
+  const Dim({super.key, required this.dim, required this.child});
+
+  final bool dim;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(
+    duration: Time.hover,
+    curve: Curve$.out,
+    opacity: dim ? dimmed : 1,
+    child: child,
+  );
+}
+
+class Receding extends StatelessWidget {
+  const Receding({super.key, required this.open, required this.child});
+
+  final bool open;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    ignoring: open,
+    child: TweenAnimationBuilder(
+      duration: Time.move,
+      curve: Curve$.cubic,
+      tween: Tween(end: open ? 1.0 : 0.0),
+      child: child,
+      builder: (context, gone, child) => Opacity(
+        opacity: (1 - gone * 1.2).clamp(0, 1),
+        child: Transform.translate(
+          offset: Offset(0, -48 * gone),
+          child: Transform.scale(scale: 1 - .2 * gone, child: child),
+        ),
+      ),
+    ),
+  );
+}
+
+class Asleep extends StatelessWidget {
+  const Asleep({super.key, required this.animate});
+
+  final bool animate;
+
+  @override
+  Widget build(BuildContext context) => Rise(
+    animate: animate,
+    by: 22,
+    duration: Time.enter,
+    curve: Curve$.back,
+    child: Center(
+      child: FitText('Zzz...', size: 72, color: Tones.of(context).label),
+    ),
   );
 }
 
@@ -147,9 +204,8 @@ class KeyCap extends StatelessWidget {
         : Rise(
             key: ValueKey(label),
             by: .35 * (textSize ?? size.text),
-            duration: const Duration(milliseconds: 200),
+            duration: Time.hover,
             delay: rise!,
-            curve: Curve$.cubic,
             child: words,
           );
     final key = Slab(
@@ -192,7 +248,7 @@ class KeyCap extends StatelessWidget {
     );
     return Enter(
       kind: EnterKind.key,
-      child: enabled ? key : Opacity(opacity: .45, child: key),
+      child: Dim(dim: !enabled, child: key),
     );
   }
 }
@@ -204,7 +260,7 @@ class RoundKey extends StatelessWidget {
     required this.onTap,
     this.size = 72,
     this.iconSize = 34,
-    this.depth = 9,
+    this.depth = Depth.key,
     this.label,
   });
 
@@ -230,7 +286,7 @@ SlabKind tileKind(
   BuildContext context, {
   bool warn = false,
   bool hovers = true,
-  double depth = 16,
+  double depth = Depth.tile,
   Color? ink,
 }) {
   final tones = Tones.of(context);
@@ -423,7 +479,7 @@ class _MarkState extends State<Mark> with SingleTickerProviderStateMixin {
     } else if (!widget.on && old.on) {
       _fill.value = 0;
     } else if (old.slow && !widget.slow && _fill.isAnimating) {
-      _fill.animateTo(1, duration: const Duration(milliseconds: 160));
+      _fill.animateTo(1, duration: Time.press);
     }
   }
 
@@ -511,8 +567,8 @@ class Well extends StatelessWidget {
     final tones = Tones.of(context);
     return CustomPaint(
       painter: warn
-          ? _WellPainter(tones.warn, tones.warnEdge, 18)
-          : _WellPainter(tones.well, tones.edge, 18),
+          ? _WellPainter(tones.warn, tones.warnEdge, keyRadius)
+          : _WellPainter(tones.well, tones.edge, keyRadius),
       child: SizedBox(
         height: height,
         child: Padding(
@@ -960,18 +1016,17 @@ class Duo extends StatelessWidget {
   final VoidCallback? onBlocked;
 
   @override
-  Widget build(BuildContext context) => onChanged == null
-      ? Opacity(opacity: .45, child: _switch(context))
-      : _switch(context);
+  Widget build(BuildContext context) =>
+      Dim(dim: onChanged == null, child: _switch(context));
 
   Widget _switch(BuildContext context) {
     final tones = Tones.of(context);
     return Pressable(
-      radius: 20,
+      radius: keyRadius,
       onTap: onChanged == null ? onBlocked : () => onChanged!(!value),
       label: value ? second : first,
       builder: (context, hover, down) => CustomPaint(
-        painter: _WellPainter(tones.well, tones.edge, 20),
+        painter: _WellPainter(tones.well, tones.edge, keyRadius),
         child: SizedBox(
           height: 66,
           child: Stack(
@@ -985,7 +1040,7 @@ class Duo extends StatelessWidget {
                     clipBehavior: Clip.none,
                     children: [
                       AnimatedPositioned(
-                        duration: const Duration(milliseconds: 240),
+                        duration: Time.pop,
                         curve: Curve$.back,
                         left: value ? 7 + width + 6 : 7,
                         top: 9,
@@ -994,7 +1049,7 @@ class Duo extends StatelessWidget {
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             color: tones.primary,
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(12),
                             boxShadow: [
                               BoxShadow(
                                 color: tones.primaryEdge,
@@ -1019,7 +1074,8 @@ class Duo extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Center(
                           child: TweenAnimationBuilder(
-                            duration: const Duration(milliseconds: 200),
+                            duration: Time.hover,
+                            curve: Curve$.out,
                             tween: ColorTween(
                               end: chosen ? tones.onPrimary : tones.label,
                             ),
@@ -1074,7 +1130,10 @@ class WordButton extends StatelessWidget {
         color: hover && onTap != null
             ? hoverInk ?? tones.primary
             : ink ?? tones.label,
-        child: Builder(builder: (context) => builder(context, hover, down)),
+        child: Squeeze(
+          down: down,
+          child: Builder(builder: (context) => builder(context, hover, down)),
+        ),
       ),
     );
   }
@@ -1088,7 +1147,8 @@ class InkFade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder(
-    duration: const Duration(milliseconds: 150),
+    duration: Time.press,
+    curve: Curve$.out,
     tween: ColorTween(end: color),
     child: child,
     builder: (context, value, child) => Ink(color: value!, child: child!),

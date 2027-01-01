@@ -12,6 +12,7 @@ import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/glide.dart';
 import '../ui/kit.dart';
+import '../ui/list_bar.dart';
 import '../ui/tokens.dart';
 import 'asking.dart';
 import 'search_field.dart';
@@ -118,7 +119,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
         SheetBody(
           bottom: 0,
           left: sheetLeft - 12,
-          right: 52,
+          right: 58 - ListBar.width,
           child: ValueListenableBuilder(
             valueListenable: app.core.models,
             builder: (context, models, _) {
@@ -136,7 +137,10 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                 builder: (context, controller) => Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      padding: const EdgeInsets.only(
+                        left: 12,
+                        right: 6 + ListBar.width,
+                      ),
                       child: SearchField(
                         label: text('model_assets.search_placeholder'),
                         controller: _search,
@@ -149,15 +153,23 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                     ),
                     const SizedBox(height: 24),
                     Expanded(
-                      child: ListView.builder(
+                      child: ListBar(
                         controller: controller,
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 40),
-                        itemExtent: _step,
-                        itemCount: shown.length,
-                        itemBuilder: (context, index) => Align(
-                          key: ValueKey(shown[index].id),
-                          alignment: Alignment.topCenter,
-                          child: _row(app, shown[index]),
+                        child: ListView.builder(
+                          controller: controller,
+                          padding: const EdgeInsets.fromLTRB(
+                            12,
+                            12,
+                            6 + ListBar.width,
+                            40,
+                          ),
+                          itemExtent: _step,
+                          itemCount: shown.length,
+                          itemBuilder: (context, index) => Align(
+                            key: ValueKey(shown[index].id),
+                            alignment: Alignment.topCenter,
+                            child: _row(app, shown[index]),
+                          ),
                         ),
                       ),
                     ),
@@ -329,7 +341,8 @@ class _Grow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder(
-    duration: const Duration(milliseconds: 300),
+    duration: Time.enter,
+    curve: Curve$.cubic,
     tween: Tween(end: share),
     child: child,
     builder: (context, value, child) =>

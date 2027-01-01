@@ -91,16 +91,14 @@ class _CoverViewState extends State<_CoverView> with TickerProviderStateMixin {
   static const _start = Rect.fromLTWH(468, 385, 200, 80);
   static const _window = Rect.fromLTWH(0, 0, designWidth, designHeight);
 
-  static const _fade = Duration(milliseconds: 150);
-
   late final bool _bare = widget.cover.page.bare;
   late final _opening = AnimationController(
     vsync: this,
-    duration: _bare ? _fade : const Duration(milliseconds: 460),
+    duration: _bare ? Time.press : const Duration(milliseconds: 460),
   );
   late final _closing = AnimationController(
     vsync: this,
-    duration: _bare ? _fade : const Duration(milliseconds: 440),
+    duration: _bare ? Time.press : const Duration(milliseconds: 440),
   );
   final _focus = FocusScopeNode(debugLabel: 'cover');
 

@@ -163,7 +163,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       return;
     }
     unawaited(widget.choosing.write({_field: code}));
-    await Future<void>.delayed(const Duration(milliseconds: 190));
+    await Future<void>.delayed(Time.hover);
     app.nav.close(page: widget.page);
   }
 
@@ -280,7 +280,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                           note: _hinting
                               ? text('settings.peer_auto_languages.title')
                               : '',
-                          depth: 14,
+                          depth: Depth.value,
                           height: 108,
                           textSize: 40,
                           tone: KeyTone.tonal,
@@ -351,7 +351,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                                       )
                                     : text.language(code),
                                 key: ValueKey(code),
-                                depth: 16,
+                                depth: Depth.tile,
                                 height: _pitch - _gap,
                                 textSize: 48,
                                 lines: 1,

@@ -136,7 +136,7 @@ class _ColumnState extends State<_Column> {
       PresetSlotState.notRunning => text('presets.state.not_running'),
       _ => null,
     };
-    final dim = entry.state == PresetSlotState.unavailable ? .45 : 1.0;
+    final dim = entry.state == PresetSlotState.unavailable ? dimmed : 1.0;
     final cells = [
       for (final cell in Pairs.of((key) => _choosing[key]).cells)
         [for (final code in cell) shortLanguage(text, code)],
@@ -313,21 +313,26 @@ class _Pen extends StatelessWidget {
   Widget build(BuildContext context) {
     final ink = Ink.of(context);
     return AnimatedOpacity(
-      duration: const Duration(milliseconds: 200),
+      duration: Time.hover,
+      curve: Curve$.out,
       opacity: shown ? 1 : 0,
       child: Pressable(
         onTap: onTap,
         radius: 29,
         label: context.app.text('presets.edit'),
-        builder: (context, hover, down) => AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          width: 58,
-          height: 58,
-          decoration: BoxDecoration(
-            color: ink.withValues(alpha: hover ? .24 : .14),
-            borderRadius: BorderRadius.circular(29),
+        builder: (context, hover, down) => Squeeze(
+          down: down,
+          child: AnimatedContainer(
+            duration: Time.press,
+            curve: Curve$.out,
+            width: 58,
+            height: 58,
+            decoration: BoxDecoration(
+              color: ink.withValues(alpha: hover ? .24 : .14),
+              borderRadius: BorderRadius.circular(29),
+            ),
+            child: const Center(child: DrawnIcon(Drawn.pen, size: 28)),
           ),
-          child: const Center(child: DrawnIcon(Drawn.pen, size: 28)),
         ),
       ),
     );

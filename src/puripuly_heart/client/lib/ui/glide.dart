@@ -1,6 +1,7 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'list_bar.dart';
 import 'tokens.dart';
 
 class GlideController extends ScrollController {
@@ -152,11 +153,17 @@ class LeafPosition extends ScrollPositionWithSingleContext {
 }
 
 class Glide extends StatefulWidget {
-  const Glide({super.key, required this.builder, this.start = 0});
+  const Glide({
+    super.key,
+    required this.builder,
+    this.start = 0,
+    this.bar = false,
+  });
 
   final Widget Function(BuildContext context, ScrollController controller)
   builder;
   final double start;
+  final bool bar;
 
   @override
   State<Glide> createState() => _GlideState();
@@ -174,7 +181,12 @@ class _GlideState extends State<Glide> {
   @override
   Widget build(BuildContext context) => ScrollConfiguration(
     behavior: const PlainScroll(),
-    child: widget.builder(context, _controller),
+    child: widget.bar
+        ? ListBar(
+            controller: _controller,
+            child: widget.builder(context, _controller),
+          )
+        : widget.builder(context, _controller),
   );
 }
 

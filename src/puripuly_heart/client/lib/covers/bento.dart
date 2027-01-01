@@ -1,13 +1,13 @@
 import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
-import '../ui/press.dart';
+import '../ui/kit.dart';
+import '../ui/slab.dart';
 import '../ui/stroke_text.dart';
 import '../ui/tokens.dart';
 
 const _gap = 16.0;
 const _tracks = 12;
-const _radius = 24.0;
 const _textLeft = 30.0;
 
 final class BentoCell {
@@ -33,6 +33,16 @@ final class BentoCell {
     _span(designWidth, columns),
     _span(designHeight, rows),
   );
+
+  Rect get key {
+    final rect = this.rect;
+    return Rect.fromLTWH(
+      rect.left,
+      rect.top,
+      rect.width,
+      rect.height - Depth.tile,
+    );
+  }
 }
 
 final class BentoTile {
@@ -91,19 +101,19 @@ class _BentoState extends State<Bento> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
-  Widget _placed(int index, BentoCell cell, Widget child) {
+  Widget _placed(int index, Rect rect, Widget child) {
     final start = _delay + index * _stagger;
     final motion = _enter.drive(
       CurveTween(
         curve: Interval(
           start / _span,
           (start + _length) / _span,
-          curve: Curves.easeOutBack,
+          curve: Curve$.back,
         ),
       ),
     );
     return Positioned.fromRect(
-      rect: cell.rect,
+      rect: rect,
       child: AnimatedBuilder(
         animation: motion,
         child: RepaintBoundary(child: child),
@@ -122,37 +132,26 @@ class _BentoState extends State<Bento> with SingleTickerProviderStateMixin {
     String label,
     BentoCell cell,
     double size,
-    Color face,
-    Color ink,
+    KeyTone tone,
     TextStyle style,
     VoidCallback onTap,
-  ) => Pressable(
-    radius: _radius,
-    face: face,
+  ) => Slab(
+    kind: keyKind(context, depth: Depth.tile, tone: tone, radius: panelRadius),
     label: label,
     onTap: onTap,
-    builder: (context, hover, down) => AnimatedScale(
-      duration: Time.hover,
-      curve: Curves.easeOut,
-      scale: down ? .97 : (hover ? 1.02 : 1),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: face,
-          borderRadius: BorderRadius.circular(_radius),
-        ),
-        child: Center(
-          child: Text(
-            label,
-            softWrap: false,
-            style: style.copyWith(
-              fontSize: lineSize(
-                label,
-                style,
-                width: cell.rect.width - 2 * _textLeft,
-                size: size,
-              ),
-              color: ink,
+    child: Center(
+      child: Builder(
+        builder: (context) => Text(
+          label,
+          softWrap: false,
+          style: style.copyWith(
+            fontSize: lineSize(
+              label,
+              style,
+              width: cell.rect.width - 2 * _textLeft,
+              size: size,
             ),
+            color: Ink.of(context),
           ),
         ),
       ),
@@ -170,7 +169,7 @@ class _BentoState extends State<Bento> with SingleTickerProviderStateMixin {
       lines: tile.lines,
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(_radius),
+      borderRadius: BorderRadius.circular(panelRadius),
       child: ColoredBox(
         color: tile.primary ? tones.primary : tones.surface,
         child: Stack(
@@ -209,29 +208,27 @@ class _BentoState extends State<Bento> with SingleTickerProviderStateMixin {
         fit: StackFit.expand,
         children: [
           for (final (index, tile) in widget.tiles.indexed)
-            _placed(index, tile.cell, _tile(tile)),
+            _placed(index, tile.cell.rect, _tile(tile)),
           _placed(
             count,
-            widget.later,
+            widget.later.key,
             _button(
               text('notice.later'),
               widget.later,
               34,
-              tones.tonal,
-              tones.onContainer,
+              KeyTone.tonal,
               style,
               widget.onLater,
             ),
           ),
           _placed(
             count + 1,
-            widget.start,
+            widget.start.key,
             _button(
               text('notice.start'),
               widget.start,
               60,
-              tones.primary,
-              tones.onPrimary,
+              KeyTone.hot,
               style,
               () {
                 if (_enter.isCompleted) {

@@ -18,6 +18,7 @@ import '../ui/reverted.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'setting_card.dart';
+import 'side_tile.dart';
 
 class PhotoScreen extends StatefulWidget {
   const PhotoScreen({super.key});
@@ -77,38 +78,22 @@ class _PhotoScreenState extends State<PhotoScreen> {
           _swaps++;
         }
         _on = on;
-        final stage = on
-            ? _stage(context, app)
-            : Center(
-                child: Enter(
-                  kind: EnterKind.item,
-                  child: FitText(
-                    'Zzz...',
-                    size: 72,
-                    color: Tones.of(context).label,
-                  ),
-                ),
-              );
+        final stage = on ? _stage(context, app) : Asleep(animate: _swaps > 0);
         return Board(
           panels: [
             PanelSpec(
               id: 'photo',
-              box: const Rect.fromLTWH(0, 0, 240, 673),
+              box: const Rect.fromLTWH(0, 0, 240, SideTile.height),
               child: Reverted(
                 fields: const {'photo.enabled'},
-                child: Slab(
-                  kind: tileKind(context),
+                child: SideTile(
+                  'PHOTO',
+                  Icons$.photo,
                   on: on,
-                  label: 'PHOTO',
-                  toggle: true,
                   onTap: () {
                     app.nav.setFold(null);
                     app.change({'photo.enabled': !on});
                   },
-                  child: const TileFace(
-                    icon: Glyph(Icons$.photo, size: 80),
-                    label: 'PHOTO',
-                  ),
                 ),
               ),
             ),
@@ -151,32 +136,41 @@ class _PhotoScreenState extends State<PhotoScreen> {
           ),
           right: 400,
         ),
-        if (managed || gemini)
-          Positioned(
-            left: 44,
-            top: 78,
-            child: _Count(
-              left: left,
-              share: left == null || all == null || all == 0
-                  ? 0
-                  : (left / all).clamp(0, 1),
+        Positioned.fill(
+          child: Receding(
+            open: fold != null,
+            child: Stack(
+              children: [
+                if (managed || gemini)
+                  Positioned(
+                    left: 44,
+                    top: 78,
+                    child: _Count(
+                      left: left,
+                      share: left == null || all == null || all == 0
+                          ? 0
+                          : (left / all).clamp(0, 1),
+                    ),
+                  ),
+                if (managed)
+                  Positioned(
+                    left: 32,
+                    top: 300,
+                    width: 440,
+                    child: Enter(
+                      kind: EnterKind.item,
+                      child: FitText(
+                        text('settings.photo.remaining.promotion'),
+                        size: 26,
+                        color: tones.primary,
+                      ),
+                    ),
+                  ),
+                const Positioned(right: 50, top: 46, child: _Sample()),
+              ],
             ),
           ),
-        if (managed)
-          Positioned(
-            left: 32,
-            top: 300,
-            width: 440,
-            child: Enter(
-              kind: EnterKind.item,
-              child: FitText(
-                text('settings.photo.remaining.promotion'),
-                size: 26,
-                color: tones.primary,
-              ),
-            ),
-          ),
-        const Positioned(right: 50, top: 46, child: _Sample()),
+        ),
         Positioned(
           left: 32,
           right: 32,

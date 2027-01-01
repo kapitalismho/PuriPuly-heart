@@ -11,6 +11,15 @@ const titleKeySize = 52.0;
 const barHeight = 80.0;
 const windowRadius = 14.0;
 const panelRadius = 16.0;
+const keyRadius = 18.0;
+const dimmed = .45;
+
+abstract final class Depth {
+  static const small = 7.0;
+  static const key = 9.0;
+  static const value = 12.0;
+  static const tile = 16.0;
+}
 
 abstract final class Curve$ {
   static const back = Cubic(.175, .885, .32, 1.275);
@@ -19,10 +28,14 @@ abstract final class Curve$ {
 }
 
 abstract final class Time {
+  static const tap = Duration(milliseconds: 100);
   static const press = Duration(milliseconds: 160);
   static const hover = Duration(milliseconds: 190);
-  static const move = Duration(milliseconds: 420);
+  static const pop = Duration(milliseconds: 230);
+  static const text = Duration(milliseconds: 260);
+  static const shake = Duration(milliseconds: 280);
   static const enter = Duration(milliseconds: 320);
+  static const move = Duration(milliseconds: 420);
   static const turn = Duration(milliseconds: 320);
   static const theme = Duration(milliseconds: 220);
 }

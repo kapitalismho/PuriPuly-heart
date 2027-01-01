@@ -202,6 +202,21 @@ class _PressableState extends State<Pressable> {
   }
 }
 
+class Squeeze extends StatelessWidget {
+  const Squeeze({super.key, required this.down, required this.child});
+
+  final bool down;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedScale(
+    duration: Time.tap,
+    curve: Curve$.out,
+    scale: down ? .96 : 1,
+    child: child,
+  );
+}
+
 class _FocusRing extends CustomPainter {
   const _FocusRing(this.color, this.radius, this.lift);
 
@@ -268,7 +283,7 @@ void aim(FocusScopeNode scope, double dx, double dy) {
   ]) {
     Scrollable.ensureVisible(
       next.context!,
-      duration: const Duration(milliseconds: 160),
+      duration: Time.press,
       curve: Curve$.out,
       alignmentPolicy: policy,
     );

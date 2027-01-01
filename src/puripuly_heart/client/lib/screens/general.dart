@@ -90,7 +90,7 @@ class GeneralScreen extends StatelessWidget {
                             name,
                             on: code == text.locale,
                             onTap: () {
-                              app.nav.setFold(null);
+                              app.nav.foldAfterPick();
                               app.change({'locale': code});
                             },
                           ),
@@ -149,9 +149,8 @@ class GeneralScreen extends StatelessWidget {
               2,
               SettingCard(
                 title: text('settings.osc.connection.title'),
-                picture: AnimatedOpacity(
-                  duration: Time.hover,
-                  opacity: mode == 'off' ? .35 : 1,
+                picture: Dim(
+                  dim: mode == 'off',
                   child: FitText(
                     '${osc?.sendPort ?? connection['send_port']}\n'
                     '${osc?.receivePort ?? connection['receive_port']}',

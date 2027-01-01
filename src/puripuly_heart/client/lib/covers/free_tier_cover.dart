@@ -13,6 +13,7 @@ import '../ui/fit_text.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
 import '../ui/slab.dart';
+import '../ui/tokens.dart';
 import 'engine_cover.dart';
 
 final class FreeTierCover extends CoverPage {
@@ -83,7 +84,11 @@ final class FreeTierCover extends CoverPage {
                         child: Enter(
                           kind: EnterKind.key,
                           child: Slab(
-                            kind: keyKind(context, depth: 16, strong: true),
+                            kind: keyKind(
+                              context,
+                              depth: Depth.tile,
+                              strong: true,
+                            ),
                             height: 640,
                             on: chosen.contains(option.value),
                             onTap: () => _toggle(context, choosing, option),

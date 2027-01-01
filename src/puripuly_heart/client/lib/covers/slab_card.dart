@@ -36,12 +36,12 @@ class SlabCard extends StatelessWidget {
       kind: EnterKind.item,
       child: Slab(
         kind: SlabKind(
-          depth: 18,
-          radius: 22,
+          depth: Depth.tile,
+          radius: panelRadius,
           face: hot ? tones.active : tones.tonal,
           edge: hot ? tones.activeEdge : tones.edge,
           ink: ink,
-          hoverLift: 3,
+          hoverLift: 2,
         ),
         onTap: onTap,
         label: about.isEmpty ? label : '$label, $about',

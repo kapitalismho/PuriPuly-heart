@@ -11,6 +11,7 @@ import '../core/protocol.dart';
 import '../ui/fit_text.dart';
 import '../ui/glide.dart';
 import '../ui/kit.dart';
+import '../ui/list_bar.dart';
 import '../ui/tokens.dart';
 import 'engine_cover.dart';
 
@@ -33,7 +34,7 @@ Future<void> pickOption(
   }
   write();
   if (page != null) {
-    await Future<void>.delayed(const Duration(milliseconds: 190));
+    await Future<void>.delayed(Time.hover);
     app.nav.close(page: page);
   }
 }
@@ -70,15 +71,13 @@ final class OptionsCover extends CoverPage {
               top: sections.length < 2 ? 114 : 118,
               bottom: 0,
               left: sheetLeft - 6,
-              right: 58,
+              right: 58 - ListBar.width,
               child: sections.length < 2
                   ? _list(context, options, chosen, KeySize.value)
                   : Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        for (final (index, MapEntry(:key, :value))
-                            in sections.entries.indexed) ...[
-                          if (index > 0) const SizedBox(width: 20),
+                        for (final MapEntry(:key, :value) in sections.entries)
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -107,7 +106,6 @@ final class OptionsCover extends CoverPage {
                               ],
                             ),
                           ),
-                        ],
                       ],
                     ),
             ),
@@ -127,10 +125,11 @@ final class OptionsCover extends CoverPage {
     final step = size.height + 24;
     final at = options.indexWhere((option) => option.value == chosen);
     return Glide(
+      bar: true,
       start: math.max(0, (at - 4) * step),
       builder: (context, controller) => ListView.builder(
         controller: controller,
-        padding: const EdgeInsets.fromLTRB(6, 4, 6, 40),
+        padding: const EdgeInsets.fromLTRB(6, 4, 6 + ListBar.width, 40),
         itemExtent: step,
         itemCount: options.length,
         itemBuilder: (context, index) {

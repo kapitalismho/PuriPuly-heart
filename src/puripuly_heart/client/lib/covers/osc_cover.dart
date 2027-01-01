@@ -152,9 +152,8 @@ class _OscSheetState extends State<_OscSheet> {
           child: Row(
             children: [
               Expanded(
-                child: AnimatedOpacity(
-                  duration: Time.hover,
-                  opacity: mode == 'off' ? .35 : 1,
+                child: Dim(
+                  dim: mode == 'off',
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.stretch,

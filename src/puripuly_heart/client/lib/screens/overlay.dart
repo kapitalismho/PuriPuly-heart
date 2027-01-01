@@ -18,6 +18,7 @@ import '../ui/press.dart';
 import '../ui/reverted.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
+import '../ui/word_key.dart';
 import 'caption_preview.dart';
 import 'setting_card.dart';
 
@@ -27,8 +28,6 @@ const _alpha = 'overlay.background_alpha';
 const _swap = 'overlay.swap_caption_languages';
 const _translation = 'overlay.translation.enabled';
 const _original = 'overlay.peer_original.enabled';
-
-const _settle = Duration(milliseconds: 210);
 
 const _readings = {
   'ja': 'readings.japanese_furigana',
@@ -348,7 +347,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
                   Drawn.fresh,
                   iconSize: 28,
                   size: 56,
-                  depth: 7,
+                  depth: Depth.small,
                   label: app.text('settings.overlay.position_reset.vr.title'),
                   onTap: () => _reset(desktop),
                 ),
@@ -401,7 +400,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
     final scales = _scales(app);
     return [
       if (!desktop)
-        _WordKey(
+        WordKey(
           label: app.text('settings.overlay.calibration.text_scale'),
           value: _scaleName(app),
           onTap: () => _setPlace({
@@ -412,7 +411,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
       const ToggleKey(_original, 'settings.overlay.show_peer_original'),
       Reverted(
         fields: {for (final (field, _, _) in readingFields) field},
-        child: _WordKey(
+        child: WordKey(
           label: app.text('settings.readings'),
           value: switch (read) {
             [] => '',
@@ -556,12 +555,12 @@ class _OverlayScreenState extends State<OverlayScreen> {
     final headset = HeadsetCaption(lines: lines, read: read);
     final half = (desktop ? DesktopCaption.height : headset.height) * scale / 2;
     final caption = AnimatedScale(
-      duration: _leaping ? Time.move : _settle,
+      duration: _leaping ? Time.move : Time.pop,
       curve: Curve$.back,
       scale: scale,
       child: desktop
           ? TweenAnimationBuilder(
-              duration: _settle,
+              duration: Time.pop,
               tween: Tween(end: settings.number(_alpha)),
               builder: (context, opacity, _) => DesktopCaption(
                 lines: lines,
@@ -594,7 +593,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
                     ? Duration.zero
                     : _leaping
                     ? Time.move
-                    : _settle,
+                    : Time.pop,
                 curve: Curve$.back,
                 left: 240 + offset.dx * 210 - 1000,
                 top: _seenY(offset) - 200,
@@ -671,7 +670,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 22),
       decoration: BoxDecoration(
         color: Tones.of(context).surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(panelRadius),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -745,7 +744,7 @@ class _FoldState extends State<_Fold> {
   @override
   Widget build(BuildContext context) {
     final tones = Tones.of(context);
-    final kind = tileKind(context, depth: 12);
+    final kind = tileKind(context, depth: Depth.value);
     if (widget.child case final child?) {
       return SlabSurface(
         key: _face,
@@ -787,153 +786,6 @@ class _FoldState extends State<_Fold> {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _WordKey extends StatelessWidget {
-  const _WordKey({
-    required this.label,
-    required this.value,
-    required this.onTap,
-    this.on = false,
-  });
-
-  final String label;
-  final String value;
-  final VoidCallback onTap;
-  final bool on;
-
-  @override
-  Widget build(BuildContext context) => Enter(
-    kind: EnterKind.key,
-    child: Slab(
-      kind: keyKind(context, depth: 9),
-      height: 66,
-      on: on,
-      label: '$label $value',
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Builder(
-          builder: (context) => FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              children: [
-                FitText(label, size: 26, height: 1.12),
-                if (value.isNotEmpty) ...[
-                  const SizedBox(width: 13),
-                  _Rolling(
-                    value,
-                    size: 26,
-                    color: on ? Ink.of(context) : Tones.of(context).on,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _Rolling extends StatefulWidget {
-  const _Rolling(
-    this.text, {
-    required this.size,
-    required this.color,
-    this.from,
-    this.delay = Duration.zero,
-    this.onRoll,
-  });
-
-  final String text;
-  final double size;
-  final Color color;
-  final int Function()? from;
-  final Duration delay;
-  final VoidCallback? onRoll;
-
-  @override
-  State<_Rolling> createState() => _RollingState();
-}
-
-class _RollingState extends State<_Rolling>
-    with SingleTickerProviderStateMixin {
-  late final _roll = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 200),
-    value: 1,
-  );
-  late String _shown = widget.text;
-  int _from = 1;
-  Timer? _due;
-
-  @override
-  void didUpdateWidget(_Rolling old) {
-    super.didUpdateWidget(old);
-    if (old.text == widget.text) {
-      return;
-    }
-    _due?.cancel();
-    _from = widget.from?.call() ?? 1;
-    if (widget.delay == Duration.zero) {
-      _show();
-    } else {
-      _due = Timer(widget.delay, () => setState(_show));
-    }
-  }
-
-  void _show() {
-    _shown = widget.text;
-    _roll.forward(from: 0);
-    widget.onRoll?.call();
-  }
-
-  @override
-  void dispose() {
-    _due?.cancel();
-    _roll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _roll,
-    child: _Value(_shown, size: widget.size, color: widget.color),
-    builder: (context, child) {
-      final at = Curve$.cubic.transform(_roll.value);
-      return Opacity(
-        opacity: at.clamp(0, 1),
-        child: Transform.translate(
-          offset: Offset(0, _from * .35 * widget.size * (1 - at)),
-          child: child,
-        ),
-      );
-    },
-  );
-}
-
-class _Value extends StatelessWidget {
-  const _Value(this.text, {required this.size, required this.color});
-
-  final String text;
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final style = DefaultTextStyle.of(context).style
-        .copyWith(fontSize: size, height: 1, color: color);
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Text(
-        text,
-        softWrap: false,
-        style: style,
-        strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
       ),
     );
   }
@@ -1027,13 +879,13 @@ class _NumberRowState extends State<NumberRow>
                   child: switch (widget.live) {
                     final live? => ValueListenableBuilder(
                       valueListenable: live,
-                      builder: (context, placed, _) => _Value(
+                      builder: (context, placed, _) => PlainValue(
                         placed == null ? widget.value : widget.read!(placed),
                         size: size,
                         color: color,
                       ),
                     ),
-                    null => _Rolling(
+                    null => Rolling(
                       widget.value,
                       size: size,
                       color: color,
@@ -1065,10 +917,7 @@ class _StepKey extends StatefulWidget {
 
 class _StepKeyState extends State<_StepKey>
     with SingleTickerProviderStateMixin {
-  late final _nudge = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 350),
-  );
+  late final _nudge = AnimationController(vsync: this, duration: Time.enter);
   double get _shift {
     final at = Curve$.back.transform(_nudge.value);
     final share = at < .2 ? at / .2 : math.min(1, (1 - at) / .6);
@@ -1085,7 +934,7 @@ class _StepKeyState extends State<_StepKey>
   Widget build(BuildContext context) => Enter(
     kind: EnterKind.key,
     child: Slab(
-      kind: keyKind(context, depth: 8),
+      kind: keyKind(context, depth: Depth.key),
       width: 88,
       height: 56,
       onTap: () {

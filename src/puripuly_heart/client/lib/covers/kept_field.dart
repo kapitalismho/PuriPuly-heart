@@ -112,7 +112,7 @@ class _RevealEyeState extends State<RevealEye>
     with SingleTickerProviderStateMixin {
   late final _pop = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 180),
+    duration: Time.pop,
     value: 1,
   );
   late final _scale = _pop.drive(

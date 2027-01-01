@@ -543,23 +543,22 @@ class _LanguageCellState extends State<LanguageCell>
     final tones = Tones.of(context);
     final refusal = widget.refusal;
     return AnimatedOpacity(
-      duration: const Duration(milliseconds: 150),
+      duration: Time.press,
       curve: Curve$.out,
       opacity: _hover ? 1 : 0,
       child: AnimatedScale(
-        duration: const Duration(milliseconds: 200),
+        duration: Time.hover,
         curve: Curve$.back,
         scale: _hover ? 1 : .84,
         child: Pressable(
           onTap: () =>
               refusal == null ? widget.onTap(1) : context.app.tell(refusal),
           radius: 12,
-          builder: (context, hover, down) => AnimatedScale(
-            duration: const Duration(milliseconds: 100),
-            scale: down && refusal == null ? .96 : 1,
+          builder: (context, hover, down) => Squeeze(
+            down: down && refusal == null,
             child: InkFade(
               color: refusal != null
-                  ? tones.on.withValues(alpha: .35)
+                  ? tones.on.withValues(alpha: dimmed)
                   : hover
                   ? tones.primary
                   : tones.label,
@@ -592,9 +591,8 @@ class _Word extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       radius: 8,
-      builder: (context, hover, down) => AnimatedScale(
-        duration: const Duration(milliseconds: 100),
-        scale: down ? .96 : 1,
+      builder: (context, hover, down) => Squeeze(
+        down: down,
         child: InkFade(
           color: hover && onTap != null ? tones.primary : ink,
           child: FitText(

@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../ui/press.dart';
+import '../ui/tokens.dart';
 
 enum Place {
   dash,
@@ -99,7 +100,7 @@ bool _inside(List<CoverPage> part, List<CoverPage> whole) {
   return true;
 }
 
-enum Arrival { enter, up, down, still }
+enum Arrival { enter, back, still }
 
 final class Nav extends ChangeNotifier {
   Place place = Place.dash;
@@ -156,12 +157,14 @@ final class Nav extends ChangeNotifier {
     notifyListeners();
   }
 
-  void go(Place to, {Arrival arrival = Arrival.enter, Talk? talk}) {
+  void go(Place to, {Arrival? arrival, Talk? talk}) {
     for (final cover in covers) {
       leaving.remove(cover);
     }
     covers.clear();
-    this.arrival = arrival;
+    this.arrival =
+        arrival ??
+        (place.inSettings && to == Place.hub ? Arrival.back : Arrival.enter);
     visit++;
     place = to;
     fold = null;
@@ -180,6 +183,17 @@ final class Nav extends ChangeNotifier {
       fold = value;
       notifyListeners();
     }
+  }
+
+  Future<void> foldAfterPick() async {
+    final (was, at, origin) = (fold, visit, PressOrigin.current);
+    await Future<void>.delayed(Time.hover);
+    if (was == null || fold != was || visit != at) {
+      return;
+    }
+    origin == null
+        ? setFold(null)
+        : PressOrigin.during(origin, () => setFold(null));
   }
 
   void setTalk(Talk value) {

@@ -256,7 +256,7 @@ class _KeyKey extends StatelessWidget {
       child: Slab(
         kind: keyKind(
           context,
-          depth: big ? 16 : 14,
+          depth: big ? Depth.tile : Depth.value,
           strong: true,
           calm: true,
           tone: warn ? KeyTone.warn : (big ? KeyTone.tonal : KeyTone.normal),

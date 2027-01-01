@@ -14,6 +14,7 @@ import '../ui/fit_text.dart';
 import '../ui/glide.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/list_bar.dart';
 import '../ui/tokens.dart';
 import 'engine_cover.dart';
 import 'kept_field.dart';
@@ -612,11 +613,17 @@ final class ExtensionCover extends CoverPage {
             SheetBody(
               bottom: 0,
               left: sheetLeft - 6,
-              right: 58,
+              right: 58 - ListBar.width,
               child: Glide(
+                bar: true,
                 builder: (context, controller) => ListView(
                   controller: controller,
-                  padding: const EdgeInsets.fromLTRB(6, 2, 6, 40),
+                  padding: const EdgeInsets.fromLTRB(
+                    6,
+                    2,
+                    6 + ListBar.width,
+                    40,
+                  ),
                   children: [
                     for (final option in options) ...[
                       KeyCap(

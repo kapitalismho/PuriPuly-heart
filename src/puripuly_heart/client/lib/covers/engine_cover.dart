@@ -14,6 +14,7 @@ import '../ui/fit_text.dart';
 import '../ui/glide.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/list_bar.dart';
 import '../ui/press.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
@@ -81,7 +82,7 @@ class _EngineSheet extends StatelessWidget {
         slot: page.slot,
         then: () async {
           unawaited(_write(app, option.value));
-          await Future<void>.delayed(const Duration(milliseconds: 420));
+          await Future<void>.delayed(Time.move);
           app.nav.close(page: page);
         },
       );
@@ -113,7 +114,7 @@ class _EngineSheet extends StatelessWidget {
       openNeed(app, needs!, slot: page.slot, origin: origin);
       return;
     }
-    await Future<void>.delayed(const Duration(milliseconds: 190));
+    await Future<void>.delayed(Time.hover);
     app.nav.close(page: page);
   }
 
@@ -166,11 +167,12 @@ class _EngineSheet extends StatelessWidget {
             top: 110,
             bottom: 0,
             left: sheetLeft - 6,
-            right: 58,
+            right: 58 - ListBar.width,
             child: Glide(
+              bar: true,
               builder: (context, controller) => SingleChildScrollView(
                 controller: controller,
-                padding: const EdgeInsets.fromLTRB(6, 8, 6, 34),
+                padding: const EdgeInsets.fromLTRB(6, 8, 6 + ListBar.width, 34),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -266,7 +268,12 @@ class _BigKey extends StatelessWidget {
     return Enter(
       kind: EnterKind.key,
       child: Slab(
-        kind: keyKind(context, depth: 15, tone: KeyTone.tonal, calm: true),
+        kind: keyKind(
+          context,
+          depth: Depth.tile,
+          tone: KeyTone.tonal,
+          calm: true,
+        ),
         height: 216,
         on: on,
         onTap: onTap,
@@ -355,7 +362,7 @@ class _SmallKey extends StatelessWidget {
           'local_llm',
         }.contains(option.value);
     final key = Slab(
-      kind: keyKind(context, depth: 9, strong: true, calm: true),
+      kind: keyKind(context, depth: Depth.key, strong: true, calm: true),
       on: on,
       onTap: onTap,
       label: '$name $second',
@@ -417,7 +424,7 @@ class _SmallKey extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 21),
       child: Enter(
         kind: EnterKind.key,
-        child: option.selectable ? key : Opacity(opacity: .45, child: key),
+        child: Dim(dim: !option.selectable, child: key),
       ),
     );
   }

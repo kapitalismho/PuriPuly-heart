@@ -18,7 +18,7 @@ import '../ui/rise.dart';
 import '../ui/slab.dart';
 import '../ui/stroke_text.dart';
 import '../ui/tokens.dart';
-import 'flat_tile.dart';
+import 'side_tile.dart';
 
 const _height = 689.0;
 const _width = 848.0;
@@ -29,7 +29,6 @@ const _captionHeight = 46.0;
 const _sayTop = 510.0;
 const _captionSize = 34.0;
 const _captionEms = 20.5;
-const _swell = Duration(milliseconds: 320);
 
 class LinkScreen extends StatefulWidget {
   const LinkScreen({super.key});
@@ -150,8 +149,8 @@ class _LinkScreenState extends State<LinkScreen> {
         panels: [
           PanelSpec(
             id: 'link',
-            box: const Rect.fromLTWH(0, 0, 240, _height),
-            child: FlatTile(
+            box: const Rect.fromLTWH(0, 0, 240, SideTile.height),
+            child: SideTile(
               'LINK',
               Icons$.link,
               on: _state?.active ?? false,
@@ -183,9 +182,7 @@ class _LinkScreenState extends State<LinkScreen> {
     final say = message == null || (state!.passing && !_waited)
         ? ''
         : text.message(message);
-    final big = state?.blocked == null
-        ? (asleep ? 'Zzz...' : '')
-        : text.message(state!.blocked!);
+    final blocked = state?.blocked == null ? '' : text.message(state!.blocked!);
     final count = people.length + (invites ? 1 : 0);
     var pitch = 196.0;
     var top = (_height - (count - 1) * pitch - _nameBox) / 2;
@@ -196,20 +193,17 @@ class _LinkScreenState extends State<LinkScreen> {
     }
     return Stack(
       children: [
-        if (big.isNotEmpty)
+        if (blocked.isNotEmpty)
           Positioned.fill(
             left: _edge,
             right: _edge,
             child: Rise(
-              key: ValueKey(big),
+              key: ValueKey(blocked),
               animate: _arrived,
-              by: 21,
-              duration: _swell,
-              curve: Curves.easeOutBack,
               child: Align(
                 alignment: asleep ? Alignment.center : Alignment.centerLeft,
                 child: FitText(
-                  big,
+                  blocked,
                   size: 72,
                   lines: null,
                   height: 1.3,
@@ -217,22 +211,24 @@ class _LinkScreenState extends State<LinkScreen> {
                 ),
               ),
             ),
-          ),
+          )
+        else if (asleep)
+          Positioned.fill(child: Asleep(animate: _arrived)),
         for (final (index, person) in people.indexed)
           AnimatedPositioned(
             key: ValueKey((person.number, person.name)),
             duration: Time.move,
-            curve: Curves.easeOutBack,
+            curve: Curve$.back,
             left: _edge,
             right: _edge,
             top: top + index * pitch,
             height: _captionTop + _captionHeight,
             child: Rise(
               animate: _arrived,
-              by: 26,
-              duration: _swell,
+              by: 22,
+              duration: Time.enter,
               delay: Duration(milliseconds: 60 * index),
-              curve: Curves.easeOutBack,
+              curve: Curve$.back,
               child: _Person(
                 person: person,
                 called: text('direct_link.person', {'number': person.number}),
@@ -245,7 +241,7 @@ class _LinkScreenState extends State<LinkScreen> {
           AnimatedPositioned(
             key: const ValueKey('invite'),
             duration: Time.move,
-            curve: Curves.easeOutBack,
+            curve: Curve$.back,
             left: _edge - 12,
             top: top + people.length * pitch,
             height: _nameBox,
@@ -253,12 +249,8 @@ class _LinkScreenState extends State<LinkScreen> {
               child: WordButton(
                 label: text('direct_link.invite.title'),
                 onTap: _invite,
-                builder: (context, hover, down) => AnimatedScale(
-                  duration: Time.hover,
-                  curve: Curves.easeOut,
-                  scale: down ? .97 : (hover ? 1.08 : 1),
-                  child: const Glyph(Icons$.plus, size: 96),
-                ),
+                builder: (context, hover, down) =>
+                    const Glyph(Icons$.plus, size: 96),
               ),
             ),
           ),
@@ -270,9 +262,6 @@ class _LinkScreenState extends State<LinkScreen> {
             child: Rise(
               key: ValueKey(say),
               animate: _arrived,
-              by: 31,
-              duration: _swell,
-              curve: Curves.easeOutBack,
               child: FitText(say, size: 44, lines: 2, color: tones.on),
             ),
           ),
@@ -345,7 +334,6 @@ class _Person extends StatefulWidget {
 }
 
 class _PersonState extends State<_Person> with TickerProviderStateMixin {
-  static const _draw = Duration(milliseconds: 420);
   static const _fade = Duration(milliseconds: 600);
   static const _quiet = Duration(seconds: 2);
   static const _settle = Duration(milliseconds: 250);
@@ -354,10 +342,10 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
   late final AppModel _app = context.app;
   late final _base = AnimationController(
     vsync: this,
-    duration: _draw,
+    duration: Time.move,
     value: _linked ? 1 : 0,
   );
-  late final _pen = AnimationController(vsync: this, duration: _draw);
+  late final _pen = AnimationController(vsync: this, duration: Time.move);
   late final _ink = AnimationController(vsync: this, duration: _fade, value: 1);
   Timer? _quieting;
   Timer? _clearing;
@@ -386,7 +374,7 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
     }
     final linked = old.person.link != LinkPersonLink.none;
     if (_linked != linked) {
-      _base.animateTo(_linked ? 1 : 0, curve: Curves.easeOutCubic);
+      _base.animateTo(_linked ? 1 : 0, curve: Curve$.cubic);
     }
     if (!_direct) {
       _stop();
@@ -489,17 +477,17 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
           child: Align(
             alignment: Alignment.bottomLeft,
             child: AnimatedScale(
-              duration: const Duration(milliseconds: 230),
-              curve: Curves.easeOutBack,
+              duration: Time.pop,
+              curve: Curve$.back,
               alignment: const Alignment(-1, .4),
               scale: _live ? 1.03 : 1,
               child: TweenAnimationBuilder(
-                duration: _swell,
-                curve: Curves.easeOutBack,
+                duration: Time.enter,
+                curve: Curve$.back,
                 tween: Tween(end: _direct ? wide : underline),
                 builder: (context, height, child) => TweenAnimationBuilder(
-                  duration: _draw,
-                  curve: Curves.easeOutCubic,
+                  duration: Time.move,
+                  curve: Curve$.cubic,
                   tween: ColorTween(
                     end: _direct ? color.withValues(alpha: .2) : color,
                   ),
@@ -566,13 +554,13 @@ class _NamePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     paintStroke(canvas, stroke.track(size), stroke.color, base.value);
-    final left = 1 - Curves.easeOut.transform(ink.value);
+    final left = 1 - Curve$.out.transform(ink.value);
     if (left > 0) {
       paintStroke(
         canvas,
         over.track(size),
         over.color.withValues(alpha: over.color.a * left),
-        Curves.easeOutCubic.transform(pen.value),
+        Curve$.cubic.transform(pen.value),
       );
     }
   }
@@ -620,10 +608,10 @@ class _Caption extends StatelessWidget {
     ).copyWith(fontSize: _captionSize, color: strong ? tones.on : tones.label);
     return ClipRect(
       child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 200),
-        reverseDuration: const Duration(milliseconds: 150),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeOut.flipped,
+        duration: Time.hover,
+        reverseDuration: Time.press,
+        switchInCurve: Curve$.cubic,
+        switchOutCurve: Curve$.out.flipped,
         layoutBuilder: (current, previous) =>
             Stack(fit: StackFit.expand, children: [...previous, ?current]),
         transitionBuilder: (child, animation) => AnimatedBuilder(

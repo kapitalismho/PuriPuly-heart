@@ -48,19 +48,22 @@ class Board extends StatefulWidget {
 
 class _BoardState extends State<Board> {
   late final bool _enters;
+  late final bool _returns;
   late final bool _grows;
 
   @override
   void initState() {
     super.initState();
-    _enters = context.app.nav.arrival != Arrival.still;
+    final arrival = context.app.nav.arrival;
+    _enters = arrival == Arrival.enter;
+    _returns = arrival == Arrival.back;
     _grows = _enters && growthOrigin() != null;
   }
 
   @override
   Widget build(BuildContext context) {
     final nav = context.app.nav;
-    return EnterScope(
+    final board = EnterScope(
       animate: _enters,
       child: ListenableBuilder(
         listenable: nav,
@@ -79,7 +82,26 @@ class _BoardState extends State<Board> {
         ),
       ),
     );
+    return _returns ? _Returning(child: board) : board;
   }
+}
+
+class _Returning extends StatelessWidget {
+  const _Returning({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder(
+    duration: Time.text,
+    curve: Curve$.cubic,
+    tween: Tween(begin: 0.0, end: 1.0),
+    child: child,
+    builder: (context, shown, child) => Opacity(
+      opacity: shown.clamp(0, 1),
+      child: Transform.scale(scale: 1.05 - .05 * shown, child: child),
+    ),
+  );
 }
 
 Rect? growthOrigin() {
@@ -373,11 +395,7 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
       _rest?.cancel();
       _rest = Timer(const Duration(milliseconds: 130), () {
         _rolled = 0;
-        _pull.animateTo(
-          0,
-          duration: const Duration(milliseconds: 280),
-          curve: Curve$.back,
-        );
+        _pull.animateTo(0, duration: Time.shake, curve: Curve$.back);
       });
       return;
     }
@@ -412,7 +430,7 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
       setState(() => _arriving = true);
       return;
     }
-    slideTo(to, Offset(0, direction * 170), const Duration(milliseconds: 340));
+    slideTo(to, Offset(0, direction * 170), Time.turn);
   }
 
   void slideTo(Place to, Offset from, Duration duration) {
@@ -512,10 +530,7 @@ class ShakeOn extends StatefulWidget {
 class _ShakeOnState extends State<ShakeOn> with SingleTickerProviderStateMixin {
   static const _steps = [0.0, 1.0, -.75, .5, -.25, 0.0];
 
-  late final _motion = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 280),
-  );
+  late final _motion = AnimationController(vsync: this, duration: Time.shake);
 
   @override
   void initState() {

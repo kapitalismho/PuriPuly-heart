@@ -40,7 +40,7 @@ class AccountKeys extends StatelessWidget {
             child: Slab(
               kind: keyKind(
                 context,
-                depth: 12,
+                depth: Depth.value,
                 strong: true,
                 calm: true,
                 tone: warn ? KeyTone.warn : KeyTone.normal,

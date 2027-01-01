@@ -200,7 +200,7 @@ class _ChatScreenState extends State<ChatScreen> {
               child: IgnorePointer(
                 ignoring: !covered,
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
+                  duration: Time.hover,
                   child: switch (card) {
                     final card? => ChatCardView(
                       key: ValueKey(switch (card) {
@@ -233,7 +233,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       top: 24,
                       bottom: 108,
                       child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 200),
+                        duration: Time.hover,
                         child: history
                             ? _History(onList: (list) => _list = list)
                             : _Puri(onList: (list) => _list = list),
@@ -243,9 +243,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       left: 24,
                       right: 24,
                       bottom: 24,
-                      child: AnimatedOpacity(
-                        duration: Time.hover,
-                        opacity: open ? 1 : .45,
+                      child: Dim(
+                        dim: !open,
                         child: IgnorePointer(
                           ignoring: !open,
                           child: Well(
@@ -297,11 +296,11 @@ class _Veil extends StatelessWidget {
     child: IgnorePointer(
       ignoring: hidden || dim,
       child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 200),
+        duration: Time.hover,
         opacity: hidden
             ? 0
             : dim
-            ? .45
+            ? dimmed
             : 1,
         child: child,
       ),
@@ -576,9 +575,6 @@ class _PuriState extends State<_Puri> {
                       Rise(
                         key: ValueKey(line.id),
                         animate: !first && fresh.contains(line.id),
-                        by: 7,
-                        duration: const Duration(milliseconds: 260),
-                        curve: Curve$.cubic,
                         child: Padding(
                           padding: EdgeInsets.only(top: index == 0 ? 0 : 10),
                           child: _Said(line),
@@ -745,7 +741,7 @@ class _Said extends StatelessWidget {
       ),
     };
     return AnimatedOpacity(
-      duration: const Duration(milliseconds: 200),
+      duration: Time.hover,
       opacity: line.archived ? .35 : 1,
       child: said,
     );
@@ -916,7 +912,7 @@ class _ChatCardViewState extends State<ChatCardView> {
     final text = _app.text;
     return switch (widget.card) {
       final ChatKeyEntryCard card => AnimatedSwitcher(
-        duration: const Duration(milliseconds: 200),
+        duration: Time.hover,
         child: switch (card.consoleAction) {
           final console? when !_app.openedKeyCards.contains(card.id) =>
             KeyedSubtree(

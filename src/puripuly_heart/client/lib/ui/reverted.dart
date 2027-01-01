@@ -17,7 +17,7 @@ class _RevertedState extends State<Reverted>
     with SingleTickerProviderStateMixin {
   late final _pulse = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 300),
+    duration: Time.enter,
     value: 1,
   );
   late final AppModel _app = context.app;

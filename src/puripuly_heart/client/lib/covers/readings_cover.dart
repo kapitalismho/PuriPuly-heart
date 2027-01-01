@@ -102,7 +102,7 @@ class _ReadingKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Slab(
-    kind: keyKind(context, depth: 16, strong: true, calm: true),
+    kind: keyKind(context, depth: Depth.tile, strong: true, calm: true),
     height: 640,
     on: on,
     onTap: onTap,

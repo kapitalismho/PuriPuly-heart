@@ -117,14 +117,7 @@ class _AudioScreenState extends State<AudioScreen> {
                 right: 0,
                 top: 0,
                 bottom: 0,
-                child: IgnorePointer(
-                  ignoring: open,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 200),
-                    opacity: open ? 0 : 1,
-                    child: meter,
-                  ),
-                ),
+                child: Receding(open: open, child: meter),
               ),
               Positioned(
                 left: 20,

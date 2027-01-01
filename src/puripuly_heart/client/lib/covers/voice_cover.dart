@@ -224,7 +224,7 @@ class _NoticeState extends State<_Notice> with SingleTickerProviderStateMixin {
           ),
         if (_playing)
           VoiceIntro(
-            origin: Sheet(_start.rect, 24, tones.primary),
+            origin: Sheet(_start.key, panelRadius, tones.primary),
             right: widget.page.right(),
             phrase: voicePhrases(text).first,
             landing: widget.page.landing,

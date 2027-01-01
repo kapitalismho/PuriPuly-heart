@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
@@ -15,6 +13,7 @@ import '../ui/slab.dart';
 import '../ui/spoken_text.dart';
 import '../ui/tokens.dart';
 import 'deck.dart';
+import 'side_tile.dart';
 
 const quarters = [
   Rect.fromLTWH(0, 0, 240, 323),
@@ -123,7 +122,7 @@ class PowerTile extends StatelessWidget {
             label: text,
             onTap: () => app.power(power, on: !(on || starting)),
             child: TileFace(
-              icon: _PowerIcon(icon, starting: starting),
+              icon: PowerIcon(icon, starting: starting),
               label: text,
             ),
           ),
@@ -134,68 +133,6 @@ class PowerTile extends StatelessWidget {
       },
     );
   }
-}
-
-class _PowerIcon extends StatefulWidget {
-  const _PowerIcon(this.icon, {required this.starting});
-
-  final IconData icon;
-  final bool starting;
-
-  @override
-  State<_PowerIcon> createState() => _PowerIconState();
-}
-
-class _PowerIconState extends State<_PowerIcon> {
-  static const _patience = Duration(milliseconds: 800);
-  static final _settle = Tween(
-    begin: .84,
-    end: 1.0,
-  ).chain(CurveTween(curve: Curve$.back));
-  static final _fade = CurveTween(curve: const Interval(.5, 1));
-
-  Timer? _wait;
-  bool _slow = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _watch();
-  }
-
-  @override
-  void didUpdateWidget(_PowerIcon old) {
-    super.didUpdateWidget(old);
-    if (old.starting != widget.starting) {
-      _watch();
-    }
-  }
-
-  void _watch() {
-    _wait?.cancel();
-    _slow = false;
-    if (widget.starting) {
-      _wait = Timer(_patience, () => setState(() => _slow = true));
-    }
-  }
-
-  @override
-  void dispose() {
-    _wait?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedSwitcher(
-    duration: Time.turn,
-    transitionBuilder: (child, shown) => FadeTransition(
-      opacity: shown.drive(_fade),
-      child: ScaleTransition(scale: shown.drive(_settle), child: child),
-    ),
-    child: _slow
-        ? const Ring(key: ValueKey('ring'))
-        : Glyph(widget.icon, key: const ValueKey('icon'), size: 80),
-  );
 }
 
 class _WarnShake extends StatefulWidget {
@@ -274,17 +211,22 @@ class _LinkBehindState extends State<_LinkBehind> {
                   radius: panelRadius,
                   face: tones.container,
                   label: context.app.text('settings.subtab.sharing'),
-                  builder: (context, hover, down) => Container(
+                  builder: (context, hover, down) => AnimatedContainer(
+                    duration: Time.press,
+                    curve: Curve$.out,
                     padding: const EdgeInsets.only(top: _tuck),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: hover ? tones.skin : tones.container,
                       borderRadius: BorderRadius.circular(panelRadius),
                     ),
-                    child: DrawnIcon(
-                      Drawn.go,
-                      size: 34,
-                      color: tones.onContainer,
+                    child: Squeeze(
+                      down: down,
+                      child: DrawnIcon(
+                        Drawn.go,
+                        size: 34,
+                        color: tones.onContainer,
+                      ),
                     ),
                   ),
                 ),
@@ -495,9 +437,6 @@ class _DisplayState extends State<Display> with SingleTickerProviderStateMixin {
             );
             return Rise(
               key: key,
-              by: 7,
-              duration: const Duration(milliseconds: 260),
-              curve: Curve$.cubic,
               child: action?.label == null
                   ? Align(alignment: Alignment.topLeft, child: body)
                   : Column(

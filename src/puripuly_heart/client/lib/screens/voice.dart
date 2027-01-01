@@ -14,9 +14,11 @@ import '../ui/icons.dart';
 import '../ui/kit.dart';
 import '../ui/press.dart';
 import '../ui/rise.dart';
+import '../ui/slab.dart';
 import '../ui/stroke_text.dart';
 import '../ui/tokens.dart';
-import 'flat_tile.dart';
+import '../ui/word_key.dart';
+import 'side_tile.dart';
 
 const _enabled = 'voice_input.enabled';
 const _handKey = 'voice_input.hand';
@@ -69,12 +71,12 @@ class _VoiceScreenState extends State<VoiceScreen>
   );
   late final _pop = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 230),
+    duration: Time.pop,
     value: 1,
   );
   late final _buzz = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 280),
+    duration: Time.shake,
     value: 1,
   );
   Timer? _exampleTimer;
@@ -82,6 +84,7 @@ class _VoiceScreenState extends State<VoiceScreen>
   _Phase _phase = _Phase.idle;
   String? _seen;
   bool _on = false;
+  bool _switched = false;
   bool _right = false;
   bool _fresh = false;
   int _example = 0;
@@ -171,6 +174,7 @@ class _VoiceScreenState extends State<VoiceScreen>
     final right = _app.core.settings.text(_handKey) == 'right';
     if (on != _on) {
       _on = on;
+      _switched = true;
       if (!on) {
         _liveTimer?.cancel();
         _phase = _Phase.idle;
@@ -224,7 +228,13 @@ class _VoiceScreenState extends State<VoiceScreen>
     var left = contentLeft + _tileWidth + _gap;
     final sheets = [
       Sheet(
-        const Rect.fromLTWH(contentLeft, contentTop, _tileWidth, _height),
+        Rect.fromLTWH(
+          contentLeft,
+          contentTop +
+              tileKind(context).look(on: true, hover: false, down: false).lift,
+          _tileWidth,
+          SideTile.height,
+        ),
         panelRadius,
         tones.active,
       ),
@@ -281,8 +291,8 @@ class _VoiceScreenState extends State<VoiceScreen>
       panels: [
         PanelSpec(
           id: 'voice',
-          box: const Rect.fromLTWH(0, 0, _tileWidth, _height),
-          child: FlatTile('VOICE', Icons$.hubVoice, on: _on, onTap: _press),
+          box: const Rect.fromLTWH(0, 0, _tileWidth, SideTile.height),
+          child: SideTile('VOICE', Icons$.hubVoice, on: _on, onTap: _press),
         ),
         PanelSpec(
           id: 'cuts',
@@ -378,7 +388,13 @@ class _VoiceScreenState extends State<VoiceScreen>
           ),
         ),
         keys([
-          key(level > 0 ? '$sound $volume' : sound, level > 0, _turnSound),
+          WordKey(
+            label: sound,
+            value: level > 0 ? '$volume' : '',
+            size: labelSize,
+            on: level > 0,
+            onTap: _turnSound,
+          ),
           key(haptics, buzzes, () {
             _app.change({_hapticsKey: !buzzes});
             if (!buzzes) {
@@ -400,8 +416,8 @@ class _VoiceScreenState extends State<VoiceScreen>
         for (final (index, width) in widths.indexed)
           AnimatedPositioned(
             key: ValueKey(index),
-            duration: const Duration(milliseconds: 480),
-            curve: Curves.easeOutCubic,
+            duration: Time.move,
+            curve: Curve$.cubic,
             left: (() {
               final left = at;
               at += width + (_on ? _gap : 0);
@@ -411,8 +427,8 @@ class _VoiceScreenState extends State<VoiceScreen>
             width: width,
             height: _height,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOut,
+              duration: Time.enter,
+              curve: Curve$.out,
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: index == 2 && _on && _hot
@@ -428,8 +444,8 @@ class _VoiceScreenState extends State<VoiceScreen>
                 child: ExcludeFocus(
                   excluding: !_on,
                   child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 250),
-                    curve: Curves.easeOut,
+                    duration: Time.hover,
+                    curve: Curve$.out,
                     opacity: _on ? 1 : 0,
                     child: Stack(
                       children: [
@@ -456,21 +472,10 @@ class _VoiceScreenState extends State<VoiceScreen>
               ),
             ),
           ),
-        Positioned.fill(
-          child: IgnorePointer(
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOut,
-              opacity: _on ? 0 : 1,
-              child: Center(
-                child: Text(
-                  'Zzz...',
-                  style: style.copyWith(fontSize: 72, color: tones.label),
-                ),
-              ),
-            ),
+        if (!_on)
+          Positioned.fill(
+            child: IgnorePointer(child: Asleep(animate: _switched)),
           ),
-        ),
       ],
     );
   }
@@ -487,15 +492,16 @@ class _VoiceScreenState extends State<VoiceScreen>
     final result = voice?.result;
 
     Widget link(String shown, double size, Color color, double height) =>
-        Pressable(
+        WordButton(
           onTap: problem == null ? _replay : null,
           label: phrase,
+          ink: color,
           builder: (context, hover, down) => Text(
             shown,
             style: style.copyWith(
               fontSize: size,
               height: height,
-              color: hover && problem == null ? tones.primary : color,
+              color: Ink.of(context),
             ),
           ),
         );
@@ -523,7 +529,6 @@ class _VoiceScreenState extends State<VoiceScreen>
       body = Rise(
         key: ValueKey('phrase-$turn'),
         animate: turn > 0,
-        by: 14,
         child: link(
           wrapRows(phrase, _exampleWidth / size).join('\n'),
           size,
@@ -565,7 +570,6 @@ class _VoiceScreenState extends State<VoiceScreen>
           child: Rise(
             key: ValueKey(turn),
             animate: turn > 0,
-            by: 10,
             child: link(phrase, foot, tones.label, 1.25),
           ),
         ),
@@ -587,8 +591,8 @@ class _HeadPainter extends CustomPainter {
     final now = turn.value * .64;
     final lowering = now < .19;
     final lowered = during(now, 0, .19, Curves.easeIn);
-    final risen = during(now, .22, .42, Curves.easeOutBack);
-    final moved = during(now, .19, .42, Curves.easeOutBack);
+    final risen = during(now, .22, .42, Curve$.back);
+    final moved = during(now, .19, .42, Curve$.back);
     final old = _personX(!right);
     final x = lowering ? old : old + (_personX(right) - old) * moved;
     paintPerson(

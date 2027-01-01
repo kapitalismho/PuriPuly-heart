@@ -8,10 +8,10 @@ class Rise extends StatefulWidget {
     super.key,
     required this.child,
     this.animate = true,
-    this.by = 5,
-    this.duration = const Duration(milliseconds: 195),
+    this.by = 7,
+    this.duration = Time.text,
     this.delay = Duration.zero,
-    this.curve = Curve$.out,
+    this.curve = Curve$.cubic,
   });
 
   final Widget child;
