@@ -237,32 +237,54 @@ class SettingTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = context.app;
-    final text = app.text(label);
     return ListenableBuilder(
       listenable: app.live,
       builder: (context, _) {
         final on = app.core.settings.flag(field);
         return Reverted(
           fields: {field},
-          child: Slab(
-            kind: tileKind(context),
+          child: SwitchTile(
+            label: app.text(label),
+            picture: picture,
             on: on,
-            toggle: true,
-            label: text,
             onTap: () => app.change({field: !on}),
-            child: TileFace(
-              icon: picture,
-              label: text,
-              size: 36,
-              gap: 34,
-              padding: 22,
-              lines: 2,
-              labelHeight: 90,
-              lineHeight: 1.2,
-            ),
           ),
         );
       },
     );
   }
+}
+
+class SwitchTile extends StatelessWidget {
+  const SwitchTile({
+    super.key,
+    required this.label,
+    required this.picture,
+    required this.on,
+    required this.onTap,
+  });
+
+  final String label;
+  final Widget picture;
+  final bool on;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Slab(
+    kind: tileKind(context),
+    on: on,
+    toggle: true,
+    label: label,
+    onTap: onTap,
+    child: TileFace(
+      icon: picture,
+      label: label,
+      size: 36,
+      gap: 34,
+      padding: 22,
+      lines: 2,
+      labelHeight: 90,
+      lineHeight: 1.2,
+    ),
+  );
 }

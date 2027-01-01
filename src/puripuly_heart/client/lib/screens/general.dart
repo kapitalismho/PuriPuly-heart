@@ -36,14 +36,17 @@ class _SteamStartState extends State<_SteamStart> {
   @override
   Widget build(BuildContext context) {
     final app = context.app;
-    return ValueListenableBuilder(
-      valueListenable: app.autoStart,
-      builder: (context, enabled, _) => KeyCap(
-        app.text('steamvr.start'),
-        on: enabled == true,
-        enabled: enabled != null,
-        onTap: () => app.steamStart(enabled != true),
-      ),
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.live, app.autoStart]),
+      builder: (context, _) {
+        final enabled = app.autoStart.value;
+        return SwitchTile(
+          label: app.text('steamvr.start'),
+          picture: const DrawnIcon(Drawn.headset, size: 116),
+          on: enabled == true,
+          onTap: enabled == null ? null : () => app.steamStart(!enabled),
+        );
+      },
     );
   }
 }
@@ -101,7 +104,6 @@ class GeneralScreen extends StatelessWidget {
                             onTap: () => app.nav.setFold('locale'),
                           ),
                         ),
-                        const _SteamStart(),
                       ],
               ),
             ),
@@ -170,29 +172,39 @@ class GeneralScreen extends StatelessWidget {
                 ],
               ),
             ),
-            for (final (index, (field, label, icon)) in const [
-              (
-                'clipboard.enabled',
-                'settings.clipboard_auto_translate',
-                Drawn.clipboard,
-              ),
-              (
+            for (final (index, tile) in const [
+              SettingTile(
                 'vrc_mic_intercept.enabled',
                 'settings.vrc_mic_intercept',
-                Drawn.mute,
+                DrawnIcon(Drawn.mute, size: 116),
               ),
-              ('telemetry.enabled', 'settings.telemetry.title', Drawn.bars),
-              (
+              SettingTile(
+                'clipboard.enabled',
+                'settings.clipboard_auto_translate',
+                DrawnIcon(Drawn.clipboard, size: 116),
+              ),
+              _SteamStart(),
+              SettingTile(
                 'chatbox.activation_notice.enabled',
                 'settings.activation_notice.title',
-                Drawn.bell,
+                DrawnIcon(Drawn.bell, size: 116),
+              ),
+              SettingTile(
+                'telemetry.enabled',
+                'settings.telemetry.title',
+                DrawnIcon(Drawn.bars, size: 116),
               ),
             ].indexed)
               PanelSpec(
-                id: field,
+                id: 'switch$index',
                 page: 1,
-                box: Rect.fromLTWH(index * 280, 0, 264, 673),
-                child: SettingTile(field, label, DrawnIcon(icon, size: 116)),
+                box: Rect.fromLTWH(
+                  index % 3 * 373.3,
+                  index ~/ 3 * 352.5,
+                  357.3,
+                  320.5,
+                ),
+                child: tile,
               ),
           ],
         );
