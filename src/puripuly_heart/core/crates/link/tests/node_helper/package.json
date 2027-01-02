@@ -2,9 +2,6 @@
   "name": "puripuly-p2p-helper",
   "private": true,
   "version": "1.0.0",
-  "scripts": {
-    "test": "node --test helper.test.cjs"
-  },
   "dependencies": {
     "dht-rpc": "6.28.0",
     "hyperdht": "6.36.0",

@@ -133,9 +133,6 @@ def plan(paths: list[str] | None) -> tuple[set[str], dict[str, list[str]]]:
             jobs.add("native-overlay")
         elif path.startswith(APP + "asr_worker/"):
             jobs.update(("asr-worker", "tooling"))
-        elif path.startswith("native/p2p/"):
-            jobs.add("tooling")
-            crates.add("link")
         elif path.startswith(("protocol/", APP + "data/", "docs/http-extensions/examples/")):
             all_core = True
             jobs.update(("tooling", "flutter-client", "native-overlay"))

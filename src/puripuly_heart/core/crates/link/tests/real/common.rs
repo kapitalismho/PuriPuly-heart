@@ -20,10 +20,6 @@ use crate::router::{NODES, Router};
 
 pub const PATIENCE: Duration = Duration::from_secs(40);
 
-fn repository() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../..")
-}
-
 pub struct Network {
     pub port: u16,
     _nodes: Vec<SwarmHandle>,
@@ -160,22 +156,16 @@ impl Drop for Copied {
 }
 
 fn node_words(mode: &str, port: u16) -> Vec<String> {
-    let root = repository().canonicalize().expect("the repository");
-    let path = |name: &str| {
-        let path = root.join(name).to_string_lossy().into_owned();
-        path.trim_start_matches(r"\\?\").to_owned()
-    };
+    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let path = |name: &str| tests.join(name).to_string_lossy().into_owned();
     let node = std::env::var("PURIPULY_NODE").expect("PURIPULY_NODE names node.exe");
     let audit = std::env::temp_dir().join("puripuly-link-audit");
     vec![
         node,
-        path(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/real/private_p2p.cjs"
-        )),
+        path("real/private_p2p.cjs"),
         mode.to_owned(),
-        path("native/p2p"),
-        path("native/p2p/helper.cjs"),
+        path("node_helper"),
+        path("node_helper/helper.cjs"),
         audit.to_string_lossy().into_owned(),
         port.to_string(),
     ]

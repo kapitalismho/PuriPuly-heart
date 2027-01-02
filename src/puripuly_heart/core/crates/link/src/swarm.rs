@@ -7,10 +7,9 @@ use std::thread;
 use std::time::Duration;
 
 use peeroxide::{JoinOpts, KeyPair, SwarmConfig, SwarmConnection, SwarmError, SwarmHandle};
-use peeroxide_dht::hyperdht_messages::FIREWALL_RANDOM;
 use puripuly_base::Clock;
 use tokio::sync::mpsc::{self, Receiver, Sender, UnboundedSender};
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
 use crate::grants;
@@ -29,7 +28,7 @@ const WAITING_LINES: usize = 64;
 const WAITING_FRAMES: usize = 16;
 const BUFFER_BYTES: u32 = 256 * 1024;
 const STARTUP: Duration = Duration::from_secs(20);
-const STOP: Duration = Duration::from_secs(1);
+const STOP: Duration = Duration::from_millis(1_500);
 const UNPROVEN: Duration = Duration::from_secs(2);
 const GRANT_CHECK: Duration = Duration::from_millis(50);
 const CANDIDATE: Duration = Duration::from_secs(20);
@@ -40,6 +39,8 @@ const FIRST_LOOKUPS: u32 = 3;
 const RECOVERY_LOOKUPS: u32 = 8;
 const RECOVERY: Duration = Duration::from_secs(60);
 const STEADY_LOOKUP: Duration = Duration::from_secs(600);
+const MISSED_LOOKUP: Duration = Duration::from_secs(30);
+const MISSED_LOOKUPS: u32 = 4;
 
 pub fn run(bootstrap: Vec<String>) -> i32 {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -130,6 +131,7 @@ type Swarm = (SwarmHandle, Receiver<SwarmConnection>);
 
 enum Happened {
     Started(Result<Swarm, Reason>),
+    Reachable(Secret),
     Frame(u64, Vec<u8>),
     Sent(u64, Option<u64>),
     Closed(u64),
@@ -164,6 +166,19 @@ struct Search {
     next: Instant,
 }
 
+impl Search {
+    fn first() -> Self {
+        let now = Instant::now();
+        Self {
+            required: FIRST_LOOKUPS,
+            remaining: FIRST_LOOKUPS,
+            until: now + RECOVERY,
+            target: 0,
+            next: now + FIRST_LOOKUP,
+        }
+    }
+}
+
 enum Going {
     On,
     Stop(Option<Reason>),
@@ -181,9 +196,11 @@ struct Carrying {
     wanted: Option<Secret>,
     joined: Option<Secret>,
     reachable: Option<AbortHandle>,
+    leaving: Option<JoinHandle<()>>,
     candidates: HashMap<Key, Candidate>,
     search: Option<Search>,
     steady: Instant,
+    missed: u32,
     looking: bool,
     incoming: Rate,
     stuck: bool,
@@ -222,9 +239,11 @@ async fn carry(bootstrap: Vec<String>, lines: SyncSender<String>) -> bool {
         wanted: None,
         joined: None,
         reachable: None,
+        leaving: None,
         candidates: HashMap::new(),
         search: None,
         steady: Instant::now() + STEADY_LOOKUP,
+        missed: 0,
         looking: false,
         incoming: Rate::new(INCOMING_PER_SECOND),
         stuck: false,
@@ -251,6 +270,7 @@ async fn carry(bootstrap: Vec<String>, lines: SyncSender<String>) -> bool {
                     carrying.started(swarm).await
                 }
                 Happened::Started(Err(reason)) => Going::Stop(Some(reason)),
+                Happened::Reachable(topic) => carrying.announce(topic).await,
                 happening => {
                     carrying.happen(happening).await;
                     Going::On
@@ -305,23 +325,13 @@ fn denied(error: &SwarmError) -> bool {
 }
 
 async fn start(bootstrap: Vec<String>, keys: KeyPair, happened: UnboundedSender<Happened>) {
-    let started = enter(&bootstrap, &keys).await;
+    let started = enter(&bootstrap, keys).await;
     let _ = happened.send(Happened::Started(started));
 }
 
-async fn enter(bootstrap: &[String], keys: &KeyPair) -> Result<Swarm, Reason> {
-    let (swarm, connections) = spawn(bootstrap, keys, false).await?;
-    if !matches!(swarm.dht().firewalled().await, Ok(FIREWALL_RANDOM)) {
-        return Ok((swarm, connections));
-    }
-    let _ = swarm.destroy().await;
-    spawn(bootstrap, keys, true).await
-}
-
-async fn spawn(bootstrap: &[String], keys: &KeyPair, first_address: bool) -> Result<Swarm, Reason> {
+async fn enter(bootstrap: &[String], keys: KeyPair) -> Result<Swarm, Reason> {
     let mut config = SwarmConfig::with_public_bootstrap();
-    config.key_pair = Some(keys.clone());
-    config.local_connection = first_address;
+    config.key_pair = Some(keys);
     config.max_peers = MOST_LINKS;
     config.max_parallel = MOST_LINKS;
     config.read_buffer_limit = Some(BUFFER_BYTES);
@@ -362,6 +372,8 @@ impl Carrying {
         if let Some(topic) = self.joined {
             let _ = swarm.leave(topic).await;
             let _ = swarm.dht().unannounce(topic, &self.keys).await;
+        } else if let Some(leaving) = self.leaving.take() {
+            let _ = leaving.await;
         }
         let _ = swarm.destroy().await;
     }
@@ -390,8 +402,9 @@ impl Carrying {
         ]
         .into_iter()
         .flatten()
+        .chain((!self.looking).then_some(self.steady))
         .chain(self.candidates.iter().filter_map(idle))
-        .fold(self.steady, Instant::min)
+        .fold(now + STEADY_LOOKUP, Instant::min)
     }
 
     async fn tick(&mut self, now: Instant) {
@@ -546,27 +559,34 @@ impl Carrying {
             }
             let _ = swarm.leave(topic).await;
             let (swarm, keys) = (swarm.clone(), self.keys.clone());
-            tokio::spawn(async move { swarm.dht().unannounce(topic, &keys).await });
+            self.leaving = Some(tokio::spawn(async move {
+                let _ = swarm.dht().unannounce(topic, &keys).await;
+            }));
         }
         if let Some(topic) = self.wanted {
-            let mut announce = JoinOpts::default();
-            announce.client = false;
-            if swarm.join(topic, announce).await.is_err() {
-                return Going::Stop(Some(Reason::TopicFailed));
-            }
             self.joined = Some(topic);
-            let stays = stay_reachable(swarm.dht().clone(), self.keys.clone());
+            let happened = self.happened.clone();
+            let reachable = move || {
+                let _ = happened.send(Happened::Reachable(topic));
+            };
+            let stays = stay_reachable(swarm.dht().clone(), self.keys.clone(), reachable);
             self.reachable = Some(tokio::spawn(stays).abort_handle());
-            let now = Instant::now();
-            self.steady = now + STEADY_LOOKUP;
-            self.search = Some(Search {
-                required: FIRST_LOOKUPS,
-                remaining: FIRST_LOOKUPS,
-                until: now + RECOVERY,
-                target: 0,
-                next: now + FIRST_LOOKUP,
-            });
+            self.steady = Instant::now() + STEADY_LOOKUP;
+            self.search = Some(Search::first());
         }
+        Going::On
+    }
+
+    async fn announce(&mut self, topic: Secret) -> Going {
+        let Some(swarm) = self.swarm.as_ref().filter(|_| self.joined == Some(topic)) else {
+            return Going::On;
+        };
+        let mut announce = JoinOpts::default();
+        announce.client = false;
+        if swarm.join(topic, announce).await.is_err() {
+            return Going::Stop(Some(Reason::TopicFailed));
+        }
+        self.search = Some(Search::first());
         Going::On
     }
 
@@ -604,6 +624,10 @@ impl Carrying {
             search.next = now + LOOKUP_EVERY;
             return;
         };
+        let own = self.keys.public_key;
+        let missed = found
+            .iter()
+            .any(|key| *key != own && !self.connected(Key(*key)));
         for key in found.into_iter().map(Key) {
             if self.candidates.len() >= MOST_CANDIDATES {
                 break;
@@ -627,6 +651,13 @@ impl Carrying {
             }
         }
         self.end_search();
+        if self.search.is_some() {
+            self.missed = 0;
+        } else if missed {
+            let slower = 2u32.saturating_pow(self.missed.saturating_sub(MISSED_LOOKUPS - 1));
+            self.steady = now + STEADY_LOOKUP.min(MISSED_LOOKUP.saturating_mul(slower));
+            self.missed = self.missed.saturating_add(1);
+        }
     }
 
     fn end_search(&mut self) {
@@ -724,7 +755,7 @@ impl Carrying {
             }
             Happened::Closed(link) => self.close(link),
             Happened::Found(topic, found) => self.found(topic, found).await,
-            Happened::Started(_) => {}
+            Happened::Started(_) | Happened::Reachable(_) => {}
         }
     }
 }

@@ -3,7 +3,7 @@
 const { join } = require('node:path')
 
 const [folder, network, count] = process.argv.slice(2)
-const DHT = require(join(folder, 'p2p/node_modules/hyperdht'))
+const DHT = require(join(folder, 'node_helper/node_modules/hyperdht'))
 
 async function main() {
   const host = `${network}.1`
