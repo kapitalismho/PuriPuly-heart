@@ -17,9 +17,9 @@ Notable shipped/runtime license families include MIT, Apache-2.0, BSD-3-Clause, 
 
 Runtime/bundled notice-sensitive components:
 - Rust crates and the Rust standard library in the core, command line, overlay, voice input, speech recognition and shared Kanaria/TinyASR programs: every crate, its version, license and source, and the license texts are in puripuly_heart\data\licenses\RUST-CRATES.txt. The MPL-2.0 crate there is used unmodified.
+- peeroxide, peeroxide-dht and libudx among those crates carry Direct Link: MIT. Their upstream notices for the Hyperswarm projects they reimplement are in puripuly_heart\data\licenses\PEEROXIDE-NOTICES.txt.
 - ONNX Runtime 1.32.0: MIT. The unmodified Microsoft onnxruntime.dll is installed beside the core; its license and third-party notices are LICENSE.onnxruntime.txt and ThirdPartyNotices.onnxruntime.txt in the installation folder. The shared Kanaria/TinyASR worker has its own ONNX Runtime 1.24.4, used only for Kanaria and described below.
 - Flutter 3.50.4 and Dart 3.14.4: BSD-3-Clause. Windows releases retain Flutter's generated notices for the engine and Dart packages under data\flutter_assets\NOTICES.Z.
-- Node.js 24.23.0 for the Windows P2P transport helper: the upstream license and bundled third-party notices are installed at p2p\LICENSE.node.txt. The locked Hyperswarm, HyperDHT, dht-rpc, udx-native and other npm packages retain their license files under p2p\node_modules; additional notices are under p2p\licenses.
 - Microsoft Visual C++ Runtime: native Windows builds include the x64 Microsoft.VC143.CRT DLLs from the selected Visual Studio toolchain's official redist directory, deployed app-locally under Microsoft's Visual Studio license and redistribution terms. Exact versions, source paths, and SHA256 hashes are recorded in the build's `vc-runtime.json`; redistribution guidance: https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170 .
 - OpenVR runtime DLL: BSD-3-Clause.
 - llama.cpp CPU, Vulkan and optional CUDA backends: MIT. NVIDIA components for CUDA translation and speech recognition are downloaded separately under the NVIDIA CUDA Toolkit EULA.
@@ -210,7 +210,7 @@ the use of this software, even if advised of the possibility of such damage.
 
 License text pointers for package-managed/runtime components
 
-For package-managed dependencies, the authoritative license texts are distributed with their source, npm, Dart or crate packages. Key upstream license references include:
+For package-managed dependencies, the authoritative license texts are distributed with their source, Dart or crate packages. Key upstream license references include:
 - AGPL-3.0-or-later: https://www.gnu.org/licenses/agpl-3.0.txt
 - Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0
 - BSD-2-Clause and BSD-3-Clause: https://opensource.org/license/bsd-2-clause/ , https://opensource.org/license/bsd-3-clause/

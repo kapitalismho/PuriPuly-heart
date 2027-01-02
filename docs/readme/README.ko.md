@@ -496,6 +496,13 @@ SUI\_32C, Nagikokoro, motoka96, \_Ykol魚, kascr\_, Just Monika V, FLUVIA, Han �
 
 ---
 
+## 정책
+
+- [Code signing policy](../../CODE_SIGNING.md)
+- [개인정보처리방침](../../PRIVACY.md)
+
+---
+
 ## 라이선스
 
 [AGPL-3.0-or-later](../../LICENSE)

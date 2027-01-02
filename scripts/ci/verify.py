@@ -9,7 +9,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from scripts.ci.impact import APP, JOBS, MANIFEST, changed_paths, plan, require_success
+from scripts.ci.impact import APP, CORE, JOBS, MANIFEST, changed_paths, plan, require_success
+
+NODE_HELPER = CORE + "crates/link/tests/node_helper"
 
 
 def run(program: str, *args: str, cwd: str = ".") -> None:
@@ -54,8 +56,7 @@ def check(job: str, packages: list[str]) -> None:
                 *selected,
             )
             if "puripuly-link" in packages:
-                run("npm", "ci", "--ignore-scripts", cwd="native/p2p")
-                run("npm", "test", cwd="native/p2p")
+                run("npm", "ci", "--ignore-scripts", cwd=NODE_HELPER)
                 os.environ["PURIPULY_NODE"] = shutil.which("node") or "node"
                 run(
                     "cargo",

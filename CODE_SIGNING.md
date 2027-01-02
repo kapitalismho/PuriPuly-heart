@@ -3,7 +3,7 @@
 The SignPath Foundation project was accepted. Hosted TEST-only signing passed at signing-branch revision `4358383ea319d26807f7dd435d66cefbd27769f7` ([#225 evidence](https://github.com/kapitalismho/PuriPuly-heart/issues/225#issuecomment-6157644990)); this does not qualify the current integrated source or production trust.
 The integrated Native Release workflow does not yet perform SignPath signing. Production signing remains unready, and test-signed candidates are not production releases.
 
-Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 ## Official source and downloads
 
@@ -69,12 +69,6 @@ Usage statistics default to ON, with agreement preselected. Declining turns stat
 Statistics OFF does not disable update checks, model downloads, authentication, or selected external services. See the Privacy Policy for these flows.
 
 Preparation-era published installers were unsigned. Foundation project acceptance and the historical TEST result do not establish production readiness or authorize signing, deployment or publication.
-
-## Foundation attribution
-
-After Foundation acceptance, include:
-
-> Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
 
 ## Unsigned artifacts
 

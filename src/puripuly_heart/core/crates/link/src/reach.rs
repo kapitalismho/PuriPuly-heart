@@ -11,10 +11,16 @@ const PING_EVERY: Duration = Duration::from_secs(3);
 const ROUNDS: u32 = 100;
 const ALL_EVERY: u32 = 8;
 
-pub async fn stay_reachable(dht: HyperDhtHandle, keys: KeyPair) {
+pub async fn stay_reachable(dht: HyperDhtHandle, keys: KeyPair, reachable: impl FnOnce()) {
     let own = hash(&keys.public_key);
+    let mut reachable = Some(reachable);
     loop {
         let announced = dht.announce(own, &keys, &[]).await;
+        if !dht.current_relays().is_empty()
+            && let Some(reachable) = reachable.take()
+        {
+            reachable();
+        }
         let holders = announced.map_or(Vec::new(), |announced| announced.closest_nodes);
         for round in 1..=ROUNDS {
             sleep(PING_EVERY).await;
