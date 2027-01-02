@@ -8,7 +8,7 @@ use puripuly_base::Failure;
 use puripuly_network::{HttpClients, TransportError, proxy_for};
 use puripuly_secrets::{Secret, SecretStore, names};
 use puripuly_settings::{
-    CheckOutcome, Connection, LlmProvider, ManagedConnection, Settings, Verification,
+    CheckOutcome, Connection, LANGUAGES, LlmProvider, ManagedConnection, Settings, Verification,
     VerifiedProvider, llm_provider,
 };
 use reqwest::{Client, Response, StatusCode, Url};
@@ -91,12 +91,29 @@ enum Stop {
 const LATER: Stop = Stop::Unavailable("temporary_provider_failure");
 
 pub fn slots(settings: &Settings) -> Vec<Slot> {
-    let slots = settings.intent.presets.slots.iter();
+    let slots = &settings.intent.presets.slots;
+    let targets: Vec<_> = slots
+        .iter()
+        .map(|slot| {
+            let saved = slot.configuration.as_ref()?;
+            let target = &saved.languages().target_language;
+            let mut known = LANGUAGES.iter();
+            known
+                .find(|language| language.code == target)
+                .map(|language| language.code)
+        })
+        .collect();
     slots
-        .map(|slot| Slot {
-            slot: slot.slot,
-            alias: slot.alias.clone(),
-            revision: slot.revision,
+        .iter()
+        .zip(&targets)
+        .map(|(slot, target)| {
+            let alone = targets.iter().filter(|other| *other == target).count() == 1;
+            Slot {
+                slot: slot.slot,
+                alias: slot.alias.clone(),
+                revision: slot.revision,
+                language: target.filter(|_| slot.alias.is_empty() && alone),
+            }
         })
         .collect()
 }
@@ -171,7 +188,9 @@ impl Decider {
                 Service::OpenRouter if gemini => end.min(began + OPENROUTER_BEFORE_GEMINI),
                 _ => end,
             };
-            let asked = timeout_at(until, self.ask(*service, settings, transcript, slots)).await;
+            let mut answers = String::new();
+            let asking = self.ask(*service, settings, transcript, slots, &mut answers);
+            let asked = timeout_at(until, asking).await;
             tried(Trial {
                 route,
                 outcome: match &asked {
@@ -181,6 +200,7 @@ impl Decider {
                     Err(_) => "route_timeout",
                 },
                 took_ms: (began.elapsed().as_secs_f64() * 1000.0).round() as u64,
+                answers,
             });
             last = match asked {
                 Ok(Ok(wanted)) => return accepted(route, wanted),
@@ -199,6 +219,7 @@ impl Decider {
         settings: &Arc<Settings>,
         transcript: &str,
         slots: &[Slot],
+        answers: &mut String,
     ) -> Result<Wanted, Stop> {
         let key = match service {
             Service::OpenRouter => self.openrouter_key(settings).await?,
@@ -248,6 +269,7 @@ impl Decider {
                     Answered::Unverified(reason) => Stop::Unavailable(reason),
                 },
             )?;
+        *answers = questions::summary(&answered);
         let wanted = questions::decode(transcript, slots, &answered).map_err(Stop::Rejected)?;
         self.still(settings)?;
         Ok(wanted)

@@ -13,6 +13,7 @@ pub struct Trial {
     pub route: &'static str,
     pub outcome: &'static str,
     pub took_ms: u64,
+    pub answers: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +150,10 @@ impl Facts {
             }
             if !self.trials.is_empty() {
                 fact("models", &listed(self.trials.iter().map(trial)));
+                let mut trials = self.trials.iter().rev();
+                if let Some(last) = trials.find(|trial| !trial.answers.is_empty()) {
+                    fact("answers", &last.answers);
+                }
             }
         }
         if let Some(goals) = goals {

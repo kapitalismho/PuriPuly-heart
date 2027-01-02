@@ -8,8 +8,8 @@ use regex::{Captures, Match, Regex};
 use tokio::sync::oneshot;
 
 use crate::phrases::{
-    EN_MIC, EN_TEXT, JA_END, JA_MIC, JA_TEXT, KO_END, KO_MIC, KO_TEXT, RU_MIC, RU_TEXT, ZH_MIC,
-    ZH_TEXT, part, predicate, start, whole,
+    EN_MIC, EN_TEXT, JA_END, JA_MIC, JA_TEXT, KO_END, KO_MIC, KO_TEXT, PLAIN_NAMES, RU_MIC,
+    RU_TEXT, ZH_MIC, ZH_TEXT, part, predicate, start, whole,
 };
 use crate::plan::{Control, Goal, Switches, Wanted};
 
@@ -18,6 +18,7 @@ pub struct Slot {
     pub slot: u8,
     pub alias: String,
     pub revision: i64,
+    pub language: Option<&'static str>,
 }
 
 type Rejected = &'static str;
@@ -27,12 +28,16 @@ const WORD: &str = r"[\p{L}\p{N}_]";
 const KO_PRESET: &str = r"프리 ?(?:셋|세트|셋트)";
 const JA_PRESET: &str = r"[プフ]リ ?セット";
 const EN_PRESET: &str = r"(?:pre[ -]?set|slot|setup)";
-const EN_SELECT: &str = r"(?:switch to|change to|use|choose|select|activate|apply|load|go with) (?:(?:the|my) )?(?:saved )?";
-const RU_SELECT: &str = r"(?:включи|выбери|поставь|загрузи|переключи на|переключись на|активируй|выберите|включите|переключитесь на)";
+const EN_SELECT: &str = r"(?:(?:switch|change)(?: over)? to|use|choose|select|pick|activate|apply|load(?: up)?|open|turn on|go (?:with|to)) (?:(?:the|my) )?(?:saved )?";
+const RU_SELECT: &str = r"(?:включи|выбери|поставь|загрузи|открой|запусти|переключи на|переключись на|перейди на|активируй|выберите|включите|переключитесь на)";
+const ZH_SELECT: &str = "(?:切换到|切換到|切到|换成|換成|换到|換到|改成|选择|選擇|使用|用|启用|啟用|加载|載入|载入|调出|調出|打开|打開)";
 const PRESET_SUFFIX: &str = r"(?:프리 ?(?:셋|세트|셋트)|の?[プフ]リ ?セット|预设|預設|으?로|을|를|말고|번|に|で|の設定|を|じゃなくて|吧|然后|并|再|和)";
 
-static KO_CHANGE: LazyLock<String> =
-    LazyLock::new(|| format!("(?:바꿔|변경해|전환해|적용해|설정해|선택해|불러 ?와|써|해){KO_END}"));
+static KO_CHANGE: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "(?:좀 ?)?(?:바꿔|변경해|전환해|적용해|설정해|선택해|불러(?: ?와)?|가져와|골라|켜|써|해){KO_END}"
+    )
+});
 
 const NUMBERS: [&str; 3] = [
     "1 1st one first один первый первого 일 한 하나 첫 一 いち ひと",
@@ -66,10 +71,10 @@ static PRESETS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         format!("(?:저장된 ?)?{KO_PRESET} ?(.+?)(?: ?(?:으?로|을|를))? ?{change}"),
         format!("(.+?) ?(?:{KO_PRESET}|저장된 ?설정)(?:으?로|을|를)? ?{change}"),
         format!("저장(?:해 ?둔|한|된) ?설정 ?(?:중에 ?)?(.+?)(?: ?거)?(?:으?로|을|를)? ?{change}"),
-        format!("(?:保存した設定|(?:保存した)?{JA_PRESET})(?:を|の|は)? ?(.+?) ?(?:に(?:して|変えて|切り替えて)|を(?:選んで|読み込んで|有効にして)|でお願い){JA_END}"),
-        format!("(?:保存し(?:た|といた))?(.+?) ?の?(?:{JA_PRESET}|の設定)(?:に(?:して|切り替えて)|を有効にして|でお願い){JA_END}"),
-        "(?:切换到|切換到|换成|选择|選擇|使用|用|启用)(?:已保存的)?(?:预 ?设|預 ?設) ?(.+?)(?:吧)?".to_owned(),
-        "(?:选择|選擇|使用|用|启用|切换到) ?(.+?) ?(?:的)?(?:预 ?设|預 ?設)".to_owned(),
+        format!("(?:保存した設定|(?:保存した)?{JA_PRESET})(?:を|の|は)? ?(.+?) ?(?:に(?:して|変えて|切り替えて)|を(?:選んで|読み込んで|呼び出して|使って|有効にして)|でお願い){JA_END}"),
+        format!("(?:保存し(?:た|といた))?(.+?) ?の?(?:{JA_PRESET}|の設定)(?:に(?:して|変えて|切り替えて)|を(?:選んで|読み込んで|呼び出して|使って|有効にして)|でお願い){JA_END}"),
+        format!("{ZH_SELECT}(?:已保存的)?(?:预 ?设|預 ?設) ?(.+?)(?:吧)?"),
+        format!("{ZH_SELECT} ?(.+?) ?(?:的)?(?:预 ?设|預 ?設)(?:吧)?"),
         "(?:就)?(?:用|加载|載入|切换到|切換到)(?:(?:我|之前)?存的|保存的)?(第?[一二三123])套(?:设置|設定|配置)吧?".to_owned(),
         format!("{RU_SELECT} (?:сохран[её]нный )?пре ?сет (.+)"),
         format!("{RU_SELECT} (.+?) (?:сохран[её]нный )?(?:пре ?сет|профиль)"),
@@ -77,6 +82,8 @@ static PRESETS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         format!("{EN_SELECT}(.+?) (?:saved )?{EN_PRESET}"),
         format!("(?:{KO_PRESET}|{JA_PRESET}(?:の)?|预 ?设|預 ?設) ?(.+)"),
         format!("(?:{EN_PRESET}|пре ?сет) (.+)"),
+        format!("{KO_PRESET} ?(.+?)으?로"),
+        format!("(.+?) ?{KO_PRESET}으?로"),
     ]
     .iter()
     .map(|rule| whole(rule))
@@ -101,7 +108,30 @@ fn selector(name: &str, slots: &[Slot]) -> Result<Option<u8>, Rejected> {
             chosen = Some(entry.slot);
         }
     }
+    if chosen.is_none() {
+        let means = |entry: &&Slot| entry.language.is_some_and(|code| names(name, code));
+        let mut meant = slots.iter().filter(means);
+        if let (Some(entry), None) = (meant.next(), meant.next()) {
+            chosen = Some(entry.slot);
+        }
+    }
     Ok(chosen)
+}
+
+fn names(name: &str, code: &str) -> bool {
+    const CHINESE: [&str; 8] = [
+        "중국어",
+        "中国語",
+        "中國語",
+        "中文",
+        "汉语",
+        "漢語",
+        "китайский",
+        "chinese",
+    ];
+    LANGUAGE_NAMES.get(name) == Some(&code)
+        || LANGUAGE_NAMES.get(&*name.replace(' ', "")) == Some(&code)
+        || code.starts_with("zh") && CHINESE.contains(&name)
 }
 
 macro_rules! rules {
@@ -129,7 +159,7 @@ rules! {
     ));
     JOINED_BEFORE = part(r"[\p{L}\p{N}_'’-]$");
     JOINED_AFTER = start(r"[\p{L}\p{N}_'’-]");
-    DECIMAL_AFTER = start(&format!("[.,]{WORD}"));
+    DECIMAL_AFTER = start(r"[.,][\p{Latin}\p{Cyrillic}\p{N}_]");
     NAME_TAIL = start(&format!(
         r" (?:and|but|then|please|now|for|instead|rather|this|right|as|with|to|и|а|но|пожалуйста|preset|setup|slot|пресет)\b| {PRESET_SUFFIX}"
     ));
@@ -246,24 +276,35 @@ pub fn confirm_preset(text: &str, slots: &[Slot], slot: u8) -> Result<(), Reject
     Ok(())
 }
 
-const KO_ALL: &str = "(?:전체|전부|다|모든기능|(?:이앱)?기능은?(?:전부|다|모두)|(?:기능)?(?:네|4)(?:개|가지)(?:기능)?(?:한꺼번에)?(?:다|모두|전부))";
-const JA_ALL: &str = "(?:(?:(?:この)?アプリの機能[をは、,]?(?:いったん)?)?(?:全部|すべて|全て)|全機能|全部の機能|[4四]つ(?:の機能)?[を、,]?(?:とも|まとめて|全部))";
-const ZH_ALL: &str = "(?:全部|所有功能|全部功能|(?:这|這)?[4四](?:个功能|個功能|项|項)|(?:这个|這個)?(?:应用|應用)(?:里|裡)?的功能)";
-const RU_ALL: &str =
-    "(?:(?:вообще )?вс[её](?: в приложении)?|все (?:(?:четыре|4) )?функции(?: приложения)?)";
-const EN_ALL: &str = "(?:everything(?: in the app)?|all(?: (?:four|4))?(?: features| controls)?)";
-const ZH_ACTION: &str = "(打开|打開|开启|開啟|关闭|關閉|关掉|關掉|开|開|关|關)";
-const RU_ACTION: &str =
-    "(включи|выключи|отключи|включите|выключите|отключите)(?: пока|, пожалуйста,)?";
+const KO_ALL: &str = "(?:전체|전부|다|모두|모든(?:기능|버튼|스위치)들?|(?:이?앱)?(?:기능|버튼|스위치)들?[은는을를이도]?(?:전부다|싹다|전부|전체|다|모두)|싹다|전부다|(?:기능|버튼|스위치)?(?:네|4)(?:개|가지)(?:기능|버튼|스위치)?[은는을를]?(?:한꺼번에)?(?:다|모두|전부)|(?:기능|버튼|스위치)(?:네|4)(?:개|가지)|(?:네|4)(?:개|가지)(?:기능|버튼|스위치))";
+const JA_ALL: &str = "(?:(?:(?:(?:この)?アプリの)?(?:機能|ボタン|スイッチ)[をはも、,]?(?:いったん)?)?(?:全部|ぜんぶ|すべて|全て)|全(?:機能|ボタン|スイッチ)|(?:全部|全て|すべて)の(?:機能|ボタン|スイッチ)|(?:(?:機能|ボタン|スイッチ)[をはも、,]?)?[4四]つ(?:の(?:機能|ボタン|スイッチ))?[を、,]?(?:とも|まとめて|全部)|[4四]つの(?:機能|ボタン|スイッチ))";
+const ZH_ALL: &str = "(?:全部|(?:所有|全部)的?(?:功能|按钮|按鈕|开关|開關)|(?:这些|這些)?(?:功能|按钮|按鈕|开关|開關)(?:全部|全都|统统|通通|都)|(?:这|這)?[4四](?:[个個](?:功能|按钮|按鈕|开关|開關)|项|項)(?:全部|全都)?|(?:这个|這個)?(?:应用|應用)(?:里|裡)?的功能)";
+const RU_ALL: &str = "(?:(?:вообще )?вс[её](?: в приложении)?|все (?:эти )?(?:(?:четыре|4) )?(?:функции|кнопки|переключатели)(?: приложения)?)";
+const EN_ALL: &str = "(?:everything(?: in the app)?|all(?: (?:four|4))?|(?:all(?: of)?(?: (?:the|my|these|those))?(?: (?:four|4))?|(?:the )?(?:four|4)) (?:features|functions|controls|buttons|switches|toggles)|every (?:single )?(?:feature|function|control|button|switch|toggle))";
+const ZH_ACTION: &str = "(打开|打開|开启|開啟|启用|啟用|关闭|關閉|关掉|關掉|停用|禁用|开|開|关|關)";
+const RU_ACTION: &str = "(включи|выключи|отключи|активируй|деактивируй|включите|выключите|отключите|активируйте|деактивируйте)(?: пока|, пожалуйста,)?";
 
-static KO_ACTION: LazyLock<String> =
-    LazyLock::new(|| format!("(켜|키|꺼|켜기|키기|끄기|키어){KO_END}"));
+static KO_ACTION: LazyLock<String> = LazyLock::new(|| {
+    format!("(켜|키|꺼|켜기|키기|끄기|키어|켜져|꺼져|켜자|끄자|활성화해|비활성화해){KO_END}")
+});
 static JA_ACTION: LazyLock<String> = LazyLock::new(|| {
-    format!("(?:(オン|オフ)(?:にして|でお願い|で)|(つけて|付けて|切って|消して)){JA_END}")
+    format!(
+        "(?:(オン|オフ|有効|無効)(?:にして|でお願い|で)|(つけて|付けて|入れて|切って|消して)){JA_END}"
+    )
 });
 
-const ON: [&str; 19] = [
+const ON: &[&str] = &[
+    "활성화해",
+    "有効",
+    "入れて",
+    "启用",
+    "啟用",
+    "активируй",
+    "активируйте",
+    "activate",
     "켜",
+    "켜져",
+    "켜자",
     "키",
     "키어",
     "켜기",
@@ -330,10 +371,10 @@ const EN_TARGETS: Targets = [
     EN_ALL,
 ];
 const RU_EXCEPTED: Targets = [
-    "(?:моего )?микрофона",
-    "прослушивания",
+    "(?:моего )?микрофона|речи",
+    "прослушивания|слушания",
     "перевода",
-    "субтитров",
+    "субтитр(?:ов|ы)",
     RU_ALL,
 ];
 
@@ -356,14 +397,26 @@ struct SwitchRule {
     rule: Regex,
 }
 
+const CALLED_BEFORE: &str = "(?:кнопк[уи] |функци[юи] |переключател[ья] |the )?";
+const CALLED_AFTER: &str = "(?:(?:버튼|기능|스위치)|の?(?:ボタン|機能|スイッチ)|的?(?:按钮|按鈕|功能|开关|開關)| (?:button|feature|function|switch))?";
+
+fn with_plain_names(targets: Targets) -> [String; 5] {
+    let mut targets = targets.map(str::to_owned);
+    for (target, names) in targets.iter_mut().zip(PLAIN_NAMES) {
+        *target = format!("{CALLED_BEFORE}(?:{target}|{names}){CALLED_AFTER}");
+    }
+    targets
+}
+
 fn switch_rule(targets: Targets, rule: impl FnOnce(&str, &str) -> String) -> SwitchRule {
+    let targets = with_plain_names(targets);
     let group = targets.join("|");
     let rule = rule(
         &format!("(?P<a>(?:{group}))"),
         &format!("(?P<b>(?:{group}))"),
     );
     SwitchRule {
-        targets: targets.map(whole),
+        targets: targets.map(|target| whole(&target)),
         rule: whole(&rule),
     }
 }
@@ -373,7 +426,7 @@ static SWITCHES: LazyLock<Vec<SwitchRule>> = LazyLock::new(|| {
     vec![
         switch_rule(KO_TARGETS, |a, b| {
             format!(
-                "{a}(?:(?:이?랑|과|와|하고){b})?(?:을|를|는|은|도|만)?(?:둘다|모두|한꺼번에|좀|잠깐)?{ko}"
+                "{a}(?:(?:이?랑|과|와|하고){b})?(?:을|를|는|은|도|만)?(?:이제)?(?:둘다|모두|한꺼번에|좀|잠깐)?{ko}"
             )
         }),
         switch_rule(JA_TARGETS, |a, b| {
@@ -385,7 +438,9 @@ static SWITCHES: LazyLock<Vec<SwitchRule>> = LazyLock::new(|| {
         switch_rule(ZH_TARGETS, |a, b| {
             format!("把?{a}(?:和{b})?(?:都|全|一起|也){ZH_ACTION}(?:一下|了)?吧?")
         }),
-        switch_rule(ZH_TARGETS, |a, b| format!("把{a}(?:和{b})?{ZH_ACTION}吧?")),
+        switch_rule(ZH_TARGETS, |a, b| {
+            format!("把?{a}(?:和{b})?{ZH_ACTION}(?:一下)?吧?")
+        }),
         switch_rule(RU_TARGETS, |a, b| {
             format!("{RU_ACTION} {a}(?: и {b})?(?: сразу| вместе)?")
         }),
@@ -394,7 +449,9 @@ static SWITCHES: LazyLock<Vec<SwitchRule>> = LazyLock::new(|| {
             format!("давай (включим|выключим|отключим) {a}(?: и {b})?(?: сразу| вместе)?")
         }),
         switch_rule(EN_TARGETS, |a, b| {
-            format!("(?:(?:turn |switch )(on|off)|(enable|disable)) (?:both )?{a}(?: and {b})?")
+            format!(
+                "(?:(?:turn |switch |shut )(on|off)|(enable|disable|activate|deactivate)) (?:both )?{a}(?: and {b})?"
+            )
         }),
         switch_rule(EN_TARGETS, |a, b| {
             format!("(?:turn|switch) (?:both )?{a}(?: and {b})? (on|off)(?: at once)?")
@@ -440,6 +497,9 @@ fn switch_goals((aims, on): (Vec<Aim>, bool)) -> Vec<Goal> {
         .collect()
 }
 
+const RU_OTHERS: &str =
+    "(?:(?:вс[её] )?остальное|(?:все )?остальные(?: (?:функции|кнопки|переключатели))?)";
+
 struct KeepRule {
     targets: [Regex; 5],
     rule: Regex,
@@ -451,9 +511,10 @@ fn keep_rule(
     rule: impl FnOnce(&str) -> String,
     others: Option<String>,
 ) -> KeepRule {
+    let targets = with_plain_names(targets);
     let target = format!("(?P<target>{})", targets[..4].join("|"));
     KeepRule {
-        targets: targets.map(whole),
+        targets: targets.map(|target| whole(&target)),
         rule: whole(&rule(&target)),
         others: others.map(|others| whole(&others)),
     }
@@ -463,23 +524,23 @@ static KEEPS: LazyLock<Vec<KeepRule>> = LazyLock::new(|| {
     let (ko, ja) = (&*KO_ACTION, &*JA_ACTION);
     let zh_others = || {
         Some(format!(
-            "(?:其他|其余|其它)(?:[三3]?[个個项項])?(?:功能)?(?:全部|都)?{ZH_ACTION}(?:了)?吧?"
+            "(?:其他|其余|其餘|其它)(?:[三3]?[个個项項])?(?:功能|按钮|按鈕|开关|開關)?(?:全部|都)?{ZH_ACTION}(?:了)?吧?"
         ))
     };
     vec![
         keep_rule(
             KO_TARGETS,
             |target| {
-                format!("{target}[는은를을]?(?:그대로두고|건드리지말고|빼고|제외하고),?(?P<rest>.+)")
+                format!("{target}[는은를을만]?(?:그대로두고|놔두고|냅두고|건드리지말고|빼고|제외하고),?(?P<rest>.+)")
             },
             Some(format!(
-                "(?:나머지(?:스위치|기능)?[는은]?|전체|전부|다)(?:다|전부|모두)?{ko}"
+                "(?:나머지(?:스위치|기능|버튼)?[는은]?|전체|전부|다)(?:다|전부|모두)?{ko}"
             )),
         ),
         keep_rule(
             JA_TARGETS,
             |target| format!("{target}(?:はそのままで|以外(?:は|を)?)[、,]?(?P<rest>.+)"),
-            Some(format!("(?:(?:ほか|他|それ以外)は?)?{JA_ALL}を?{ja}")),
+            Some(format!("(?:(?:ほか|他|それ以外)[はの]?)?{JA_ALL}を?{ja}")),
         ),
         keep_rule(
             ZH_TARGETS,
@@ -495,7 +556,7 @@ static KEEPS: LazyLock<Vec<KeepRule>> = LazyLock::new(|| {
             RU_TARGETS,
             |target| format!("{target} (?:не трогай|оставь как есть),? (?:а )?(?P<rest>.+)"),
             Some(format!(
-                "(?:(?:вс[её] )?остальное {RU_ACTION}|{RU_ACTION} (?:вс[её] )?остальное)"
+                "(?:{RU_OTHERS} {RU_ACTION}|{RU_ACTION} {RU_OTHERS})"
             )),
         ),
         keep_rule(
@@ -517,15 +578,23 @@ static KEEPS: LazyLock<Vec<KeepRule>> = LazyLock::new(|| {
             },
             None,
         ),
+        keep_rule(
+            EN_TARGETS,
+            |target| {
+                format!("(?P<rest>(?:turn|switch|enable|disable) .+?),? (?:but|and) (?:leave|keep) {target} (?:alone|as (?:it )?is)")
+            },
+            None,
+        ),
     ]
 });
 
-static KO_NAMES: LazyLock<[Regex; 5]> = LazyLock::new(|| KO_TARGETS.map(whole));
+static KO_NAMES: LazyLock<[Regex; 5]> =
+    LazyLock::new(|| with_plain_names(KO_TARGETS).map(|target| whole(&target)));
 
 rules! {
     OVERRIDE = whole(&format!(
-        "{KO_ALL}(?:를|을)?(켜|끄)(?:고|되),?({})[는은만]?(켜|꺼){KO_END}",
-        KO_TARGETS[..4].join("|")
+        "{KO_ALL}(?:를|을)?(켜|끄)(?:고|되),?({})[는은만]?(켜|꺼|켜져|꺼져){KO_END}",
+        with_plain_names(KO_TARGETS)[..4].join("|")
     ));
     CONTRAST = part(",? (?:but|но|а) |、|,?(?:但是|但|不过)");
 }
@@ -616,11 +685,11 @@ static CAPTURES: LazyLock<Vec<CaptureRule>> = LazyLock::new(|| {
 rules! {
     PROHIBITION = whole(&format!(
         "(?:{ko})[을를은는]?(?:켜|키|끄)지(?:는)?(?:마|마세요|말아줘)|(?:{ja})[をは]?(?:オン|オフ)にしないで(?:ください)?|(?:不要|别|別){ZH_ACTION}(?:{zh})|не (?:включай|выключай|отключай)(?:те)? (?:{ru})|(?:do not|don['’]t) (?:enable|disable|(?:turn|switch) (?:on|off)) (?:{en})|(?:do not|don['’]t) (?:turn|switch) (?:{en}) (?:on|off)",
-        ko = KO_TARGETS.join("|"),
-        ja = JA_TARGETS.join("|"),
-        zh = ZH_TARGETS.join("|"),
-        ru = RU_TARGETS.join("|"),
-        en = EN_TARGETS.join("|"),
+        ko = with_plain_names(KO_TARGETS).join("|"),
+        ja = with_plain_names(JA_TARGETS).join("|"),
+        zh = with_plain_names(ZH_TARGETS).join("|"),
+        ru = with_plain_names(RU_TARGETS).join("|"),
+        en = with_plain_names(EN_TARGETS).join("|"),
     ));
     STATUS = whole(&format!(
         "(?:현재|지금)?(?:상태|설정)(?:를|을)?(?:알려|보여){KO_END}|현재상태|상태|(?:今の|現在の)?(?:設定|状態)を(?:教えて|見せて){JA_END}|現在の状態|当前状态|目前状态|现在的设置是什么|显示当前状态|现在什么状态|(?:сообщи|покажи|скажи) (?:текущий )?статус|текущий статус|какой сейчас статус|(?:(?:report|show|tell me) (?:my |the )?|what(?:'s| is) (?:my |the )?)?(?:current )?status"
@@ -757,7 +826,22 @@ const AUTOMATIC: [&str; 11] = [
 ];
 
 const REPAIR: &str = "(?:으?로)?[,]? *아니,? *| *말고 *|[、,]?(?:いや|じゃなくて)[、,]?(?:やっぱり)?|,?(?:不对|不對|改用),?|,? (?:no|sorry|actually|i mean|нет|точнее),? ";
-const KO_STEMS: [(&str, &str); 9] = [
+const KO_STEMS: [(&str, &str); 24] = [
+    ("쓰", "써"),
+    ("켜주", "켜"),
+    ("켜 주", "켜"),
+    ("꺼주", "꺼"),
+    ("꺼 주", "꺼"),
+    ("바꿔주", "바꿔"),
+    ("바꿔 주", "바꿔"),
+    ("해주", "해"),
+    ("해 주", "해"),
+    ("숨겨주", "숨겨"),
+    ("숨겨 주", "숨겨"),
+    ("없애주", "없애"),
+    ("없애 주", "없애"),
+    ("띄워주", "띄워"),
+    ("띄워 주", "띄워"),
     ("켜", "켜"),
     ("키", "키"),
     ("끄", "꺼"),
@@ -774,9 +858,11 @@ rules! {
         "{KO_SECOND}[을를]?꺼{KO_END}|{JA_SECOND}をオフにして{JA_END}|关闭(?:{ZH_SECOND})|(?:отключи|выключи) второй язык перевода|(?:disable|turn off) (?:my )?secondary output|turn (?:my )?secondary output off"
     ));
     POLITENESS = part(
-        "^(?:(?:could|can|would) (?:you|we) (?:please )?|please,? |let['’]s |пожалуйста,? |请|請|帮我|幫我|좀 )|,? (?:please|пожалуйста)$",
+        "^(?:(?:could|can|would) (?:you|we) (?:please )?|please,? |let['’]s |пожалуйста,? |请|請|帮我|幫我|좀 )|,? (?:please|for me|for now|right now|now|пожалуйста|(?:прямо )?сейчас)$",
     );
-    ADVERB = start("지금부터|지금잠깐|지금|이제|잠깐|今から|今は|いったん|现在|現在|теперь |just ");
+    ADVERB = start(
+        "(?:음|어|저기|자),|여기|일단|우선|지금부터|지금잠깐|지금|이제|잠깐|(?:えっと|えーと|あの|じゃあ),|とりあえず|今から|今は|いったん|(?:嗯|呃|那),|现在|現在|теперь |просто |ну,? |just |okay,? |ok,? |um,? |uh,? |now ",
+    );
     REPAIRED = part(REPAIR);
     REPAIR_FIRST = start(REPAIR);
     REVISED_ACTION = whole(&format!(
@@ -964,6 +1050,9 @@ fn ending(stem: Match) -> Option<&'static str> {
 pub fn interpret(text: &str, slots: &[Slot]) -> Result<Option<Wanted>, Rejected> {
     let normalized = alias_key(text);
     let plain = normalized.trim_end_matches(['.', '!', '?', '。']).trim();
+    if normalized.ends_with('?') && (plain.ends_with("켜져") || plain.ends_with("꺼져")) {
+        return Ok(None);
+    }
     let mut phrase = POLITENESS.replace_all(plain, "").into_owned();
     if let Some(asked) = phrase.strip_suffix("주겠어") {
         if !normalized.ends_with('?') {

@@ -58,6 +58,7 @@ fn catalogs(values: &Value) -> Vec<Vec<Slot>> {
                     slot,
                     alias: text(&entry[0]).to_owned(),
                     revision: entry[1].as_i64().unwrap(),
+                    language: None,
                 })
                 .collect()
         })
@@ -89,7 +90,7 @@ fn differences(cases: usize, different: &[String]) {
 }
 
 #[test]
-fn a_sentence_means_what_it_means_in_python() {
+fn a_sentence_means_what_is_recorded() {
     let values = values("phrases");
     let catalogs = catalogs(&values);
     let cases = rows(&values["cases"]);
@@ -112,7 +113,7 @@ fn a_sentence_means_what_it_means_in_python() {
 }
 
 #[test]
-fn an_answer_means_what_it_means_in_python() {
+fn an_answer_means_what_is_recorded() {
     let values = values("answers");
     let catalogs = catalogs(&values);
     let cases = rows(&values["cases"]);
@@ -133,6 +134,437 @@ fn an_answer_means_what_it_means_in_python() {
         }
     }
     differences(cases.len(), &different);
+}
+
+fn spoken_slots() -> Vec<Slot> {
+    [("중국어", None), ("일본어", None), ("", Some("en"))]
+        .into_iter()
+        .zip(1..)
+        .map(|((alias, language), slot)| Slot {
+            slot,
+            alias: alias.to_owned(),
+            revision: 1,
+            language,
+        })
+        .collect()
+}
+
+fn local(said: &str) -> Option<Vec<Goal>> {
+    interpret(said, &spoken_slots())
+        .unwrap()
+        .map(|wanted| wanted.goals)
+}
+
+const EVERYTHING_ON: Goal = Goal::All(Switches {
+    talk: Some(true),
+    listen: Some(true),
+    translation: Some(true),
+    captions: Some(true),
+});
+const EVERYTHING_OFF: Goal = Goal::All(Switches {
+    talk: Some(false),
+    listen: Some(false),
+    translation: Some(false),
+    captions: Some(false),
+});
+const THIRD: Goal = Goal::Preset {
+    slot: 3,
+    revision: 1,
+};
+
+#[test]
+fn buttons_features_and_switches_mean_the_four_switches() {
+    for said in [
+        "버튼 다 켜 줘.",
+        "버튼 4개 다 켜 줘.",
+        "4개 버튼 켜줘.",
+        "기능 다 켜져.",
+        "버튼 4개 다 켜져.",
+        "모든 스위치 켜 줘",
+        "버튼 전부 활성화해 줘",
+        "일단 버튼들 싹 다 켜 봐",
+        "여기 버튼들도 다 켜 줄래?",
+        "enable every single feature",
+        "okay, activate all these buttons for me",
+        "ボタンぜんぶ入れて",
+        "機能を四つとも有効にして",
+        "四个功能全部启用",
+        "активируй все эти кнопки",
+        "turn on all the buttons",
+        "switch every button on",
+        "turn on all four features",
+        "ボタンを全部オンにして",
+        "機能を全部オンにして",
+        "4つのボタンをオンにして",
+        "把按钮全部打开",
+        "把功能全部打开",
+        "所有开关都打开",
+        "把按鈕全部打開",
+        "включи все кнопки",
+        "включи все переключатели",
+    ] {
+        assert_eq!(local(said), Some(vec![EVERYTHING_ON]), "{said}");
+    }
+    for said in [
+        "버튼 다 꺼줘.",
+        "기능 다 꺼져.",
+        "버튼 싹 다 꺼 버려",
+        "기능 전부 비활성화해 줘",
+        "shut off all the buttons",
+        "機能を全部無効にして",
+        "把按钮统统关掉",
+        "деактивируй все функции",
+        "turn off all the buttons",
+        "ボタンを全部オフにして",
+        "把按钮全部关掉",
+        "關閉所有功能",
+        "выключи все кнопки",
+    ] {
+        assert_eq!(local(said), Some(vec![EVERYTHING_OFF]), "{said}");
+    }
+    for said in [
+        "버튼 켜 줘",
+        "기능 다 켜져?",
+        "버튼 다 켜져 있어?",
+        "위에 2개 버튼 꺼 줘.",
+        "자막은 빼고 꺼 줘",
+        "turn on the button",
+        "ボタンをオンにして",
+        "打开按钮",
+        "включи кнопку",
+    ] {
+        assert_eq!(local(said), None, "{said}");
+    }
+    let but_captions = Goal::All(Switches::all(true).with(Control::Captions, None));
+    for said in [
+        "자막은 빼고 버튼 다 켜 줘",
+        "turn on all the buttons except captions",
+        "字幕以外ボタンを全部オンにして",
+        "除了字幕以外，所有按钮都打开",
+        "включи все кнопки кроме субтитров",
+        "자막만 놔두고 나머지 버튼은 다 켜 줘",
+        "turn on every button but leave captions alone",
+        "字幕はそのままで他のボタンは全部つけて",
+        "字幕别动，其他按钮都打开",
+        "субтитры не трогай, остальные кнопки включи",
+    ] {
+        assert_eq!(local(said), Some(vec![but_captions]), "{said}");
+    }
+    let voices = vec![
+        Goal::Switch(Control::Talk, false),
+        Goal::Switch(Control::Listen, false),
+    ];
+    for said in [
+        "내 말이랑 상대방 말 꺼줘.",
+        "토크랑 리슨 꺼줘.",
+        "turn off my voice and the other person",
+        "自分の声と相手の声をオフにして",
+        "把我的声音和对方的声音关掉",
+        "выключи мой голос и голос собеседника",
+    ] {
+        assert_eq!(local(said), Some(voices.clone()), "{said}");
+    }
+}
+
+#[test]
+fn a_switch_answers_to_every_name_the_app_shows() {
+    for (locale, before, after) in [
+        ("ko", "", " 꺼 줘"),
+        ("en", "turn off ", ""),
+        ("ja", "", "をオフにして"),
+        ("zh-CN", "关闭", ""),
+        ("ru", "выключи ", ""),
+    ] {
+        for (control, label) in [
+            (Control::Talk, "stt"),
+            (Control::Listen, "peer"),
+            (Control::Translation, "trans"),
+            (Control::Captions, "overlay"),
+        ] {
+            for id in [
+                format!("dashboard.{label}_label"),
+                format!("voice.feedback.item.{}", control.as_str()),
+            ] {
+                let name = puripuly_view::render(locale, &Message::new(id));
+                let said = format!("{before}{name}{after}");
+                assert_eq!(
+                    local(&said),
+                    Some(vec![Goal::Switch(control, false)]),
+                    "{said}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_switch_may_be_called_a_button_or_a_feature() {
+    for (said, control, on) in [
+        ("말하기 버튼 켜 줘", Control::Talk, true),
+        ("토크 버튼은 꺼 줘", Control::Talk, false),
+        ("리슨 기능 좀 켜 줄래", Control::Listen, true),
+        ("번역 스위치 끄자", Control::Translation, false),
+        ("자막 버튼도 켜 줘", Control::Captions, true),
+        ("turn the talk button on", Control::Talk, true),
+        ("enable the listen feature", Control::Listen, true),
+        (
+            "switch off the translation button",
+            Control::Translation,
+            false,
+        ),
+        ("turn the captions button off", Control::Captions, false),
+        ("トークボタンをオンにして", Control::Talk, true),
+        ("リッスン機能をつけて", Control::Listen, true),
+        ("翻訳のボタンを切って", Control::Translation, false),
+        ("字幕スイッチをオフにして", Control::Captions, false),
+        ("把说话按钮打开", Control::Talk, true),
+        ("打开聆听功能", Control::Listen, true),
+        ("关掉翻译按钮", Control::Translation, false),
+        ("字幕开关关掉", Control::Captions, false),
+        ("把字幕按鈕打開", Control::Captions, true),
+        ("включи кнопку речь", Control::Talk, true),
+        ("включи функцию слушание", Control::Listen, true),
+        ("выключи кнопку перевод", Control::Translation, false),
+        ("выключи кнопку субтитры", Control::Captions, false),
+    ] {
+        assert_eq!(local(said), Some(vec![Goal::Switch(control, on)]), "{said}");
+    }
+    let with_captions = vec![THIRD, Goal::Switch(Control::Captions, true)];
+    for said in [
+        "3번 프리셋 쓰고 자막 버튼도 켜 줘",
+        "use preset 3 and turn the captions button on",
+        "プリセット3を使って字幕ボタンもつけて",
+        "用预设3，字幕按钮也打开",
+        "поставь пресет 3 и включи кнопку субтитры",
+    ] {
+        assert_eq!(local(said), Some(with_captions.clone()), "{said}");
+    }
+    let but_captions = Goal::All(Switches::all(true).with(Control::Captions, None));
+    for said in [
+        "자막 버튼 빼고 전부 켜 줘",
+        "turn on everything except the captions button",
+        "字幕ボタン以外は全部オンにして",
+        "除了字幕按钮，全部打开",
+        "включи всё, кроме кнопки субтитров",
+    ] {
+        assert_eq!(local(said), Some(vec![but_captions]), "{said}");
+    }
+    for said in [
+        "말하기 버튼 켜지 마",
+        "don't turn on the talk button",
+        "トークボタンをオンにしないで",
+        "不要打开说话按钮",
+        "не включай кнопку речь",
+    ] {
+        assert_eq!(
+            interpret(said, &spoken_slots()),
+            Err("prohibition"),
+            "{said}"
+        );
+    }
+    for said in [
+        "말하기 버튼이 어디야?",
+        "where is the talk button",
+        "トークボタンはどこ？",
+        "说话按钮在哪里",
+        "где кнопка речь?",
+    ] {
+        assert_eq!(local(said), None, "{said}");
+    }
+}
+
+#[test]
+fn an_unnamed_preset_answers_to_the_only_language_it_translates_into() {
+    for said in [
+        "영어 프리셋으로 바꿔 줘.",
+        "프리셋 영어로.",
+        "영어 프리셋으로",
+        "switch to the English preset",
+        "英語プリセットに切り替えて",
+        "切换到英语预设",
+        "切換到英語預設",
+        "переключись на английский пресет",
+        "영어 프리셋 좀 불러 줘",
+        "프리셋 3 켜 줘",
+        "load up the English preset",
+        "英語のプリセットを呼び出して",
+        "调出英语预设",
+        "открой английский пресет",
+    ] {
+        assert_eq!(local(said), Some(vec![THIRD]), "{said}");
+    }
+    assert_eq!(
+        local("기능 다 켜 주고 프리셋 영어로."),
+        Some(vec![EVERYTHING_ON, THIRD])
+    );
+    assert_eq!(
+        local("프리셋 3로 바꿔 주고 버튼 다 켜 줘."),
+        Some(vec![THIRD, EVERYTHING_ON])
+    );
+    assert_eq!(local("영어로 바꿔 줘."), None);
+
+    let mut settings = Settings::default();
+    let saved = |target: &str| {
+        let mut settings = Settings::default();
+        target.clone_into(&mut settings.intent.languages.target_language);
+        settings.snapshot().ok()
+    };
+    for (slot, target) in [(0, "ja"), (1, "en"), (2, "en")] {
+        settings.intent.presets.slots[slot].configuration = saved(target);
+    }
+    settings.intent.presets.slots[1].alias = "Lab".to_owned();
+    let languages = |settings: &Settings| {
+        let slots = crate::decide::slots(settings);
+        slots.iter().map(|slot| slot.language).collect::<Vec<_>>()
+    };
+    assert_eq!(languages(&settings), [Some("ja"), None, None]);
+    settings.intent.presets.slots[1].configuration = saved("ko");
+    assert_eq!(languages(&settings), [Some("ja"), None, Some("en")]);
+}
+
+fn answered(said: &str, told: &[(&str, &str)]) -> Result<(Vec<Goal>, bool), &'static str> {
+    let mut answers = values("answers")["usual"].clone();
+    for (name, answer) in told {
+        answers[name] = (*answer).into();
+    }
+    let answers = answers.as_object().unwrap().iter();
+    let answers = answers
+        .map(|(name, answer)| (name.clone(), text(answer).to_owned()))
+        .collect();
+    let wanted = questions::decode(said, &spoken_slots(), &answers)?;
+    let unclear = wanted.omissions.contains(&Omission::Unclear);
+    Ok((wanted.goals, unclear))
+}
+
+#[test]
+fn a_model_answer_is_dropped_only_where_the_words_contradict_it() {
+    let (talk, listen) = (Control::Talk, Control::Listen);
+    let mic_on = [("talk", "on"), ("capture", "talk")];
+    for said in [
+        "토크 살려 줘",
+        "bring my headset input alive",
+        "喋るやつを起こして",
+        "让我能说话",
+        "пусть меня слышат",
+    ] {
+        let on = vec![Goal::Switch(talk, true)];
+        assert_eq!(answered(said, &mic_on), Ok((on, false)), "{said}");
+    }
+    for said in [
+        "귀 닫아 줘",
+        "silence that",
+        "そっちは要らない",
+        "那个不要了",
+        "убери это",
+    ] {
+        let off = vec![Goal::Switch(listen, false)];
+        assert_eq!(
+            answered(said, &[("listen", "off")]),
+            Ok((off, false)),
+            "{said}"
+        );
+    }
+    for said in [
+        "버튼들 다 켜 봐",
+        "every button on please",
+        "ボタン全部オンで頼む",
+        "按钮都给我打开",
+        "все кнопки включи быстро",
+    ] {
+        let on = vec![EVERYTHING_ON];
+        assert_eq!(answered(said, &[("all", "on")]), Ok((on, false)), "{said}");
+    }
+
+    for said in [
+        "화면에 뜨는 글자 좀 숨겨줘",
+        "Could you hide the captions over my view?",
+        "字幕を表示して",
+        "把屏幕上的文字隐藏起来",
+        "убери текст с экрана",
+    ] {
+        let all_on = [("all", "on"), ("capture", "both")];
+        assert_eq!(answered(said, &all_on), Err("unbound_all"), "{said}");
+        assert_eq!(answered(said, &mic_on), Err("unbound_microphone"), "{said}");
+    }
+
+    for said in [
+        "내 마이크로 내 목소리만 들어 줄래?",
+        "start my mic",
+        "相手の声を聞き取って",
+        "打开我的麦克风",
+        "включи мой микрофон",
+    ] {
+        let all_on = [("all", "on"), ("capture", "both")];
+        assert_eq!(answered(said, &all_on), Err("unbound_all"), "{said}");
+    }
+
+    let both_on = [("talk", "on"), ("listen", "on"), ("capture", "both")];
+    for said in [
+        "내 마이크로 듣기 시작해 줘",
+        "start my mic",
+        "自分のマイクをオンにして",
+        "打开我的麦克风",
+        "включи мой микрофон",
+    ] {
+        let mine = vec![Goal::Switch(talk, true)];
+        assert_eq!(answered(said, &both_on), Ok((mine, true)), "{said}");
+    }
+    for said in [
+        "상대방 목소리 인식 켜 줘",
+        "turn on partner recognition",
+        "相手の声をオンにして",
+        "打开对方的声音",
+        "включи речь собеседника",
+    ] {
+        let theirs = vec![Goal::Switch(listen, true)];
+        assert_eq!(answered(said, &both_on), Ok((theirs, true)), "{said}");
+    }
+    for said in [
+        "토크랑 리슨 켜 줘",
+        "turn on talk and listen",
+        "トークとリッスンをオンにして",
+        "打开说话和聆听",
+        "включи речь и слушание",
+    ] {
+        let two = vec![Goal::Switch(talk, true), Goal::Switch(listen, true)];
+        assert_eq!(answered(said, &both_on), Ok((two, false)), "{said}");
+    }
+
+    let preset_and_mic = [("preset", "3"), ("talk", "on"), ("capture", "none")];
+    assert_eq!(
+        answered("프리셋 3로 바꾸고 마이크도 어떻게 좀", &preset_and_mic),
+        Ok((vec![THIRD], true))
+    );
+    assert_eq!(answered("버튼 켜 줘", &[("all", "on")]), Err("unbound_all"));
+    assert_eq!(
+        answered(
+            "换到预设3，再把按钮全部打开",
+            &[("preset", "3"), ("all", "on")]
+        ),
+        Ok((vec![THIRD, EVERYTHING_ON], false))
+    );
+    for said in [
+        "프리셋 3가 되면 마이크 켜 줘",
+        "if preset 3 works turn on my mic",
+        "プリセット3にできたらマイクをオンにして",
+        "如果预设3可以就打开麦克风",
+        "если пресет 3 готов, включи микрофон",
+    ] {
+        let told = [("preset", "3"), ("talk", "on"), ("capture", "talk")];
+        assert_eq!(answered(said, &told), Err("uncertain_capture"), "{said}");
+    }
+    assert_eq!(
+        answered(
+            "영어로 말해",
+            &[
+                ("directions", "both"),
+                ("primary_value", "en"),
+                ("talk", "on"),
+                ("capture", "talk")
+            ]
+        ),
+        Ok((vec![Goal::BothLanguages("en")], true))
+    );
 }
 
 struct NoTrial;
@@ -300,7 +732,7 @@ fn asks_only(service: &str, slots: &[Slot]) -> (Settings, [(&'static str, &'stat
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_service_is_asked_byte_for_byte_as_in_python() {
+async fn a_service_is_asked_byte_for_byte_as_recorded() {
     let catalogs = catalogs(&values("phrases"));
     for case in rows(&values("requests")) {
         let service = text(&case["service"]);
@@ -1035,6 +1467,7 @@ fn a_command_is_written_down_as_in_python() {
                                 route: leaked(&trial[0]),
                                 outcome: leaked(&trial[1]),
                                 took_ms: trial[2].as_u64().unwrap(),
+                                answers: String::new(),
                             },
                         );
                     }
@@ -1091,7 +1524,35 @@ fn a_command_is_written_down_as_in_python() {
 }
 
 #[test]
-fn a_command_is_heard_with_the_words_python_expects() {
+fn a_refused_command_is_written_down_with_what_the_model_answered() {
+    let mut journal = Journal::default();
+    let decided = |turn, status, reason: Option<&'static str>| LastDecision {
+        turn,
+        status,
+        route: Some("openrouter_decider"),
+        reason: reason.map(Into::into),
+    };
+    journal.heard(TURN, &Said("버튼 켜 줘".into()));
+    journal.tried(
+        TURN,
+        journal::Trial {
+            route: "openrouter_decider",
+            outcome: "unbound_all",
+            took_ms: 300,
+            answers: "scope:apply,all:on".to_owned(),
+        },
+    );
+    let entry = journal.decision(Time(5), &decided(TURN, "rejected", Some("unbound_all")));
+    assert!(
+        entry
+            .unwrap()
+            .facts
+            .contains("models=openrouter_decider:unbound_all:300ms answers=scope:apply,all:on")
+    );
+}
+
+#[test]
+fn a_command_is_heard_with_the_recorded_words() {
     let cases = values("hints");
     let mut languages = std::collections::BTreeSet::new();
     for case in rows(&cases) {
