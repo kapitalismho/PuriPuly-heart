@@ -9,7 +9,7 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use super::*;
 use crate::failure::failure;
-use crate::samples::{segment, values};
+use crate::samples::segment;
 use crate::stand_in::Talk;
 
 type Plan = Arc<Mutex<BTreeMap<&'static str, Option<Failure>>>>;
@@ -164,60 +164,6 @@ impl House {
 }
 
 #[tokio::test]
-async fn members_are_chosen_and_left_out_as_python_does() {
-    for (number, case) in values("free_tier/choices.json").iter().enumerate() {
-        let chosen: Vec<_> = case["chosen"].as_array().unwrap().iter().collect();
-        let chosen: Vec<_> = chosen.iter().map(|name| name.as_str().unwrap()).collect();
-        let mut house = House::new(&chosen);
-        for (name, key) in case["keys"].as_object().unwrap() {
-            house.key(name, key.as_str().unwrap());
-        }
-        let mut serving: Option<(Talk, UnboundedSender<News>)> = None;
-        for (place, step) in case["steps"].as_array().unwrap().iter().enumerate() {
-            let place = format!("case {number} step {place}: {step}");
-            match step["event"].as_str().unwrap() {
-                "open" => {
-                    for name in Name::IN_ORDER.map(Name::provider) {
-                        let failure = step["failures"][name].as_str().map(failed);
-                        house.plans(name, failure);
-                    }
-                    let mut talk = Talk::open(&house.tier, Channel::Peer);
-                    let news = talk.news().await;
-                    assert_eq!(json!(house.opened()), step["opened"], "{place}");
-                    serving = match news {
-                        News::Ready(manners) => {
-                            assert_eq!(json!(manners.member), step["serves"], "{place}");
-                            Some((talk, house.serving.recv().await.unwrap()))
-                        }
-                        News::Lost(refusal) => {
-                            assert!(step["serves"].is_null(), "{place}");
-                            assert_eq!(refusal.rest.is_some(), step["unpaid"], "{place}");
-                            assert_eq!(talk.news().await, News::Released);
-                            None
-                        }
-                        other => panic!("{other:?}: {place}"),
-                    };
-                }
-                "fails" => {
-                    let (mut talk, member) = serving.take().unwrap();
-                    let failure = failed(step["failure"].as_str().unwrap());
-                    member.send(News::Lost(refusal(failure))).unwrap();
-                    let News::Lost(refusal) = talk.news().await else {
-                        panic!("{place}");
-                    };
-                    assert_eq!(refusal.again, step["again"], "{place}");
-                }
-                _ => house.key(
-                    step["member"].as_str().unwrap(),
-                    step["key"].as_str().unwrap(),
-                ),
-            }
-            assert_eq!(json!(house.out()), step["out"], "{place}");
-        }
-    }
-}
-
-#[tokio::test]
 async fn a_key_refused_after_it_was_replaced_does_not_leave_the_new_one_out() {
     let mut house = House::new(&["elevenlabs_scribe"]);
     house.key("elevenlabs_scribe", "old");
@@ -244,8 +190,12 @@ async fn talk_and_a_command_learn_from_each_other() {
     house.key("gemini_transcribe", "key");
     house.plans("elevenlabs_scribe", Some(failed("auth")));
     house.plans("gemini_transcribe", None);
-    Talk::open_command(&house.tier).is_ready().await;
+    let News::Ready(manners) = Talk::open_command(&house.tier).news().await else {
+        panic!("the second service is there");
+    };
+    assert_eq!(manners.member.as_deref(), Some("gemini_transcribe"));
     assert_eq!(house.opened(), ["elevenlabs_scribe", "gemini_transcribe"]);
+    house.key("elevenlabs_scribe", "key");
     Talk::open(&house.tier, Channel::Own).is_ready().await;
     assert_eq!(house.opened(), ["gemini_transcribe"]);
     assert_eq!(house.commands.load(Ordering::SeqCst), 2);
@@ -273,34 +223,45 @@ async fn an_unwanted_opening_does_not_go_on_to_the_next_service() {
 
 #[tokio::test]
 async fn a_segment_refused_for_its_key_leaves_the_service_out_before_the_session_ends() {
-    let mut house = House::new(&["elevenlabs_scribe", "gemini_transcribe"]);
-    house.key("elevenlabs_scribe", "key");
-    house.key("gemini_transcribe", "key");
-    house.plans("elevenlabs_scribe", None);
-    let mut talk = Talk::open(&house.tier, Channel::Peer);
-    talk.is_ready().await;
-    let member = house.serving.recv().await.unwrap();
-    let closed = |outcome| News::Closed {
-        speech: Speech::Segment(segment(1)),
-        outcome,
-        joined: Vec::new(),
-    };
-    let told = closed(Outcome::Final(Transcript::default()));
-    member.send(told.clone()).unwrap();
-    assert_eq!(talk.news().await, told);
-    assert!(house.out().is_empty());
-    let told = closed(Outcome::Failed(failed("quota")));
-    member.send(told.clone()).unwrap();
-    assert_eq!(talk.news().await, told);
-    assert_eq!(house.out(), ["elevenlabs_scribe"]);
+    for name in ["elevenlabs_scribe", "gemini_transcribe"] {
+        let mut house = House::new(&[name, "deepgram"]);
+        house.key(name, "key");
+        house.key("deepgram", "key");
+        house.plans(name, None);
+        let mut talk = Talk::open(&house.tier, Channel::Peer);
+        talk.is_ready().await;
+        let member = house.serving.recv().await.unwrap();
+        let closed = |outcome| News::Closed {
+            speech: Speech::Segment(segment(1)),
+            outcome,
+            joined: Vec::new(),
+        };
+        let told = closed(Outcome::Final(Transcript::default()));
+        member.send(told.clone()).unwrap();
+        assert_eq!(talk.news().await, told);
+        assert!(house.out().is_empty());
+        let told = closed(Outcome::Failed(failed("quota")));
+        member.send(told.clone()).unwrap();
+        assert_eq!(talk.news().await, told);
+        assert_eq!(house.out(), [name]);
+        member.send(News::Lost(refusal(failed("quota")))).unwrap();
+        let News::Lost(refusal) = talk.news().await else {
+            panic!("the loss was not told");
+        };
+        assert!(refusal.again);
+    }
 }
 
 #[tokio::test]
 async fn the_last_word_names_every_service_that_failed() {
     let house = House::new(&["elevenlabs_scribe", "deepgram"]);
+    house.key("gemini_transcribe", "key");
+    house.plans("gemini_transcribe", None);
+    house.key("elevenlabs_scribe", "key");
+    house.key("elevenlabs_scribe", " ");
     let mut talk = Talk::open(&house.tier, Channel::Peer);
     let News::Lost(refusal) = talk.news().await else {
-        panic!("nothing can be opened without a key");
+        panic!("no chosen service has a key");
     };
     assert_eq!(refusal.failure.category, FailureCategory::Configuration);
     house.key("elevenlabs_scribe", "key");
@@ -311,10 +272,18 @@ async fn the_last_word_names_every_service_that_failed() {
     let News::Lost(refusal) = talk.news().await else {
         panic!("both services refuse");
     };
+    assert!(!refusal.again);
+    assert_eq!(house.out(), ["elevenlabs_scribe"]);
     assert_eq!(refusal.failure.causes, [failed("auth"), failed("busy")]);
     let fields = &refusal.failure.fields;
     assert_eq!(fields["provider"], "rolling_free");
     assert_eq!(fields["recognition_cause"], "provider_not_ready");
+    house.key("elevenlabs_scribe", "");
+    let mut talk = Talk::open(&house.tier, Channel::Peer);
+    let News::Lost(refusal) = talk.news().await else {
+        panic!("the service left refuses");
+    };
+    assert_eq!(refusal.failure.causes, [failed("busy")]);
 }
 
 #[derive(Clone, Debug)]
@@ -326,7 +295,7 @@ struct World {
     keys: [u64; 3],
     keyed: [bool; 3],
     out: [bool; 3],
-    tried: Vec<(Ticket, bool)>,
+    tried: Vec<(Ticket, bool, bool)>,
 }
 
 const KINDS: [(&str, bool); 4] = [
@@ -352,17 +321,24 @@ impl World {
             Step::Open(ticket) => {
                 assert!(self.may(ticket.name), "{self:?}");
                 assert_eq!(ticket.key, self.keys[ticket.name as usize]);
-                let later = |(tried, _): &(Ticket, bool)| tried.name < ticket.name;
-                assert!(self.tried.iter().all(later), "{self:?}");
+                let mut tried = self.tried.iter();
+                assert!(
+                    tried.all(|(tried, ..)| tried.name < ticket.name),
+                    "{self:?}"
+                );
                 self.trying = Some(ticket);
             }
             Step::Stop(refusal) => {
                 self.trying = None;
-                let hope = self.tried.iter().any(|(ticket, again)| {
+                let (mut hope, mut rests) = (false, false);
+                for (ticket, again, unpaid) in &self.tried {
                     let current = self.keys[ticket.name as usize] == ticket.key;
-                    self.may(ticket.name) && (*again || !current)
-                });
+                    let may = self.may(ticket.name);
+                    hope |= may && (*again || *unpaid || !current);
+                    rests |= may && *unpaid && current;
+                }
                 assert_eq!(refusal.again, hope, "{self:?}");
+                assert_eq!(refusal.rest.is_some(), rests, "{self:?}");
                 self.walk = None;
             }
         }
@@ -407,7 +383,7 @@ impl World {
                     let walk = world.walk.as_mut().unwrap();
                     world.standing.not_opened(walk, ticket, told);
                     let unpaid = kind == "unpaid" && ticket.name != Name::Scribe;
-                    world.tried.push((ticket, again || unpaid));
+                    world.tried.push((ticket, again, unpaid));
                     world.moves_on();
                 });
             }
@@ -487,5 +463,7 @@ fn a_changing_language_leaves_deepgram_out() {
         let told = refusal(failed("network"));
         standing.not_opened(&mut walk, ticket, told);
         assert!(matches!(standing.next(&mut walk), Step::Stop(_)));
+        let told = refusal(failed("auth"));
+        assert!(!standing.lost(&walk, ticket, told).again);
     }
 }
