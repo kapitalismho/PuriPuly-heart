@@ -1,6 +1,8 @@
 ## How to download
 Download `{{INSTALLER_EXE}}` from the Assets section below, then run it.
 
+[Code signing policy](https://github.com/kapitalismho/PuriPuly-heart/blob/dev/CODE_SIGNING.md) · [Privacy Policy](https://github.com/kapitalismho/PuriPuly-heart/blob/dev/PRIVACY.md)
+
 ## How to use
 - [English](https://github.com/kapitalismho/PuriPuly-heart/blob/dev/README.md#using-your-own-api-keys)
 - [한국어](https://github.com/kapitalismho/PuriPuly-heart/blob/dev/docs/readme/README.ko.md#자신의-api-키-사용하기)
