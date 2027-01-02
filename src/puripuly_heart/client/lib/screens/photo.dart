@@ -3,16 +3,19 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
+import '../app/nav.dart';
 import '../app/needs.dart';
 import '../app/stage.dart';
 import '../core/protocol.dart';
 import '../covers/engine_cover.dart';
 import '../covers/options_cover.dart';
+import '../covers/photo_cover.dart';
 import '../covers/server_cover.dart';
 import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/photo_art.dart';
 import '../ui/press.dart';
 import '../ui/reverted.dart';
 import '../ui/slab.dart';
@@ -29,11 +32,16 @@ class PhotoScreen extends StatefulWidget {
 
 class _PhotoScreenState extends State<PhotoScreen> {
   static const _heliumDaily = 20;
+  static const _tileHeight = 582.0;
+  static const _guideTop = 614.0;
 
   late final AppModel _app = context.app;
   late String _counted = _source;
   bool? _on;
   int _swaps = 0;
+  bool _checkedGuide = false;
+  bool _guideScheduled = false;
+  int _guideToken = 0;
 
   String get _source =>
       '${_app.core.settings.text('photo.route')}:'
@@ -43,12 +51,106 @@ class _PhotoScreenState extends State<PhotoScreen> {
   void initState() {
     super.initState();
     _app.core.settings.addListener(_recount);
+    _app.intro.addListener(_guideStateChanged);
+    _app.waiting.addListener(_guideStateChanged);
+    _app.nav.addListener(_guideStateChanged);
+    _app.photoGuideSeen.addListener(_guideStateChanged);
     _refresh();
+    if (_app.preview != null && _app.core.rehearsing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _app.nav.place != Place.photo) {
+          return;
+        }
+        if (_app.preview?.photo(guide: () => _openGuide(recordSeen: false)) ??
+            false) {
+          _checkedGuide = true;
+          _cancelPendingGuideCheck();
+        }
+      });
+    } else {
+      _guideStateChanged();
+    }
+  }
+
+  void _cancelPendingGuideCheck() {
+    _guideToken++;
+    _guideScheduled = false;
+  }
+
+  void _guideStateChanged() {
+    if (_app.nav.place != Place.photo) {
+      _cancelPendingGuideCheck();
+      return;
+    }
+    if (_app.syncPhotoGuideSeen()) {
+      _checkedGuide = true;
+      _cancelPendingGuideCheck();
+      return;
+    }
+    if (_checkedGuide ||
+        _app.shut ||
+        _app.core.rehearsing ||
+        _app.nav.covers.isNotEmpty ||
+        _app.nav.leaving.isNotEmpty) {
+      _cancelPendingGuideCheck();
+      return;
+    }
+    _scheduleAutoOpenGuide();
+  }
+
+  void _scheduleAutoOpenGuide() {
+    if (_checkedGuide || _guideScheduled) {
+      return;
+    }
+    _guideScheduled = true;
+    final token = ++_guideToken;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (token != _guideToken) {
+        return;
+      }
+      _guideScheduled = false;
+      if (mounted) {
+        _maybeAutoOpenGuide();
+      }
+    });
+  }
+
+  void _maybeAutoOpenGuide() {
+    if (_checkedGuide ||
+        _app.syncPhotoGuideSeen() ||
+        _app.shut ||
+        _app.core.rehearsing ||
+        _app.nav.place != Place.photo ||
+        _app.nav.covers.isNotEmpty ||
+        _app.nav.leaving.isNotEmpty) {
+      return;
+    }
+    _checkedGuide = true;
+    _openGuide();
+  }
+
+  void _openGuide({bool recordSeen = true}) {
+    if (recordSeen) {
+      _checkedGuide = true;
+      _cancelPendingGuideCheck();
+    }
+    if (_app.nav.covers.any((cover) => cover.page is PhotoGuideCover)) {
+      return;
+    }
+    _app.nav.setFold(null);
+    _app.nav.open(
+      PhotoGuideCover(onDismiss: recordSeen ? _app.markPhotoGuideSeen : null),
+    );
   }
 
   @override
   void dispose() {
+    _cancelPendingGuideCheck();
     _app.core.settings.removeListener(_recount);
+    _app.intro.removeListener(_guideStateChanged);
+    _app.waiting.removeListener(_guideStateChanged);
+    _app.nav.removeListener(_guideStateChanged);
+    _app.photoGuideSeen.removeListener(_guideStateChanged);
     super.dispose();
   }
 
@@ -83,7 +185,7 @@ class _PhotoScreenState extends State<PhotoScreen> {
           panels: [
             PanelSpec(
               id: 'photo',
-              box: const Rect.fromLTWH(0, 0, 240, SideTile.height),
+              box: const Rect.fromLTWH(0, 0, 240, _tileHeight),
               child: Reverted(
                 fields: const {'photo.enabled'},
                 child: SideTile(
@@ -94,6 +196,39 @@ class _PhotoScreenState extends State<PhotoScreen> {
                     app.nav.setFold(null);
                     app.change({'photo.enabled': !on});
                   },
+                ),
+              ),
+            ),
+            PanelSpec(
+              id: 'photo-guide',
+              box: const Rect.fromLTWH(0, _guideTop, 240, 66),
+              child: Slab(
+                kind: keyKind(
+                  context,
+                  depth: Depth.key,
+                  tone: KeyTone.tonal,
+                  radius: panelRadius,
+                ),
+                width: 240,
+                height: 66,
+                label: app.text('settings.photo.guide.button'),
+                onTap: _openGuide,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Glyph(Icons$.replay, size: 22),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: FitText(
+                          app.text('settings.photo.guide.button'),
+                          size: 24,
+                          height: 1.12,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -402,37 +537,4 @@ class _SampleState extends State<_Sample> {
       ),
     );
   }
-}
-
-class ShopPainter extends CustomPainter {
-  const ShopPainter(this.tones);
-
-  final Tones tones;
-
-  static final _awning = svgPath(
-    'M34 74H254V96Q240 112 226 96Q212 112 198 96Q184 112 170 96Q157 112 144 96'
-    'Q130 112 116 96Q102 112 88 96Q75 112 62 96Q48 112 34 96Z',
-  );
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint();
-    void box(double x, double y, double w, double h, double r) =>
-        canvas.drawRRect(
-          RRect.fromLTRBR(x, y, x + w, y + h, Radius.circular(r)),
-          paint,
-        );
-    paint.color = tones.tonal;
-    canvas.drawRect(Offset.zero & size, paint);
-    paint.color = tones.skin;
-    box(34, 20, 220, 200, 10);
-    paint.color = tones.primary.withValues(alpha: .75);
-    canvas.drawPath(_awning, paint);
-    paint.color = tones.panel.withValues(alpha: .8);
-    box(62, 130, 64, 90, 6);
-    box(150, 130, 78, 46, 6);
-  }
-
-  @override
-  bool shouldRepaint(ShopPainter old) => old.tones != tones;
 }

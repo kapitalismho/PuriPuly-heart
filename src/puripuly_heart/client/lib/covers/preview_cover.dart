@@ -35,6 +35,7 @@ final class PreviewCover extends CoverPage {
             ('New user', () => preview.intro(Intro.newcomer)),
             ('Existing user', () => preview.intro(Intro.returning)),
             ('Voice Control', () => preview.showVoice(VoicePreview.replay)),
+            ('Photo translation', preview.showPhotoGuide),
           ],
         ),
         (
