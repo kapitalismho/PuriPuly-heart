@@ -71,8 +71,10 @@ final class AppModel {
   AppModel._(File settings, {required bool previews, required this.panel})
     : _themeFile = File('${settings.path}.theme'),
       _newcomer = File('${settings.path}.first-run'),
-      _introduced = File('${settings.path}.intro') {
+      _introduced = File('${settings.path}.intro'),
+      _photoGuide = File('${settings.path}.photo-guide') {
     newcomer = !panel && (_newcomer.existsSync() || _untouched(settings));
+    photoGuideSeen = ValueNotifier(_photoGuide.existsSync());
     setupOnPc.value = panel && _newcomer.existsSync();
     if (newcomer) {
       intro.value = Intro.newcomer;
@@ -205,6 +207,11 @@ final class AppModel {
         }
       } else if (event.path == _newcomer.path && panel) {
         setupOnPc.value = _newcomer.existsSync();
+      } else if (_samePath(event.path, _photoGuide.path) ||
+          event is FileSystemMoveEvent &&
+              event.destination != null &&
+              _samePath(event.destination!, _photoGuide.path)) {
+        syncPhotoGuideSeen();
       } else if (autoStart.value != null &&
           (event.path == _startupPath ||
               event is FileSystemMoveEvent &&
@@ -214,11 +221,20 @@ final class AppModel {
     }, onError: (Object error) => core.journal.write('$error'));
   }
 
+  static bool _samePath(String a, String b) {
+    if (Platform.isWindows) {
+      return a.replaceAll('/', '\\').toLowerCase() ==
+          b.replaceAll('/', '\\').toLowerCase();
+    }
+    return a == b;
+  }
+
   static final _startupPath = '${settingsFile(const []).path}.steamvr';
 
   final File _themeFile;
   final File _newcomer;
   final File _introduced;
+  final File _photoGuide;
   final window = NativeWindow();
   final nav = Nav();
   final toasts = Toasts();
@@ -238,6 +254,7 @@ final class AppModel {
   final intro = ValueNotifier<Intro?>(null);
   final waiting = ValueNotifier(true);
   late final bool newcomer;
+  late final ValueNotifier<bool> photoGuideSeen;
   late final ValueNotifier<bool> dark;
   late final Preview? preview;
   bool chatNewest = true;
@@ -247,6 +264,9 @@ final class AppModel {
   bool _letterShown = false;
   bool _leaving = false;
   bool _drawable = false;
+
+  @visibleForTesting
+  void markDrawableForTest() => _drawable = true;
 
   Catalog get text => core.catalog.value;
 
@@ -296,6 +316,30 @@ final class AppModel {
   void _markIntroduced() {
     try {
       _introduced.writeAsStringSync('');
+    } on FileSystemException catch (error) {
+      core.journal.write('$error');
+    }
+  }
+
+  bool syncPhotoGuideSeen() {
+    if (!photoGuideSeen.value && _photoGuide.existsSync()) {
+      photoGuideSeen.value = true;
+    }
+    return photoGuideSeen.value;
+  }
+
+  void markPhotoGuideSeen() {
+    if (core.rehearsing) {
+      return;
+    }
+    photoGuideSeen.value = true;
+    if (_photoGuide.existsSync()) {
+      return;
+    }
+    try {
+      _photoGuide
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('');
     } on FileSystemException catch (error) {
       core.journal.write('$error');
     }

@@ -17,6 +17,7 @@ final class Preview extends ChangeNotifier {
 
   final AppModel _app;
   VoicePreview? _voice;
+  bool _photoGuide = false;
   List<VoidCallback>? _steps;
   Place? _place;
   int _step = 0;
@@ -61,6 +62,21 @@ final class Preview extends ChangeNotifier {
         replay();
       case null:
     }
+  }
+
+  void showPhotoGuide() {
+    _app.core.rehearsing = true;
+    _photoGuide = true;
+    _app.nav.go(Place.photo);
+  }
+
+  bool photo({required VoidCallback guide}) {
+    if (!_photoGuide) {
+      return false;
+    }
+    _photoGuide = false;
+    guide();
+    return true;
   }
 
   void dashboard() => _stage(Place.dash, [
@@ -317,12 +333,16 @@ final class Preview extends ChangeNotifier {
     if (staged && _app.nav.place != _place) {
       _endStage();
     }
+    if (_photoGuide && _app.nav.place != Place.photo) {
+      _photoGuide = false;
+    }
     _release();
   }
 
   bool get _done =>
       !staged &&
       _voice == null &&
+      !_photoGuide &&
       _app.intro.value == null &&
       _app.nav.leaving.isEmpty &&
       _app.nav.covers.every((cover) => cover.page is PreviewCover);
