@@ -239,7 +239,6 @@ function Assert-NativeInstalledRuntime {
     $ort = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.transducer_worker_executable) `
         -ArgumentList @("--check-ort", (Join-Path $RuntimeRoot $layout.kanaria_ort_dll)) -StateRoot $StateRoot
     if ($ort.Output -ne $kanariaOrtVersion) { throw "$Label Kanaria ONNX Runtime version mismatch: $($ort.Output)" }
-    & (Join-Path $PSScriptRoot "stage-p2p-helper.ps1") -RuntimeRoot $RuntimeRoot -Verify
 }
 
 function Remove-InstallerLifecycleInstallations {
@@ -389,8 +388,7 @@ function Invoke-InstallerLifecycle {
         $manifest = Get-Content -LiteralPath (Join-Path $OutputDir "native-artifact-manifest.json") -Raw -Encoding utf8 | ConvertFrom-Json
         $repairPaths = @(
             "openvr_api.dll", "onnxruntime.dll", "app\puripuly_heart\data\fonts\NotoSansCJK-Medium.ttc",
-            "app\puripuly_heart\data\THIRD_PARTY_NOTICES.txt", "p2p\helper.cjs",
-            "p2p\node_modules\udx-native\prebuilds\win32-x64\udx-native.node"
+            "app\puripuly_heart\data\THIRD_PARTY_NOTICES.txt"
         )
         foreach ($phase in @("installed", "reinstalled")) {
             $log = Join-Path $state "$phase.log"
@@ -581,7 +579,6 @@ function Build-Installation {
 
     Invoke-ReleaseTool managed_gemma_distribution @("prepare", "--cache-dir", $PinnedInputRoot, "--output-root", $llamaRoot)
     Copy-Tree -Source $llamaRoot -Destination (Join-Path $OutputDir $layout.llama_runtime_root)
-    & (Join-Path $PSScriptRoot "stage-p2p-helper.ps1") -RuntimeRoot $OutputDir -CacheDir (Join-Path $BuildRoot "p2p-cache")
 
     Copy-Tree -Source (Join-Path $repoRoot "src\puripuly_heart\data") `
         -Destination (Join-Path $OutputDir "$($layout.application_root)\puripuly_heart\data")

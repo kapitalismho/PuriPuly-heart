@@ -112,7 +112,7 @@ def _images(target_root: Path) -> list[PeImage]:
             continue
         with path.open("rb") as stream:
             signature = stream.read(2)
-        if signature == b"MZ" or path.suffix.lower() in {".dll", ".exe", ".node"}:
+        if signature == b"MZ" or path.suffix.lower() in {".dll", ".exe"}:
             if not path.resolve().is_relative_to(target_root.resolve()):
                 raise ValueError(f"PE image escapes native artifact: {path}")
             image = read_pe_image(path)

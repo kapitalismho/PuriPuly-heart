@@ -117,8 +117,6 @@ def _required_files(target_root: Path, layout: NativeArtifactLayout) -> list[Pat
         target_root / "data/app.so",
         target_root / "data/icudtl.dat",
         target_root / "data/flutter_assets/AssetManifest.bin",
-        target_root / "p2p/node.exe",
-        target_root / "p2p/helper.cjs",
         *(data / "fonts" / name for name in _recorded_fonts()),
     ]
     if voice_actions.is_file():

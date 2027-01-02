@@ -105,13 +105,13 @@ def test_required_private_dll_removal_fails_even_if_developer_path_has_a_copy(
         validate_pe_dependencies(root, evidence)
 
 
-def test_native_node_module_resolves_from_the_folders_above_it_only(tmp_path: Path) -> None:
+def test_nested_module_resolves_from_the_folders_above_it_only(tmp_path: Path) -> None:
     root, evidence, _ = _staged(tmp_path)
-    write_pe(root / "p2p/node.exe")
-    write_pe(root / "p2p/node_modules/udx/udx.node", ("node.exe",))
+    write_pe(root / "runtime/host.exe")
+    write_pe(root / "runtime/plugins/one/module.dll", ("host.exe",))
     validate_pe_dependencies(root, evidence)
-    write_pe(root / "p2p/node_modules/other/library.dll")
-    write_pe(root / "p2p/node_modules/udx/udx.node", ("library.dll",))
+    write_pe(root / "runtime/plugins/other/library.dll")
+    write_pe(root / "runtime/plugins/one/module.dll", ("library.dll",))
     with pytest.raises(FileNotFoundError, match="library.dll"):
         validate_pe_dependencies(root, evidence)
 

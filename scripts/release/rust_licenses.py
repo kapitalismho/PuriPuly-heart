@@ -52,6 +52,9 @@ def shipped_crates(metadata: dict[str, Any]) -> set[Crate]:
         if package["source"] is None and "third_party" not in root.parts:
             continue
         source = package["repository"] or package["homepage"] or package["source"]
+        if (package["source"] or "").startswith("git+"):
+            address, commit = package["source"].removeprefix("git+").split("#")
+            source = f"{address.split('?')[0]}/tree/{commit}"
         license_name = package["license"] or "see the license text"
         crates.add(Crate(package["name"], package["version"], license_name, source, root))
     return crates

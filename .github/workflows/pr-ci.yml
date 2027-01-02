@@ -125,7 +125,7 @@ jobs:
         with:
           node-version: '24.23.0'
           cache: npm
-          cache-dependency-path: native/p2p/package-lock.json
+          cache-dependency-path: src/puripuly_heart/core/crates/link/tests/node_helper/package-lock.json
       - name: Cargo test and Quint replay
         env:
           CORE_PACKAGES: ${{ matrix.packages }}

@@ -72,7 +72,7 @@ crypto-common 0.2.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits
 crypto-primes 0.7.2 | Apache-2.0 OR MIT | https://github.com/entropyxyz/crypto-primes
 csv-core 0.1.13 | Unlicense/MIT | https://github.com/BurntSushi/rust-csv
 ctutils 0.4.9 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils
-curve25519-dalek 4.1.3 | BSD-3-Clause | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
+curve25519-dalek 4.1.4 | BSD-3-Clause | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
 curve25519-dalek 5.1.0 | BSD-3-Clause | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
 data-encoding 2.11.1 | MIT | https://github.com/ia0/data-encoding
 der 0.7.10 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats/tree/master/der
@@ -163,7 +163,7 @@ keccak 0.2.4 | Apache-2.0 OR MIT | https://github.com/RustCrypto/sponges
 libc 0.2.192 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc
 libloading 0.9.0 | ISC | https://github.com/nagisa/rust_libloading/
 libloading 0.9.1 | ISC | https://github.com/nagisa/rust_libloading/
-libudx 1.8.3 | MIT OR Apache-2.0 | https://github.com/Rightbracket/peeroxide
+libudx 1.8.3 | MIT OR Apache-2.0 | https://github.com/kapitalismho/peeroxide/tree/363cae09843b7e571422baa69a09f7469370c66f
 litemap 0.8.3 | Unicode-3.0 | https://github.com/unicode-org/icu4x
 lock_api 0.4.14 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot
 log 0.4.29 | MIT OR Apache-2.0 | https://github.com/rust-lang/log
@@ -204,12 +204,12 @@ ort-sys 2.0.0-rc.12 | MIT OR Apache-2.0 | https://github.com/pykeio/ort
 ort-sys 2.0.0-rc.15 | MIT OR Apache-2.0 | https://github.com/pykeio/ort
 p256 0.14.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/elliptic-curves
 p384 0.14.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/elliptic-curves
-parapper-models 0.1.0 | see the license text | git+https://github.com/Parakeet-Inc/Parapper-ASR?rev=88f91f47b455d60bb4bba8e6362e25aaa4324c65#88f91f47b455d60bb4bba8e6362e25aaa4324c65
+parapper-models 0.1.0 | see the license text | https://github.com/Parakeet-Inc/Parapper-ASR/tree/88f91f47b455d60bb4bba8e6362e25aaa4324c65
 parking_lot 0.12.5 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot
 parking_lot_core 0.9.12 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot
 pbkdf2 0.13.0 | MIT OR Apache-2.0 | https://github.com/RustCrypto/password-hashes
-peeroxide 1.8.3 | MIT OR Apache-2.0 | https://github.com/Rightbracket/peeroxide
-peeroxide-dht 1.8.3 | MIT OR Apache-2.0 | https://github.com/Rightbracket/peeroxide
+peeroxide 1.8.3 | MIT OR Apache-2.0 | https://github.com/kapitalismho/peeroxide/tree/363cae09843b7e571422baa69a09f7469370c66f
+peeroxide-dht 1.8.3 | MIT OR Apache-2.0 | https://github.com/kapitalismho/peeroxide/tree/363cae09843b7e571422baa69a09f7469370c66f
 pem-rfc7468 0.7.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats/tree/master/pem-rfc7468
 pem-rfc7468 1.0.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats
 percent-encoding 2.3.2 | MIT OR Apache-2.0 | https://github.com/servo/rust-url/
@@ -321,9 +321,9 @@ tracing 0.1.45 | MIT | https://github.com/tokio-rs/tracing
 tracing-core 0.1.34 | MIT | https://github.com/tokio-rs/tracing
 tracing-core 0.1.36 | MIT | https://github.com/tokio-rs/tracing
 tracing-core 0.1.37 | MIT | https://github.com/tokio-rs/tracing
-transcribe-cpp 0.6.0 | MIT | https://github.com/handy-computer/transcribe.cpp
-transcribe-cpp-sys 0.6.0 | MIT | https://github.com/handy-computer/transcribe.cpp
-transcribe-cpp-types 0.6.0 | MIT | https://github.com/handy-computer/transcribe.cpp
+transcribe-cpp 0.6.0 | MIT | https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+transcribe-cpp-sys 0.6.0 | MIT | https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+transcribe-cpp-types 0.6.0 | MIT | https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866
 transpose 0.2.3 | MIT OR Apache-2.0 | https://github.com/ejmahler/transpose
 try-lock 0.2.5 | MIT | https://github.com/seanmonstar/try-lock
 tungstenite 0.28.0 | MIT OR Apache-2.0 | https://github.com/snapview/tungstenite-rs
@@ -1980,7 +1980,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-curve25519-dalek 4.1.3
+curve25519-dalek 4.1.4
 ================================================================================
 
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
