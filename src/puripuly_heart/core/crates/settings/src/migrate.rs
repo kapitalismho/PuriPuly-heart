@@ -84,6 +84,11 @@ pub(crate) fn own_prompt(raw: &Object) -> Option<&str> {
     (!RELEASED_PROMPTS.contains(&digest(prompt).as_str())).then_some(prompt)
 }
 
+pub(crate) fn allows_telemetry(raw: &Object) -> bool {
+    let telemetry = section(section(raw, "intent"), "telemetry");
+    telemetry.get("enabled") == Some(&json!(true)) && !is(telemetry, "consent", "decline")
+}
+
 fn digest(prompt: &str) -> String {
     Sha256::digest(prompt.as_bytes())
         .iter()

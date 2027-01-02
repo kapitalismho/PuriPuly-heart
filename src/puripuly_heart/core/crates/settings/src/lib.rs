@@ -41,7 +41,8 @@ pub use settle::{
 };
 pub use state::*;
 pub use store::{
-    LoadError, Loaded, Loading, SaveError, load, load_with, open, save, store_telemetry, ui_locale,
+    LoadError, Loaded, Loading, SaveError, load, load_with, open, reset, reset_with, save,
+    store_telemetry, ui_locale,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

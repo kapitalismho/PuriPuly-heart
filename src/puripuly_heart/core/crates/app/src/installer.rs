@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use clap::ValueEnum;
 use puripuly_models::{CPU_AUTO, Catalog, Item, Source, receipt};
-use puripuly_settings::{LoadError, SETTINGS_VERSION};
+use puripuly_settings::LoadError;
 use serde_json::{Value, json};
 
 use crate::command_line::ThisUser;
@@ -62,7 +62,10 @@ fn store(settings: &Path, enabled: bool) -> Result<(), String> {
             ThisUser::default(),
         );
     }
-    let stored = puripuly_settings::load(settings).map_err(refused)?.settings;
+    let stored = match puripuly_settings::load(settings) {
+        Err(error) if error.is_damaged() => return Ok(()),
+        loaded => loaded.map_err(refused)?.settings,
+    };
     let known = stored.state.telemetry.anonymous_id.is_some();
     if (stored.intent.telemetry.enabled, known) == (enabled, enabled) {
         Ok(())
@@ -113,8 +116,5 @@ fn data() -> Value {
             "files": files.collect::<Vec<_>>(),
         }))
     });
-    json!({
-        "settings_version": SETTINGS_VERSION,
-        "models": models.collect::<Vec<_>>(),
-    })
+    json!({ "models": models.collect::<Vec<_>>() })
 }

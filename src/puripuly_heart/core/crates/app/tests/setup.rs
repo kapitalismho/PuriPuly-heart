@@ -55,28 +55,37 @@ fn the_choice_made_in_setup_is_stored() {
 }
 
 #[test]
-fn a_file_that_cannot_be_used_is_left_as_it_was() {
+fn a_damaged_file_does_not_stop_setup_and_keeps_an_opt_out() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("settings.json");
-    puripuly_settings::save(&path, &Settings::default()).unwrap();
-    let mut newer = document(&path);
-    newer["settings_version"] = json!(999);
-    let newer = newer.to_string();
-    for (content, category) in [
-        ("{not-json", "parse_failed"),
-        (newer.as_str(), "migration_failed"),
-    ] {
-        std::fs::write(&path, content).unwrap();
-        let output = choose(&path, "disable");
-        assert_eq!(output.status.code(), Some(23));
-        assert_eq!(
-            String::from_utf8(output.stderr).unwrap().trim_end(),
-            format!(
-                "installer_telemetry_preference operation=disable status=failure failure_category={category}"
-            )
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+    for choice in ["enable", "disable"] {
+        std::fs::write(&path, "{not-json").unwrap();
+        assert_eq!(choose(&path, choice).status.code(), Some(0));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not-json");
     }
+
+    puripuly_settings::save(&path, &Settings::default()).unwrap();
+    let mut refused = document(&path);
+    refused["intent"]["ui"] = json!("damaged");
+    std::fs::write(&path, refused.to_string()).unwrap();
+    assert_eq!(choose(&path, "disable").status.code(), Some(0));
+    refused["intent"]["telemetry"]["enabled"] = json!(false);
+    assert_eq!(document(&path), refused);
+    let reset = puripuly_settings::reset(&path).unwrap().settings;
+    assert!(!reset.intent.telemetry.enabled);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_stops_setup() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("settings.json");
+    std::fs::create_dir(&path).unwrap();
+    let output = choose(&path, "disable");
+    assert_eq!(output.status.code(), Some(23));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim_end(),
+        "installer_telemetry_preference operation=disable status=failure failure_category=read_failed"
+    );
 }
 
 #[test]

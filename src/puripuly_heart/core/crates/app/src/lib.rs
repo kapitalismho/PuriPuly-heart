@@ -62,6 +62,13 @@ enum Command {
         attended: bool,
         #[arg(long, hide = true, requires = "attended")]
         attach_only: bool,
+        #[arg(
+            long,
+            hide = true,
+            requires = "attended",
+            conflicts_with = "attach_only"
+        )]
+        reset_damaged_settings: bool,
         #[arg(long, hide = true, conflicts_with = "attended")]
         attach_console: bool,
     },
@@ -108,18 +115,20 @@ pub fn core() -> ExitCode {
             ready_file,
             attended,
             attach_only,
+            reset_damaged_settings,
             attach_console,
         }) => {
             if attach_console {
                 let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
             }
-            core::run(HostConfig {
+            let config = HostConfig {
                 attach_only,
                 settings: config.or(arguments.config),
                 attended,
                 ready_file,
                 ..HostConfig::default()
-            })
+            };
+            core::run(config, reset_damaged_settings)
         }
         Some(Command::Recognize(arguments)) => {
             let _window = end_when_asked();

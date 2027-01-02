@@ -758,13 +758,20 @@ class _ToastBarState extends State<ToastBar>
       if (!widget.over) {
         return null;
       }
+      final (action, onAction) = switch (app.core.link.failure?.reason) {
+        'missing' => (null, null),
+        'settings_damaged' => (
+          'settings.chatbox_source.reset',
+          () => app.start(resetSettings: true),
+        ),
+        _ => ('settings.overlay.desktop.recovery.action.retry', app.start),
+      };
       return Toast(
         id: 'core.failed',
         text: () => app.failure,
         tone: ToastTone.warn,
-        action: () =>
-            app.text('settings.overlay.desktop.recovery.action.retry'),
-        onAction: app.start,
+        action: action == null ? null : () => app.text(action),
+        onAction: onAction,
       );
     }
     return app.toasts.over == widget.over ? app.toasts.current : null;
@@ -844,18 +851,7 @@ class _ToastBarState extends State<ToastBar>
                       ),
                     ],
                     const SizedBox(width: 12),
-                    if (toast.id == 'core.failed')
-                      WordButton(
-                        onTap: () => app.openFolder(app.logFolder),
-                        label: app.text('core.logs'),
-                        ink: ink.withValues(alpha: .75),
-                        hoverInk: ink,
-                        builder: (context, hover, down) => const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: DrawnIcon(Drawn.folder, size: 34),
-                        ),
-                      )
-                    else
+                    if (toast.id != 'core.failed')
                       WordButton(
                         onTap: app.toasts.dismiss,
                         focusable: false,

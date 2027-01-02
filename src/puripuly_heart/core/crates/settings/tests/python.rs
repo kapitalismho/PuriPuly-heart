@@ -10,8 +10,8 @@ use puripuly_settings::{
     ProcessTarget, QwenRegion, Settings, SttProvider, TranslationModel, VoiceRoute, alias_key,
     clean_alias, contains_private_provider_options, contains_private_transport_value,
     language_info, llm_provider, load, load_with, normalize_api_host,
-    normalize_chatbox_source_format, normalize_local_llm_base_url, photo_endpoint, same, save,
-    secondary_source_languages, to_text, ui_locale, valid_chatbox_source_format,
+    normalize_chatbox_source_format, normalize_local_llm_base_url, photo_endpoint, reset_with,
+    same, save, secondary_source_languages, to_text, ui_locale, valid_chatbox_source_format,
     validate_photo_extra_body,
 };
 use serde_json::{Map, Value, json};
@@ -500,6 +500,79 @@ fn a_file_without_usable_text_is_refused_and_kept() {
         load(&values("nothing")).unwrap_err().reason(),
         "settings_unreadable"
     );
+}
+
+#[test]
+fn a_newer_file_keeps_its_choices_and_what_this_version_does_not_know() {
+    let mut document = Settings::default().to_json();
+    document["settings_version"] = json!(999);
+    document["intent"]["ui"]["locale"] = json!("ja");
+    document["intent"]["ui"]["later"] = json!({"kept": [1, 2]});
+    document["intent"]["stt"]["provider"] = json!("a_later_service");
+    document["intent"]["telemetry"]["enabled"] = json!(false);
+    document["intent"]["prompts"]["system_prompt_override"] = json!("Translate like a friend.");
+    let content = document.to_string();
+    let outcome = convert(content.as_bytes());
+    let loaded = outcome.result.unwrap();
+    assert_eq!(loaded.settings.intent.ui.locale, "ja");
+    assert!(!loaded.settings.intent.telemetry.enabled);
+    let saved: Value = serde_json::from_str(&outcome.saved).unwrap();
+    for path in [
+        "/intent/ui/later",
+        "/intent/stt/provider",
+        "/intent/prompts/system_prompt_override",
+    ] {
+        assert_eq!(saved.pointer(path), document.pointer(path), "{path}");
+    }
+    let name = "settings.json.pre-v999.20261223T010203Z.bak".to_owned();
+    assert_eq!(outcome.others, BTreeMap::from([(name, content.into())]));
+
+    document["intent"]["ui"] = json!("a later shape");
+    let content = document.to_string();
+    let outcome = convert(content.as_bytes());
+    let error = outcome.result.unwrap_err();
+    assert_eq!(error.reason(), "settings_damaged");
+    assert!(matches!(error, LoadError::Newer(999, _)));
+    assert_eq!(outcome.saved, content);
+}
+
+#[test]
+fn a_reset_keeps_the_original_and_never_turns_telemetry_back_on() {
+    let refused = |telemetry: Value| {
+        json!({"settings_version": 63, "intent": {"ui": 1, "telemetry": telemetry}, "state": {}})
+            .to_string()
+            .into_bytes()
+    };
+    for (content, telemetry) in [
+        (Vec::new(), false),
+        (b"{\"intent\": ".to_vec(), false),
+        (vec![0; 64], false),
+        (refused(json!({"enabled": false})), false),
+        (
+            refused(json!({"enabled": true, "consent": "decline"})),
+            false,
+        ),
+        (refused(json!("on")), false),
+        (refused(json!({"enabled": true})), true),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        fs::write(&path, &content).unwrap();
+        assert!(load(&path).unwrap_err().is_damaged());
+        let backup = reset_with(&path, loading()).unwrap().backup.unwrap();
+        assert_eq!(
+            backup.file_name().unwrap(),
+            "settings.json.damaged.20261223T010203Z.bak"
+        );
+        assert_eq!(fs::read(backup).unwrap(), content);
+        let loaded = load(&path).unwrap();
+        assert!(!loaded.migrated);
+        assert_eq!(loaded.settings.intent.telemetry.enabled, telemetry);
+        assert_eq!(
+            loaded.settings.state.telemetry.anonymous_id.is_some(),
+            telemetry
+        );
+    }
 }
 
 #[test]

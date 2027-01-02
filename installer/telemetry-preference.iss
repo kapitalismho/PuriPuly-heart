@@ -39,7 +39,7 @@ begin
     '$vp=$j.PSObject.Properties[''settings_version''];' +
     'if (($null -eq $vp) -or ' +
     '((($vp.Value -isnot [int]) -and ($vp.Value -isnot [long]))) -or ' +
-    '($vp.Value -lt 1) -or ($vp.Value -gt {#CanonicalSettingsVersion})) { exit 23 };' +
+    '($vp.Value -lt 1)) { exit 23 };' +
     '$tp=$j.intent.PSObject.Properties[''telemetry''];' +
     'if ($null -eq $tp) { exit 20 };$t=$tp.Value;' +
     'if ($t -isnot [pscustomobject]) { exit 23 };' +
@@ -62,11 +62,5 @@ begin
     exit;
   end;
   Exists := ResultCode <> 22;
-  if ResultCode = 20 then begin
-    Enabled := True;
-  end else if ResultCode = 21 then begin
-    Enabled := False;
-  end else if ResultCode <> 22 then begin
-    Result := False;
-  end;
+  Enabled := (ResultCode = 20) or (ResultCode = 22);
 end;

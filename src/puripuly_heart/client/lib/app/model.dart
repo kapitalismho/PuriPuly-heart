@@ -254,11 +254,11 @@ final class AppModel {
 
   Choosing choosing(int? slot) => slot == null ? live : _slots[slot - 1];
 
-  void start() {
+  void start({bool resetSettings = false}) {
     if (!_drawable) {
       unawaited(_prepare());
     }
-    unawaited(core.link.start());
+    unawaited(core.link.start(resetSettings: resetSettings));
     _moved();
   }
 

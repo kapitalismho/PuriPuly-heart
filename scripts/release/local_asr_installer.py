@@ -34,9 +34,9 @@ def _function(name: str, result: str, rows: list[tuple[int, str]], *, files: boo
 
 
 def render_model_data(data: dict[str, Any]) -> str:
-    version, models = data["settings_version"], data["models"]
-    if type(version) is not int or version < 1 or not models:
-        raise ValueError("Setup requires the settings version and the required CPU models")
+    models = data["models"]
+    if not models:
+        raise ValueError("Setup requires the required CPU models")
     files = []
     receipts = []
     for index, model in enumerate(models):
@@ -59,8 +59,6 @@ def render_model_data(data: dict[str, Any]) -> str:
     numbered = list(enumerate(models))
     return "\n".join(
         [
-            f"#define CanonicalSettingsVersion {version}",
-            "",
             "function AsrModelCount(): Integer;",
             "begin",
             f"  Result := {len(models)};",

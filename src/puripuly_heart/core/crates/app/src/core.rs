@@ -19,7 +19,7 @@ const INTERRUPTED: i32 = 130;
 const HELD: Duration = Duration::from_secs(3);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
-pub fn run(config: HostConfig) -> i32 {
+pub fn run(config: HostConfig, reset_damaged_settings: bool) -> i32 {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -27,12 +27,12 @@ pub fn run(config: HostConfig) -> i32 {
             return FAILED;
         }
     };
-    let code = runtime.block_on(serve(config));
+    let code = runtime.block_on(serve(config, reset_damaged_settings));
     runtime.shutdown_background();
     code
 }
 
-async fn serve(config: HostConfig) -> i32 {
+async fn serve(config: HostConfig, reset_damaged_settings: bool) -> i32 {
     let (retained, records) = mpsc::unbounded_channel();
     let config = HostConfig {
         retained_failures: Some(retained),
@@ -57,7 +57,7 @@ async fn serve(config: HostConfig) -> i32 {
     let path = claim.settings().to_owned();
     let loading = tokio::task::spawn_blocking({
         let (path, failures) = (path.clone(), failures.clone());
-        move || load(&path, &failures)
+        move || load(&path, reset_damaged_settings, &failures)
     });
     let (settings, first_run) = match loading.await.expect("a panic ends the process") {
         Ok(loaded) => loaded,
@@ -129,8 +129,16 @@ fn reason(refusal: Refusal) -> &'static str {
     }
 }
 
-fn load(path: &Path, failures: &Failures) -> Result<(Settings, bool), LoadError> {
-    let mut settings = open(path)?.settings;
+fn load(
+    path: &Path,
+    reset_damaged: bool,
+    failures: &Failures,
+) -> Result<(Settings, bool), LoadError> {
+    let opened = match open(path) {
+        Err(error) if reset_damaged && error.is_damaged() => puripuly_settings::reset(path),
+        opened => opened,
+    };
+    let mut settings = opened?.settings;
     let first_run = !settings.state.main_input_hint.first_launch_completed;
     if first_run {
         settings.state.main_input_hint.first_launch_completed = true;

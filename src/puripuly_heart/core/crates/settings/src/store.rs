@@ -13,7 +13,7 @@ use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use crate::extensions::{check_shape, merge, unknown_keys};
 use crate::ids::VerifiedProvider;
 use crate::json::{same_object, to_text};
-use crate::migrate::{is_canonical, migrate, own_prompt, version, version_label};
+use crate::migrate::{allows_telemetry, is_canonical, migrate, own_prompt, version, version_label};
 use crate::{Intent, Invalid, SETTINGS_VERSION, Settings, State};
 
 const BACKUP_ATTEMPTS: usize = 100;
@@ -27,8 +27,8 @@ pub enum LoadError {
     Damaged,
     #[error("the settings file is refused: {0}")]
     Refused(#[from] Invalid),
-    #[error("the settings file has the newer version {0}")]
-    Newer(i64),
+    #[error("the settings file has the newer version {0} and is refused: {1}")]
+    Newer(i64, Invalid),
     #[error("the settings file cannot be backed up: {0}")]
     Backup(io::Error),
     #[error(transparent)]
@@ -68,11 +68,15 @@ impl Loading {
 }
 
 impl LoadError {
+    pub fn is_damaged(&self) -> bool {
+        matches!(self, Self::Damaged | Self::Refused(_) | Self::Newer(..))
+    }
+
     pub fn reason(&self) -> &'static str {
         match self {
             Self::Unreadable(_) => "settings_unreadable",
-            Self::Damaged | Self::Refused(_) | Self::Newer(_) => "settings_damaged",
             Self::Backup(_) | Self::Save(_) => "settings_locked",
+            _ => "settings_damaged",
         }
     }
 
@@ -80,14 +84,16 @@ impl LoadError {
         let (code, failure) = match self {
             Self::Unreadable(error) => ("settings_read_failed", Some(error)),
             Self::Damaged => ("settings_parse_failed", None),
-            Self::Refused(_) | Self::Newer(_) => ("settings_migration_failed", None),
+            Self::Refused(_) | Self::Newer(..) => ("settings_migration_failed", None),
             Self::Backup(error) => ("settings_backup_failed", Some(error)),
             Self::Save(error) => return error.failure(),
         };
         let mut diagnosis = described("load", code, failure);
         match self {
             Self::Refused(Invalid(path)) => diagnosis = diagnosis.with("path", *path),
-            Self::Newer(version) => diagnosis = diagnosis.with("version", *version),
+            Self::Newer(version, Invalid(path)) => {
+                diagnosis = diagnosis.with("version", *version).with("path", *path);
+            }
             _ => {}
         }
         diagnosis
@@ -158,12 +164,60 @@ fn first_run() -> Settings {
 
 pub fn store_telemetry(path: &Path, enabled: bool) -> Result<(), LoadError> {
     let mut settings = if fs::exists(path).map_err(LoadError::Unreadable)? {
-        load(path)?.settings
+        match load(path) {
+            Err(error) if error.is_damaged() => return note_telemetry(path, enabled),
+            loaded => loaded?.settings,
+        }
     } else {
         first_run()
     };
     settings.set_telemetry(enabled);
     Ok(save(path, &settings)?)
+}
+
+fn note_telemetry(path: &Path, enabled: bool) -> Result<(), LoadError> {
+    let original = fs::read(path).map_err(LoadError::Unreadable)?;
+    let Ok(mut raw) = parse(&original) else {
+        return Ok(());
+    };
+    if allows_telemetry(&raw) != enabled
+        && let Some(intent) = raw.get_mut("intent").and_then(Value::as_object_mut)
+    {
+        intent.insert("telemetry".to_owned(), json!({ "enabled": enabled }));
+        write(path, &to_text(&Value::Object(raw))).map_err(SaveError::Write)?;
+    }
+    Ok(())
+}
+
+pub fn reset(path: &Path) -> Result<Loaded, LoadError> {
+    reset_with(path, Loading::current())
+}
+
+pub fn reset_with(path: &Path, loading: Loading) -> Result<Loaded, LoadError> {
+    let original = fs::read(path).map_err(LoadError::Unreadable)?;
+    let mut settings = Settings::reset(
+        Some(ui_locale(loading.locale.as_deref())),
+        loading.telemetry_id,
+    );
+    if !parse(&original).is_ok_and(|raw| allows_telemetry(&raw)) {
+        settings.set_telemetry(false);
+    }
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = format!("{file}.damaged.{}", stamp(loading.now));
+    let backup = back_up(path, &name, ".bak", &original).map_err(LoadError::Backup)?;
+    save(path, &settings)?;
+    Ok(Loaded {
+        settings,
+        migrated: false,
+        backup: Some(backup),
+    })
+}
+
+fn stamp(now: SystemTime) -> String {
+    Timestamp::try_from(now)
+        .unwrap_or_default()
+        .strftime("%Y%m%dT%H%M%SZ")
+        .to_string()
 }
 
 pub fn load(path: &Path) -> Result<Loaded, LoadError> {
@@ -191,9 +245,7 @@ pub fn load_with(path: &Path, loading: Loading) -> Result<Loaded, LoadError> {
         )
     };
     let label = version_label(&raw);
-    let time = Timestamp::try_from(loading.now)
-        .unwrap_or_default()
-        .strftime("%Y%m%dT%H%M%SZ");
+    let time = stamp(loading.now);
     if let Some(prompt) = own_prompt(&raw) {
         let name = format!("system_prompt.pre-v{label}.{time}");
         back_up(path, &name, ".txt", prompt.as_bytes()).map_err(LoadError::Backup)?;
@@ -265,9 +317,20 @@ fn convert(raw: &Map<String, Value>, telemetry_id: &str) -> Result<Settings, Loa
         }
     }
     let version = version(raw)?;
-    if version > SETTINGS_VERSION {
-        return Err(LoadError::Newer(version));
-    }
+    settled(raw, version, telemetry_id).map_err(|invalid| {
+        if version > SETTINGS_VERSION {
+            LoadError::Newer(version, invalid)
+        } else {
+            LoadError::Refused(invalid)
+        }
+    })
+}
+
+fn settled(
+    raw: &Map<String, Value>,
+    version: i64,
+    telemetry_id: &str,
+) -> Result<Settings, Invalid> {
     read(raw)?;
     let mut raw = raw.clone();
     migrate(&mut raw, version, telemetry_id);
@@ -330,6 +393,10 @@ fn back_up(path: &Path, name: &str, suffix: &str, content: &[u8]) -> io::Result<
 
 pub fn save(path: &Path, settings: &Settings) -> Result<(), SaveError> {
     settings.check()?;
+    Ok(write(path, &settings.to_file_text())?)
+}
+
+fn write(path: &Path, text: &str) -> io::Result<()> {
     let directory = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(directory)?;
     let file = path.file_name().unwrap_or_default().to_string_lossy();
@@ -337,7 +404,7 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), SaveError> {
         .prefix(&format!(".{file}."))
         .suffix(".tmp")
         .tempfile_in(directory)?;
-    pending.write_all(settings.to_file_text().replace('\n', "\r\n").as_bytes())?;
+    pending.write_all(text.replace('\n', "\r\n").as_bytes())?;
     pending.as_file().sync_all()?;
     let pending = pending
         .into_temp_path()
@@ -345,7 +412,7 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), SaveError> {
         .map_err(|error| error.error)?;
     if let Err(error) = fs::rename(&pending, path) {
         let _ = fs::remove_file(&pending);
-        return Err(error.into());
+        return Err(error);
     }
     Ok(())
 }

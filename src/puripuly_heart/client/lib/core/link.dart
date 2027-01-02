@@ -154,12 +154,12 @@ final class CoreLink {
     }
   }
 
-  Future<void> start() async {
+  Future<void> start({bool resetSettings = false}) async {
     failure = null;
     _enter(LinkPhase.starting);
     final deadline = DateTime.now().add(_handOverFor);
     while (!_closing) {
-      final report = await _launch();
+      final report = await _launch(resetSettings);
       if (_closing) {
         return;
       }
@@ -194,7 +194,7 @@ final class CoreLink {
     _enter(LinkPhase.failed);
   }
 
-  Future<LaunchReport> _launch() async {
+  Future<LaunchReport> _launch(bool resetSettings) async {
     final Process process;
     try {
       process = await Process.start(
@@ -206,6 +206,7 @@ final class CoreLink {
           'run-headless',
           '--attended',
           if (panel) '--attach-only',
+          if (resetSettings) '--reset-damaged-settings',
         ],
         environment: {'PURIPULY_HEART_WINDOW': Platform.resolvedExecutable},
       );
