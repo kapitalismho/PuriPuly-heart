@@ -17,6 +17,7 @@ import 'package:puripuly_client/ui/fit_text.dart';
 import 'package:puripuly_client/ui/fonts.dart';
 import 'package:puripuly_client/ui/kit.dart';
 import 'package:puripuly_client/ui/photo_art.dart';
+import 'package:puripuly_client/ui/press.dart';
 import 'package:puripuly_client/ui/slab.dart';
 
 SettingsValues _values({
@@ -409,6 +410,79 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(app.nav.covers, isEmpty);
       expect(File('${settings.path}.photo-guide').existsSync(), isTrue);
+    },
+  );
+
+  testWidgets(
+    'step captions fade through zero together on autoplay and rapid jumps',
+    (tester) async {
+      final (:app, settings: _) = await _mountPhoto(tester);
+
+      final bodies = {
+        for (var i = 1; i <= 4; i++)
+          app.text('settings.photo.guide.step$i.body'),
+      };
+      double caption(int step) {
+        final group = find.byKey(ValueKey('en:${step - 1}'));
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is FitText && bodies.contains(w.text),
+          ),
+          findsOneWidget,
+        );
+        for (final field in ['title', 'body']) {
+          final value = app.text('settings.photo.guide.step$step.$field');
+          expect(
+            find.descendant(
+              of: group,
+              matching: find.byWidgetPredicate(
+                (w) => w is FitText && w.text == value,
+              ),
+            ),
+            findsOneWidget,
+          );
+        }
+        final fade = tester.widget<FadeTransition>(
+          find.ancestor(of: group, matching: find.byType(FadeTransition)).first,
+        );
+        return fade.opacity.value;
+      }
+
+      Future<void> jump(int step) async {
+        final title = app.text('settings.photo.guide.step$step.title');
+        await tester.tap(
+          find.byWidgetPredicate(
+            (w) => w is Pressable && w.label == '$step. $title',
+          ),
+        );
+        await tester.pump();
+      }
+
+      await tester.pump();
+      expect(caption(1), 1);
+      await tester.pump(const Duration(milliseconds: 3600));
+      await tester.pump(const Duration(milliseconds: 65));
+      expect(caption(1), inExclusiveRange(0, 1));
+      await tester.pump(const Duration(milliseconds: 66));
+      expect(caption(2), 0);
+      await tester.pump(const Duration(milliseconds: 65));
+      expect(caption(2), inExclusiveRange(0, 1));
+      await tester.pump(const Duration(milliseconds: 65));
+      expect(caption(2), 1);
+
+      await jump(4);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(caption(2), inExclusiveRange(0, 1));
+      await jump(1);
+      await tester.pump(const Duration(milliseconds: 81));
+      expect(caption(1), 0);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(caption(1), inExclusiveRange(0, 1));
+      await jump(3);
+      await tester.pump(const Duration(milliseconds: 131));
+      expect(caption(3), 0);
+      await tester.pump(const Duration(milliseconds: 130));
+      expect(caption(3), 1);
     },
   );
 

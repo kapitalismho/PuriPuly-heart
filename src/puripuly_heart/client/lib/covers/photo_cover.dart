@@ -303,15 +303,7 @@ class _PhotoGuideState extends State<_PhotoGuide>
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(28, 6, 28, 20),
-                        child: AnimatedSwitcher(
-                          duration: Time.text,
-                          switchInCurve: Curve$.cubic,
-                          switchOutCurve: Curve$.out,
-                          layoutBuilder: (current, previous) => Stack(
-                            fit: StackFit.expand,
-                            alignment: Alignment.topLeft,
-                            children: [...previous, ?current],
-                          ),
+                        child: _StepCaption(
                           child: Column(
                             key: ValueKey('${text.locale}:$step'),
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -493,6 +485,39 @@ class _PhotoGuideState extends State<_PhotoGuide>
           ),
         ],
       ),
+    );
+  }
+}
+
+class _StepCaption extends StatefulWidget {
+  const _StepCaption({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_StepCaption> createState() => _StepCaptionState();
+}
+
+class _StepCaptionState extends State<_StepCaption> {
+  late Widget _shown = widget.child;
+
+  @override
+  void didUpdateWidget(_StepCaption oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_shown.key == widget.child.key) {
+      _shown = widget.child;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final changing = _shown.key != widget.child.key;
+    return AnimatedOpacity(
+      opacity: changing ? 0 : 1,
+      duration: Time.text ~/ 2,
+      curve: changing ? Curve$.out : Curve$.cubic,
+      onEnd: changing ? () => setState(() => _shown = widget.child) : null,
+      child: _shown,
     );
   }
 }
