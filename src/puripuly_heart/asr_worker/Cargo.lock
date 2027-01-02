@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-heart-asr-worker"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "bytemuck",
  "embed-resource",

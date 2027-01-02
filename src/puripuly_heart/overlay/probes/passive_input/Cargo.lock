@@ -226,7 +226,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-heart-voice-input"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "embed-resource",
  "libc",
